@@ -286,21 +286,45 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                           (Driver_diag.format_diagnostics ?config ~file ~source
                              ~segments diags)
                     | Ok (mir, warnings) ->
-                        let is_root =
-                          match config with
-                          | Some c -> c.Cli.source = Some file
-                          | None -> visited = []
+                        let is_root = visited = [] in
+                        let cli_warn =
+                          match config with Some c -> c.Cli.warn | None -> []
+                        in
+                        (* The root package's manifest sets levels for
+                           its own files; a dependency answers to CLI
+                           flags only here, since its own manifest was
+                           already honored when it was the root of its
+                           own build. *)
+                        let levels, manifest_error =
+                          if is_root then
+                            match
+                              Driver_lint_config.for_file_with_cli file cli_warn
+                            with
+                            | Ok levels -> (levels, [])
+                            | Error msg ->
+                                ( Driver_lint_config.cli_only cli_warn,
+                                  [ Va_base.Diagnostic.error ~code:"E0202" msg ]
+                                )
+                          else (Driver_lint_config.cli_only cli_warn, [])
                         in
                         let all_warnings =
-                          hir.Va_hir.Hir.mwarnings @ warnings
+                          hir.Va_hir.Hir.mwarnings @ warnings @ manifest_error
                           @
                           if is_root then
-                            Driver_unused.unused_warnings target source
-                            @ Driver_lint.lint_warnings target source
+                            Driver_lint.lint_source levels target source
                           else []
                         in
                         let kept, promoted =
-                          Driver_diag.apply_warning_policy config all_warnings
+                          Driver_diag.apply_warning_policy ~levels config
+                            all_warnings
+                        in
+                        let promoted =
+                          promoted
+                          || List.exists
+                               (fun d ->
+                                 d.Va_base.Diagnostic.severity
+                                 = Va_base.Diagnostic.Error)
+                               kept
                         in
                         let quiet =
                           match config with
@@ -318,7 +342,9 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                                  sink := !sink @ [ text ]
                            | None -> prerr_endline text);
                         if promoted then
-                          Error "error: warnings promoted to errors by -Werror"
+                          Error
+                            "error: lint diagnostics at deny or forbid level, \
+                             or warnings promoted by -Werror"
                         else
                           let canonical = canonical_path in
                           let dep_mirs =

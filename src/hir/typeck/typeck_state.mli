@@ -93,7 +93,14 @@ val make_ctx :
   decls ->
   ctx
 
-val warn : ctx -> string -> Va_base.Span.t -> string -> unit
+val warn :
+  ctx ->
+  ?fix:Va_base.Diagnostic.fix ->
+  string ->
+  Va_base.Span.t ->
+  string ->
+  unit
+
 val error : ctx -> string -> Span.t -> string -> unit
 val check_import_shadow : ctx -> string -> Va_base.Span.t -> unit
 val invalidate_narrowing_name : ctx -> string -> unit

@@ -73,8 +73,15 @@ let commands =
       "va fix <FILE> [--dry-run]"
       [ "va fix main.va"; "va fix main.va --dry-run" ]
       [ "check"; "dry-run" ] 1 1 "FILE";
-    info "Source tools" "lint" "Report lint warnings" "va lint <FILE> [--check]"
-      [ "va lint main.va" ] [ "check" ] 1 1 "FILE";
+    info "Source tools" "lint" "Report lint warnings"
+      "va lint <FILE> [--check] [--fix] [--json] [-W<WARN>]"
+      [
+        "va lint main.va";
+        "va lint main.va --fix";
+        "va lint main.va -Wnaming --json";
+      ]
+      [ "check"; "fix"; "dry-run"; "warn" ]
+      1 1 "FILE";
     info "Source tools" "doc" "Generate API documentation"
       "va doc <FILE> [--message-format=json]"
       [ "va doc main.va"; "va doc --message-format=json main.va" ]
@@ -187,7 +194,13 @@ let flag_docs =
       "--sanitize <address,leak,thread,undefined>  Enable sanitizer checks" );
     ("debug-info", "-g, --debug-info  Emit debug info");
     ("lib", "-l <LIB>  Link against a library (repeatable)");
-    ("warn", "-W<WARN>  Warning policy, for example -Werror or -Wno-unused");
+    ( "warn",
+      "-W<WARN>  Lint level for one family, overriding va.toml: \
+       -Wnaming        warns, -Wno-unused allows, -Wdeny-shadow and \
+       -Wforbid-shadow error,        -Werror promotes every warning" );
+    ( "fix",
+      "--fix  Apply mechanical lint fixes in place, then report what        \
+       remains (va lint)" );
     ( "error-limit",
       "--error-limit <N>  Stop after N errors (default: 20; 0 = all)" );
     ( "output",
@@ -248,7 +261,8 @@ let exit_codes (c : command_info) =
   | "test" | "bench" ->
       "0 all passed · 1 failures or compile failure · 2 usage error"
   | "fmt" | "fix" | "lint" ->
-      "0 clean · 1 not formatted / warnings with --check · 2 usage error"
+      "0 clean · 1 not formatted, lint errors, or warnings with --check · 2 \
+       usage error"
   | _ -> "0 success · 1 compile failure · 2 usage error · 101 panic"
 
 let file_types (c : command_info) =

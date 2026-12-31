@@ -40,6 +40,13 @@ let rec check checker ctx env ~expected (callee : Ast.expr) args span
                      || List.mem "lint" ctx.allowed_warnings)
               then
                 warn ctx "W0012" span
+                  ~fix:
+                    {
+                      Va_base.Diagnostic.fix_title = "Remove redundant cast";
+                      fix_span = span;
+                      fix_text = None;
+                      fix_from_span = Some arg.arg_expr.espan;
+                    }
                   (Printf.sprintf
                      "redundant cast: this value already has type `%s`, so the \
                       cast does nothing; remove it"
@@ -297,16 +304,16 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                      owner is the defining module's own spelling. *)
                   let head_matches = function
                     | None -> true
-                    | Some head ->
+                    | Some head -> (
                         let canonical = T.module_id_of_alias ctx head in
                         canonical = module_id
                         || String.starts_with ~prefix:(canonical ^ "/")
                              module_id
                         ||
-                        (match
-                           ( String.split_on_char '/' canonical,
-                             String.split_on_char '/' module_id )
-                         with
+                        match
+                          ( String.split_on_char '/' canonical,
+                            String.split_on_char '/' module_id )
+                        with
                         | pkg :: _ :: _, pkg2 :: _ :: _
                           when pkg = pkg2 && T.is_stdlib_module pkg ->
                             true

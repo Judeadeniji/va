@@ -130,8 +130,8 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
 let error ctx code span message =
   ctx.diags := Diagnostic.error ~code ~span message :: !(ctx.diags)
 
-let warn ctx code span message =
-  ctx.diags := Diagnostic.warning ~code ~span message :: !(ctx.diags)
+let warn ctx ?fix code span message =
+  ctx.diags := Diagnostic.warning ~code ~span ?fix message :: !(ctx.diags)
 
 let check_import_shadow ctx name span =
   if ctx.in_fn_body && List.mem_assoc name ctx.import_aliases then

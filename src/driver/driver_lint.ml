@@ -10,10 +10,12 @@ type binding = {
   bspan : Span.t;
   bkind : string;
   mutable breads : int;
-  bsuppressed : bool;
+  bactive : Driver_lint_allow.record list;
 }
 
 type state = {
+  config : Driver_lint_config.t;
+  tracker : Driver_lint_allow.t;
   mutable diags : Diagnostic.t list;
   mutable bindings : binding list;
   mutable scopes : (string * binding) list list;
@@ -22,24 +24,24 @@ type state = {
   mutable suppressed : string list;
   mutable declare_bindings : bool;
   mutable module_conditional : bool;
+  mutable active : Driver_lint_allow.record list;
 }
 
-let warn st code span message =
-  let name =
-    match code with
-    | "W0001" -> "unused"
-    | "W0004" -> "dead_store"
-    | "W0005" -> "constant_condition"
-    | "W0006" -> "shadow"
-    | "W0007" -> "identical_branches"
-    | "W0008" -> "unreachable_arm"
-    | "W0009" -> "self_assignment"
-    | "W0010" -> "loop_progress"
-    | "W0011" -> "defer_in_loop"
-    | _ -> "lint"
+let warn st ?fix code span message =
+  let family =
+    match Lint_family.of_code code with
+    | Some f -> f.Lint_family.fname
+    | None -> Lint_family.group_name
   in
-  if not (List.mem "lint" st.suppressed || List.mem name st.suppressed) then
-    st.diags <- Diagnostic.warning ~code ~span message :: st.diags
+  let level = Driver_lint_config.level_of st.config family in
+  if
+    level <> Lint_family.Allow
+    && not (Driver_lint_allow.suppresses st.tracker st.active family)
+  then
+    let make =
+      if level = Lint_family.Warn then Diagnostic.warning else Diagnostic.error
+    in
+    st.diags <- make ~code ~span ?fix message :: st.diags
 
 let lookup st name =
   let rec search = function
@@ -61,8 +63,7 @@ let declare st kind (id : Ast.ident) =
       bspan = id.nspan;
       bkind = kind;
       breads = 0;
-      bsuppressed =
-        List.mem "lint" st.suppressed || List.mem "unused" st.suppressed;
+      bactive = st.active;
     }
   in
   let outer =
@@ -103,24 +104,19 @@ let with_scope st f =
   st.narrowed <- saved_narrowed;
   st.scopes <- (match st.scopes with _ :: rest -> rest | [] -> [])
 
-let allow_names (item : Ast.item) =
-  List.concat_map
-    (fun (attr : Ast.attribute) ->
-      if attr.aname.name = "allow" then
-        List.filter_map
-          (fun (a : Ast.expr) ->
-            match a.edesc with
-            | Ast.Expr_name [ id ] -> Some id.name
-            | _ -> None)
-          attr.aargs
-      else [])
-    item.iattrs
-
 let with_allow st item f =
-  let saved = st.suppressed in
-  st.suppressed <- allow_names item @ st.suppressed;
+  let saved = st.active in
+  st.active <- Driver_lint_allow.records_of_item st.tracker item @ st.active;
   f ();
-  st.suppressed <- saved
+  st.active <- saved
+
+(* Families whose diagnostics come from another pass (the
+   typechecker, MIR flow): the allow that silences one is invisible
+   here, so a plausible site marks it used rather than risk a false
+   unused_allow warning. Conservative in the safe direction: it may
+   miss a genuinely unused allow, never invent one. *)
+let note_site st family =
+  Driver_lint_allow.mark_used st.tracker st.active family
 
 let rec declare_pattern st kind (pat : Ast.pattern) =
   match pat.pat_desc with
@@ -193,13 +189,39 @@ and check_condition st kind (cond : Ast.expr) =
 
 and walk_expr st (e : Ast.expr) =
   match e.edesc with
-  | Ast.Expr_name (id :: _) -> mark_read st id.name
+  | Ast.Expr_name (id :: _) ->
+      note_site st "deprecated";
+      mark_read st id.name
   | Ast.Expr_name [] -> ()
   | Ast.Expr_binary (_, a, b) ->
       walk_expr st a;
       walk_expr st b
   | Ast.Expr_unary (_, a) -> walk_expr st a
   | Ast.Expr_call (callee, args) ->
+      (match callee.edesc with
+      | Ast.Expr_name path ->
+          let last = match List.rev path with id :: _ -> id.name | [] -> "" in
+          if
+            last <> ""
+            && ((last.[0] >= 'A' && last.[0] <= 'Z')
+               || List.mem last
+                    [
+                      "i8";
+                      "i16";
+                      "i32";
+                      "i64";
+                      "u8";
+                      "u16";
+                      "u32";
+                      "u64";
+                      "f32";
+                      "f64";
+                      "bool";
+                      "char";
+                      "str";
+                    ])
+          then note_site st "redundant_cast"
+      | _ -> ());
       walk_expr st callee;
       List.iter (fun (a : Ast.arg) -> walk_expr st a.arg_expr) args
   | Ast.Expr_block blk | Ast.Expr_unsafe blk | Ast.Expr_comptime blk ->
@@ -439,6 +461,13 @@ and walk_stmt st (s : Ast.stmt) =
           Ast.Expr_name [ rhs ] )
         when id.name = rhs.name ->
           warn st "W0009" s.sspan
+            ~fix:
+              {
+                Diagnostic.fix_title = "Remove self-assignment";
+                fix_span = s.sspan;
+                fix_text = Some "";
+                fix_from_span = None;
+              }
             (Printf.sprintf
                "`%s = %s` assigns a variable to itself and does nothing" id.name
                id.name)
@@ -451,8 +480,12 @@ and walk_stmt st (s : Ast.stmt) =
           | _ -> walk_expr st te)
       | Ast.Target_pattern pat -> declare_pattern st "variable" pat);
       walk_expr st e
-  | Ast.Stmt_return e -> Option.iter (walk_expr st) e
-  | Ast.Stmt_break (_, e) -> Option.iter (walk_expr st) e
+  | Ast.Stmt_return e ->
+      note_site st "unreachable";
+      Option.iter (walk_expr st) e
+  | Ast.Stmt_break (_, e) ->
+      note_site st "unreachable";
+      Option.iter (walk_expr st) e
   | Ast.Stmt_continue _ | Ast.Stmt_invalid -> ()
   | Ast.Stmt_defer e | Ast.Stmt_errdefer e ->
       if st.loop_depth > 0 then
@@ -473,6 +506,15 @@ and walk_item st (item : Ast.item) =
   with_allow st item (fun () ->
       match item.idesc with
       | Ast.Item_fn f ->
+          if
+            f.fowner = None && f.fvis = Ast.Pub_package
+            && List.exists
+                 (fun (param : Ast.param) ->
+                   match param.pdesc with
+                   | Ast.Param_name id -> id.name = "self"
+                   | Ast.Param_pattern _ | Ast.Param_variadic -> false)
+                 f.fsig.params
+          then note_site st "legacy_method";
           walk_sig st f.fsig;
           Option.iter
             (fun body ->
@@ -531,9 +573,11 @@ and walk_item st (item : Ast.item) =
           st.module_conditional <- saved_conditional
       | Ast.Item_invalid -> ())
 
-let lint_warnings_of_file (file : Ast.file) =
+let syntax_warnings config tracker (file : Ast.file) =
   let st =
     {
+      config;
+      tracker;
       diags = [];
       bindings = [];
       scopes = [ [] ];
@@ -542,6 +586,7 @@ let lint_warnings_of_file (file : Ast.file) =
       suppressed = [];
       declare_bindings = false;
       module_conditional = false;
+      active = [];
     }
   in
   List.iter (walk_item st) file.fitems;
@@ -550,16 +595,44 @@ let lint_warnings_of_file (file : Ast.file) =
       if
         b.breads = 0
         && (not (String.starts_with ~prefix:"_" b.bname))
-        && b.bkind <> "parameter" && not b.bsuppressed
-      then
+        && b.bkind <> "parameter"
+      then (
+        st.active <- b.bactive;
         warn st "W0001" b.bspan
-          (Printf.sprintf "unused %s `%s`" b.bkind b.bname))
+          (Printf.sprintf "unused %s `%s`" b.bkind b.bname)))
     st.bindings;
+  st.diags
+
+let sort_diags diags =
   List.sort
     (fun (a : Diagnostic.t) (b : Diagnostic.t) ->
-      compare a.span.Span.start_off b.span.Span.start_off)
-    st.diags
+      compare
+        (a.span.Span.start_off, a.code, a.message)
+        (b.span.Span.start_off, b.code, b.message))
+    diags
+
+(* Every syntax-level lint for one file at [config] levels: the
+   control-flow families, unused declarations, naming when opted
+   in, and the allow bookkeeping itself. Type-level families
+   (deprecated, redundant_cast, unreachable, legacy_method) arrive
+   from their own passes and are leveled by the caller. *)
+let lint_file config (file : Ast.file) =
+  let tracker = Driver_lint_allow.create config file in
+  sort_diags
+    (syntax_warnings config tracker file
+    @ Driver_unused.unused_warnings_of_file ~config ~tracker file
+    @ Driver_lint_naming.warnings config tracker file
+    @ Driver_lint_allow.finalize tracker)
+
+let lint_warnings_of_file (file : Ast.file) =
+  let config = Driver_lint_config.default in
+  let tracker = Driver_lint_allow.create config file in
+  sort_diags (syntax_warnings config tracker file)
 
 let lint_warnings target source =
   let file, _ = Va_syntax.Parser.parse_file_recover target source in
   lint_warnings_of_file file
+
+let lint_source config target source =
+  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+  lint_file config file

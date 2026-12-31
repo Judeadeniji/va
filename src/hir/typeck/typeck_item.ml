@@ -119,11 +119,11 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                 narrowing = [];
                 in_fn_body = true;
                 allowed_warnings =
-                  List.filter_map
+                  List.concat_map
                     (fun (attr : Ast.attribute) ->
                       if attr.aname.name = "allow" then
-                        Typeck_attrs.attr_name_arg attr
-                      else None)
+                        List.map fst (Typeck_attrs.attr_name_args attr)
+                      else [])
                     item.iattrs;
                 current_item = Ast.fn_symbol_name f.fowner f.fname;
                 current_comptime_params =

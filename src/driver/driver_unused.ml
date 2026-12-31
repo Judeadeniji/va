@@ -2,7 +2,14 @@ open Va_base
 
 (* Unused declaration warnings (D-DIA-6). *)
 
-let unused_warnings_of_file (file : Va_syntax.Ast.file) =
+let unused_warnings_of_file ?(config = Driver_lint_config.default) ?tracker
+    (file : Va_syntax.Ast.file) =
+  let tracker =
+    match tracker with
+    | Some t -> t
+    | None -> Driver_lint_allow.create config file
+  in
+  let level = Driver_lint_config.level_of config "unused" in
   let module Ast = Va_syntax.Ast in
   let refs = ref [] in
   let add_ref (id : Ast.ident) = refs := (id.name, id.nspan) :: !refs in
@@ -151,89 +158,81 @@ let unused_warnings_of_file (file : Va_syntax.Ast.file) =
     | None -> false
     | Some spans -> List.exists (fun span -> span <> decl_span) spans
   in
-  let allow_unused (item : Ast.item) =
-    List.exists
-      (fun (attr : Ast.attribute) ->
-        attr.aname.name = "allow"
-        && List.exists
-             (fun (a : Ast.expr) ->
-               match a.edesc with
-               | Ast.Expr_name [ id ] -> id.name = "unused"
-               | _ -> false)
-             attr.aargs)
-      item.iattrs
+  let warn item span message =
+    if level = Va_base.Lint_family.Allow then []
+    else if
+      Driver_lint_allow.suppresses tracker
+        (Driver_lint_allow.records_of_item tracker item)
+        "unused"
+    then []
+    else
+      let make =
+        if level = Va_base.Lint_family.Warn then Diagnostic.warning
+        else Diagnostic.error
+      in
+      [ make ~code:"W0001" ~span message ]
   in
-  let warn span message = Diagnostic.warning ~code:"W0001" ~span message in
   List.concat_map
     (fun (item : Ast.item) ->
-      if allow_unused item then []
-      else
-        match item.idesc with
-        | Ast.Item_fn f ->
-            let fn_warn =
-              if
-                f.fvis = Ast.Private && f.fname.name <> "main"
-                && (not (String.starts_with ~prefix:"__va_" f.fname.name))
-                && f.fextern = None
-                && not (is_used f.fname.name f.fname.nspan)
-              then
-                [
-                  warn f.fname.nspan ("unused function `" ^ f.fname.name ^ "`");
-                ]
-              else []
-            in
-            let param_warns =
-              match f.fbody with
-              | None -> []
-              | Some _ ->
-                  List.filter_map
-                    (fun (p : Ast.param) ->
-                      match p.pdesc with
-                      | Ast.Param_name id
-                        when (not (String.starts_with ~prefix:"_" id.name))
-                             && not (is_used id.name id.nspan) ->
-                          Some
-                            (warn id.nspan
-                               ("unused parameter `" ^ id.name ^ "`"))
-                      | _ -> None)
-                    f.fsig.params
-            in
-            fn_warn @ param_warns
-        | Ast.Item_binding b -> (
-            match b.bpattern.pat_desc with
-            | Ast.Pat_name id
-              when b.bvis = Ast.Private
-                   && (not (String.starts_with ~prefix:"_" id.name))
-                   && not (is_used id.name id.nspan) ->
-                let is_import =
-                  match b.binit with
-                  | Some { Ast.edesc = Ast.Expr_intrinsic (name, _); _ } ->
-                      name.name = "import"
-                  | _ -> false
-                in
-                [
-                  warn id.nspan
-                    ((if is_import then "unused import `"
-                      else "unused constant `")
-                    ^ id.name ^ "`");
-                ]
-            | _ -> [])
-        | Ast.Item_struct s
-          when s.svis = Ast.Private
-               && (not (String.starts_with ~prefix:"_" s.sname.name))
-               && not (is_used s.sname.name s.sname.nspan) ->
-            [ warn s.sname.nspan ("unused type `" ^ s.sname.name ^ "`") ]
-        | Ast.Item_enum e
-          when e.evis = Ast.Private
-               && (not (String.starts_with ~prefix:"_" e.ename.name))
-               && not (is_used e.ename.name e.ename.nspan) ->
-            [ warn e.ename.nspan ("unused type `" ^ e.ename.name ^ "`") ]
-        | Ast.Item_type_alias a
-          when a.tvis = Ast.Private
-               && (not (String.starts_with ~prefix:"_" a.tname.name))
-               && not (is_used a.tname.name a.tname.nspan) ->
-            [ warn a.tname.nspan ("unused type `" ^ a.tname.name ^ "`") ]
-        | _ -> [])
+      match item.idesc with
+      | Ast.Item_fn f ->
+          let fn_warn =
+            if
+              f.fvis = Ast.Private && f.fname.name <> "main"
+              && (not (String.starts_with ~prefix:"__va_" f.fname.name))
+              && f.fextern = None
+              && not (is_used f.fname.name f.fname.nspan)
+            then
+              warn item f.fname.nspan ("unused function `" ^ f.fname.name ^ "`")
+            else []
+          in
+          let param_warns =
+            match f.fbody with
+            | None -> []
+            | Some _ ->
+                List.concat_map
+                  (fun (p : Ast.param) ->
+                    match p.pdesc with
+                    | Ast.Param_name id
+                      when (not (String.starts_with ~prefix:"_" id.name))
+                           && not (is_used id.name id.nspan) ->
+                        warn item id.nspan ("unused parameter `" ^ id.name ^ "`")
+                    | _ -> [])
+                  f.fsig.params
+          in
+          fn_warn @ param_warns
+      | Ast.Item_binding b -> (
+          match b.bpattern.pat_desc with
+          | Ast.Pat_name id
+            when b.bvis = Ast.Private
+                 && (not (String.starts_with ~prefix:"_" id.name))
+                 && not (is_used id.name id.nspan) ->
+              let is_import =
+                match b.binit with
+                | Some { Ast.edesc = Ast.Expr_intrinsic (name, _); _ } ->
+                    name.name = "import"
+                | _ -> false
+              in
+              warn item id.nspan
+                ((if is_import then "unused import `" else "unused constant `")
+                ^ id.name ^ "`")
+          | _ -> [])
+      | Ast.Item_struct s
+        when s.svis = Ast.Private
+             && (not (String.starts_with ~prefix:"_" s.sname.name))
+             && not (is_used s.sname.name s.sname.nspan) ->
+          warn item s.sname.nspan ("unused type `" ^ s.sname.name ^ "`")
+      | Ast.Item_enum e
+        when e.evis = Ast.Private
+             && (not (String.starts_with ~prefix:"_" e.ename.name))
+             && not (is_used e.ename.name e.ename.nspan) ->
+          warn item e.ename.nspan ("unused type `" ^ e.ename.name ^ "`")
+      | Ast.Item_type_alias a
+        when a.tvis = Ast.Private
+             && (not (String.starts_with ~prefix:"_" a.tname.name))
+             && not (is_used a.tname.name a.tname.nspan) ->
+          warn item a.tname.nspan ("unused type `" ^ a.tname.name ^ "`")
+      | _ -> [])
     file.fitems
 
 (* User module resolution (D-MOD): @import("path") relative to the importing

@@ -22,6 +22,16 @@ let attr_name_arg (attr : Ast.attribute) =
       Some id.name
   | _ -> None
 
+let attr_name_args (attr : Ast.attribute) =
+  List.filter_map
+    (fun (a : Ast.expr) ->
+      match a.edesc with
+      | Ast.Expr_name [ id ] -> Some (id.name, a.espan)
+      | Ast.Expr_type { Ast.tdesc = Ast.Ty_name [ id ]; _ } ->
+          Some (id.name, a.espan)
+      | _ -> None)
+    attr.aargs
+
 let validate_attributes ctx ~position (attrs : Ast.attribute list) =
   let seen = ref [] in
   List.iter
@@ -95,10 +105,21 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
           match attr_string_arg attr with
           | Some _ -> ()
           | None -> bad_args "#[deprecated] takes one string argument")
-      | _, "allow" -> (
-          match attr_name_arg attr with
-          | Some _ -> ()
-          | None -> bad_args "#[allow] takes one warning name")
+      | _, "allow" ->
+          let names = attr_name_args attr in
+          if names = [] || List.length names <> List.length attr.aargs then
+            bad_args
+              "#[allow] takes warning family names, for example                \
+               #[allow(unused)] or #[allow(unused, shadow)]"
+          else
+            List.iter
+              (fun (name, span) ->
+                if not (Va_base.Lint_family.is_known_name name) then
+                  error ctx "E0323" span
+                    ("unknown lint family `" ^ name
+                   ^ "` in #[allow(...)]; known families are: "
+                    ^ String.concat ", " Va_base.Lint_family.names))
+              names
       | "binding", "thread_local" -> unimplemented ()
       | "test", "tag" -> (
           match attr_string_arg attr with
@@ -188,10 +209,12 @@ let rec c_representable ctx seen ty =
 let rec vec_in_type ctx seen ty =
   match ty with
   | Hir.Ty_vec _ -> Some ty
-  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ ->
-      None
-  | Hir.Ty_optional inner | Hir.Ty_array (_, inner) | Hir.Ty_slice (inner, _)
-  | Hir.Ty_range inner | Hir.Ty_join_handle inner ->
+  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ -> None
+  | Hir.Ty_optional inner
+  | Hir.Ty_array (_, inner)
+  | Hir.Ty_slice (inner, _)
+  | Hir.Ty_range inner
+  | Hir.Ty_join_handle inner ->
       vec_in_type ctx seen inner
   | Hir.Ty_tuple elems | Hir.Ty_union elems ->
       List.find_map (vec_in_type ctx seen) elems

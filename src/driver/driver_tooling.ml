@@ -84,13 +84,18 @@ let doc config =
                 items;
               print_endline "</body></html>"))
 
-let lint_source path source =
+let lint_diags config path source =
   let target = Target.default in
-  (* The redundant-cast warning needs types, so it comes from
-     typechecking. Imports are not resolved here, so a cast whose
-     type lives in another module stays silent in [va lint] while
-     [va check] still reports it. *)
-  let cast_warnings =
+  let levels, manifest_error =
+    match Driver_lint_config.for_file_with_cli path config.Cli.warn with
+    | Ok levels -> (levels, [])
+    | Error msg -> (Driver_lint_config.cli_only config.Cli.warn, [ msg ])
+  in
+  (* Type-level families need types, so they come from typechecking.
+     Imports are not resolved here, so a cast or deprecated use whose
+     declaration lives in another module stays silent in [va lint]
+     while [va check] still reports it. *)
+  let type_warnings =
     let file, parse_diags = Va_syntax.Parser.parse_file_recover target source in
     if parse_diags <> [] then []
     else
@@ -99,26 +104,73 @@ let lint_source path source =
         | Ok hir -> hir.Va_hir.Hir.mwarnings
         | Error diags -> diags
       in
-      List.filter (fun (d : Diagnostic.t) -> d.code = "W0012") diags
+      List.filter
+        (fun (d : Diagnostic.t) ->
+          List.mem d.code [ "W0002"; "W0003"; "W0012" ])
+        diags
   in
   let diags =
-    Driver_unused.unused_warnings target source
-    @ Driver_lint.lint_warnings target source
-    @ cast_warnings
+    Driver_diag.apply_lint_levels levels
+      (Driver_lint.lint_source levels target source @ type_warnings)
   in
-  let line_of offset =
-    let rec count i line =
-      if i >= offset || i >= String.length source then line
-      else count (i + 1) (if source.[i] = '\n' then line + 1 else line)
-    in
-    count 0 1
+  let diags =
+    List.sort
+      (fun (a : Diagnostic.t) b ->
+        compare
+          (a.span.Span.start_off, a.code, a.message)
+          (b.span.Span.start_off, b.code, b.message))
+      diags
   in
-  List.map
-    (fun (d : Diagnostic.t) ->
-      Printf.sprintf "%s:%d: warning[%s]: %s" path
-        (line_of d.span.Span.start_off)
-        d.code d.message)
-    diags
+  (levels, manifest_error, diags)
+
+(* Apply every non-overlapping mechanical fix. Overlapping fixes
+   (a cast inside a cast) apply the outermost first; the inner one
+   is reported again on the re-lint after fixing, and a second
+   [--fix] run takes it. *)
+let apply_fixes source diags =
+  let fixes =
+    List.filter_map
+      (fun (d : Diagnostic.t) ->
+        match d.fix with
+        | None -> None
+        | Some fix ->
+            let replacement =
+              match (fix.fix_text, fix.fix_from_span) with
+              | Some text, _ -> Some text
+              | None, Some span
+                when span.Span.start_off >= 0
+                     && span.Span.end_off <= String.length source
+                     && span.Span.start_off <= span.Span.end_off ->
+                  Some
+                    (String.sub source span.Span.start_off
+                       (span.Span.end_off - span.Span.start_off))
+              | None, _ -> None
+            in
+            Option.map (fun text -> (fix, text)) replacement)
+      diags
+    |> List.sort (fun (a, _) (b, _) ->
+        compare
+          ( a.Diagnostic.fix_span.Span.start_off,
+            -(a.Diagnostic.fix_span.Span.end_off
+            - a.Diagnostic.fix_span.Span.start_off) )
+          ( b.Diagnostic.fix_span.Span.start_off,
+            -(b.Diagnostic.fix_span.Span.end_off
+            - b.Diagnostic.fix_span.Span.start_off) ))
+  in
+  let buf = Buffer.create (String.length source) in
+  let pos = ref 0 and applied = ref 0 in
+  List.iter
+    (fun (fix, text) ->
+      let start = fix.Diagnostic.fix_span.Span.start_off in
+      let stop = fix.Diagnostic.fix_span.Span.end_off in
+      if start >= !pos && stop >= start && stop <= String.length source then (
+        Buffer.add_substring buf source !pos (start - !pos);
+        Buffer.add_string buf text;
+        pos := stop;
+        incr applied))
+    fixes;
+  Buffer.add_substring buf source !pos (String.length source - !pos);
+  (Buffer.contents buf, !applied)
 
 let lint config =
   match config.Cli.source with
@@ -130,29 +182,62 @@ let lint config =
       match read_source path with
       | Error msg -> fail config msg
       | Ok source ->
-          let warnings = lint_source path source in
-          if config.Cli.message_format = `Json then
-            List.iter
-              (fun warning ->
-                Printf.printf "{\"warning\":\"%s\"}\n"
-                  (String.concat "\\\"" (String.split_on_char '"' warning)))
-              warnings
-          else
-            let on = Driver_style.enabled config.Cli.color Unix.stdout in
-            List.iter
-              (fun warning ->
-                (* Style the severity word inside the lint line. *)
-                let styled =
-                  match String.index_opt warning '[' with
-                  | Some i when i >= 7 ->
-                      String.sub warning 0 (i - 7)
-                      ^ Driver_style.warning on "warning"
-                      ^ String.sub warning i (String.length warning - i)
-                  | _ -> warning
+          let _levels, manifest_error, diags = lint_diags config path source in
+          List.iter prerr_endline manifest_error;
+          let source, diags =
+            if config.Cli.lint_fix then (
+              let fixed, applied = apply_fixes source diags in
+              if applied > 0 && not config.Cli.dry_run then
+                Out_channel.with_open_bin path (fun oc ->
+                    Out_channel.output_string oc fixed);
+              if not config.Cli.quiet then
+                Printf.eprintf "%s %d lint fix%s in %s\n"
+                  (if config.Cli.dry_run then "would apply" else "applied")
+                  applied
+                  (if applied = 1 then "" else "es")
+                  path;
+              if config.Cli.dry_run then (source, diags)
+              else
+                let _l, _e, remaining = lint_diags config path fixed in
+                (fixed, remaining))
+            else (source, diags)
+          in
+          (match config.Cli.message_format with
+          | `Json ->
+              List.iter
+                (fun d ->
+                  print_endline (Diagnostic.render_json ~file:path ~source d))
+                diags
+          | `Human ->
+              let on = Driver_style.enabled config.Cli.color Unix.stdout in
+              let line_of offset =
+                let rec count i line =
+                  if i >= offset || i >= String.length source then line
+                  else
+                    count (i + 1) (if source.[i] = '\n' then line + 1 else line)
                 in
-                print_endline styled)
-              warnings;
-            if warnings <> [] && config.Cli.check_only then exit 1)
+                count 0 1
+              in
+              List.iter
+                (fun (d : Diagnostic.t) ->
+                  let severity =
+                    match d.severity with
+                    | Diagnostic.Error -> Driver_style.error on "error"
+                    | Diagnostic.Warning -> Driver_style.warning on "warning"
+                    | Diagnostic.Note -> "note"
+                    | Diagnostic.Help -> "help"
+                  in
+                  Printf.printf "%s:%d: %s[%s]: %s\n" path
+                    (line_of d.span.Span.start_off)
+                    severity d.code d.message)
+                diags);
+          let has_error =
+            manifest_error <> []
+            || List.exists
+                 (fun (d : Diagnostic.t) -> d.severity = Diagnostic.Error)
+                 diags
+          in
+          if has_error || (diags <> [] && config.Cli.check_only) then exit 1)
 
 (* Package template layout: the convention entry [main.va] sits beside
    [va.toml] (no [entry] key needed), and [src/] holds the package's

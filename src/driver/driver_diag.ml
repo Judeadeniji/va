@@ -160,55 +160,46 @@ let format_import_error ?config ~file ~source ~segments ~span msg =
     format_diagnostics ?config ~file ~source ~segments
       [ Diagnostic.error ~code ~span message ]
 
-let warning_name_of_code = function
-  | "W0001" -> Some "unused"
-  | "W0503" -> Some "unreachable"
-  | "W0002" -> Some "deprecated"
-  | "W0004" -> Some "dead_store"
-  | "W0005" -> Some "constant_condition"
-  | "W0006" -> Some "shadow"
-  | "W0007" -> Some "identical_branches"
-  | "W0008" -> Some "unreachable_arm"
-  | "W0009" -> Some "self_assignment"
-  | "W0010" -> Some "loop_progress"
-  | "W0011" -> Some "defer_in_loop"
-  | "W0012" -> Some "redundant_cast"
-  | _ -> None
+let warning_name_of_code code =
+  Option.map (fun f -> f.Lint_family.fname) (Lint_family.of_code code)
 
-let apply_warning_policy (config : Cli.config option) diags =
+(* Level policy for diagnostics from every pass. Syntax lints
+   already arrive leveled by their producer; applying the same
+   levels here is idempotent and covers the type-level families
+   (deprecated, redundant_cast, unreachable, legacy_method) whose
+   producers do not know the package config. A diagnostic that is
+   already an error for another reason (E0503 in release modes) is
+   never downgraded or dropped. [-Werror] promotes whatever
+   warnings remain. *)
+let apply_lint_levels (levels : Driver_lint_config.t) diags =
+  List.filter_map
+    (fun d ->
+      match Lint_family.of_code d.Diagnostic.code with
+      | None -> Some d
+      | Some family -> (
+          if d.Diagnostic.severity = Diagnostic.Error && d.code.[0] = 'E' then
+            Some d
+          else
+            match
+              Driver_lint_config.level_of levels family.Lint_family.fname
+            with
+            | Lint_family.Allow -> None
+            | Lint_family.Warn ->
+                Some { d with Diagnostic.severity = Diagnostic.Warning }
+            | Lint_family.Deny | Lint_family.Forbid ->
+                Some { d with Diagnostic.severity = Diagnostic.Error }))
+    diags
+
+let apply_warning_policy ?levels (config : Cli.config option) diags =
   let warn = match config with Some c -> c.Cli.warn | None -> [] in
-  let disabled name =
-    List.mem ("no-" ^ name) warn || List.mem ("Wno-" ^ name) warn
+  let levels =
+    match levels with
+    | Some levels -> levels
+    | None -> Driver_lint_config.cli_only warn
   in
-  let kept =
-    List.filter
-      (fun d ->
-        match warning_name_of_code d.Diagnostic.code with
-        | Some name ->
-            not
-              (disabled name
-              || disabled "lint"
-                 && List.mem name
-                      [
-                        "dead_store";
-                        "constant_condition";
-                        "shadow";
-                        "identical_branches";
-                        "unreachable_arm";
-                        "self_assignment";
-                        "loop_progress";
-                        "defer_in_loop";
-                        "redundant_cast";
-                      ])
-        | None -> true)
-      diags
-  in
+  let kept = apply_lint_levels levels diags in
   let promoted =
     List.mem "error" warn
     && List.exists (fun d -> d.Diagnostic.severity = Diagnostic.Warning) kept
   in
   (kept, promoted)
-
-(* Unused declaration warnings (D-DIA-6): parameters, private constants,
-   private functions, and imports never referenced in the file.
-   #[allow(unused)] on the item suppresses. *)

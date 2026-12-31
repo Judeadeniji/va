@@ -47,6 +47,7 @@ type config = {
   error_limit : int;
   filter : string option;
   check_only : bool;
+  lint_fix : bool;
   output : string option;
   libs : string list;
   color : [ `Auto | `Always | `Never ];

@@ -40,6 +40,7 @@ type config = {
   error_limit : int;
   filter : string option;
   check_only : bool;
+  lint_fix : bool;
   output : string option;
   libs : string list;
   color : [ `Auto | `Always | `Never ];
@@ -127,6 +128,7 @@ let default_config command =
     error_limit = 20;
     filter = None;
     check_only = false;
+    lint_fix = false;
     output = None;
     libs = [];
     color = `Auto;
@@ -175,6 +177,7 @@ let bool_flags =
     "static";
     "debug-info";
     "check";
+    "fix";
     "dry-run";
     "mir";
     "llvm";
@@ -286,7 +289,32 @@ let apply_flag config name value =
   | "sanitize" -> { config with sanitize = Some (need_value ()) }
   | "debug-info" -> { config with debug_info = true }
   | "lib" -> { config with libs = config.libs @ [ need_value () ] }
-  | "warn" -> { config with warn = config.warn @ [ need_value () ] }
+  | "warn" ->
+      let value = need_value () in
+      let family =
+        List.fold_left
+          (fun acc prefix ->
+            match acc with
+            | Some _ -> acc
+            | None ->
+                if String.starts_with ~prefix value then
+                  Some
+                    (String.sub value (String.length prefix)
+                       (String.length value - String.length prefix))
+                else None)
+          None
+          [ "no-"; "allow-"; "warn-"; "deny-"; "forbid-" ]
+        |> Option.value ~default:value
+      in
+      if value = "error" || Va_base.Lint_family.is_known_name family then
+        { config with warn = config.warn @ [ value ] }
+      else
+        usage_error
+          ("unknown warning family `" ^ family ^ "` in -W" ^ value
+         ^ ". Known families: "
+          ^ String.concat ", " Va_base.Lint_family.names
+          ^ ", plus error. For example -Wnaming, -Wno-unused,              \
+             -Wdeny-shadow, or -Werror")
   | "error-limit" -> (
       let value = need_value () in
       match int_of_string_opt value with
@@ -298,6 +326,7 @@ let apply_flag config name value =
   | "output" -> { config with output = Some (need_value ()) }
   | "filter" -> { config with filter = Some (need_value ()) }
   | "check" -> { config with check_only = true }
+  | "fix" -> { config with lint_fix = true }
   | "dry-run" -> { config with dry_run = true }
   | "registry" -> { config with registry = Some (need_value ()) }
   | "mir" | "llvm" | "asm" | "builtin" -> (
