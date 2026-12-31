@@ -371,7 +371,9 @@ let register_defer st expr is_err =
           | None -> None
           | Some slot ->
               let copy =
-                new_slot st (name ^ ".defer") slot.Mir.sty expr.Hir.espan
+                new_slot st
+                  (name ^ if is_err then ".errdefer" else ".defer")
+                  slot.Mir.sty expr.Hir.espan
               in
               let value =
                 emit_value st name slot.Mir.sty Mir.Prov_unknown (Mir.Load slot)

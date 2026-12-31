@@ -228,6 +228,18 @@ let is_package_ty package name = function
       type_name = name && identity_in_package package identity
   | _ -> false
 
+(* Allocator owners: the heap and testing types that own allocator
+   state. They are move-only and must-consume: transfer moves the
+   obligation to finish with [deinit], and the erased
+   [mem.Allocator] view, not a copy of the owner, is how other code
+   allocates through one. *)
+let is_allocator_owner_ty ty =
+  is_package_ty "heap" "Gpa" ty
+  || is_package_ty "heap" "Fixed" ty
+  || is_package_ty "heap" "Arena" ty
+  || is_package_ty "heap" "DebugAllocator" ty
+  || is_package_ty "testing" "FailingAllocator" ty
+
 let rec is_must_consume_ty ty =
   if is_sync_handle_ty ty then true
   else
@@ -236,6 +248,7 @@ let rec is_must_consume_ty ty =
     | Hir.Ty_named _ as t
       when is_package_ty "backdrop" "CancelSource" t
            || is_package_ty "backdrop" "OwnedBackdrop" t
+           || is_allocator_owner_ty t
            || is_package_ty "fs" "File" t
            || is_package_ty "fs" "FileReader" t
            || is_package_ty "fs" "FileWriter" t
@@ -346,6 +359,23 @@ let is_resource_handle_ty ty =
 
 let contains_resource_handle_ty_in decls ty =
   ty_contains decls [] is_resource_handle_ty ty
+
+let contains_allocator_owner_ty_in decls ty =
+  ty_contains decls [] is_allocator_owner_ty ty
+
+(* A must-consume handle that is not an allocator owner. A zero
+   value of a type that only contains allocator owners carries no
+   obligation, because a zero owner is not an owner; a zero value
+   that also contains another handle keeps that handle's
+   obligation. *)
+let contains_non_owner_must_consume_ty_in decls ty =
+  ty_contains decls []
+    (function
+      | Hir.Ty_join_handle _ -> true
+      | Hir.Ty_named _ as ty ->
+          is_must_consume_ty ty && not (is_allocator_owner_ty ty)
+      | _ -> false)
+    ty
 
 (* An optional or error-union node wrapping a resource handle.
    Transient fallible returns are fine; retaining one in a binding,

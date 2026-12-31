@@ -10,7 +10,16 @@ type oblig_state =
   | Consumed
 
 type init_state = Init | Uninit | Maybe_init
-type slot_state = { init : init_state; oblig : oblig_state; deferred : bool }
+
+type slot_state = {
+  init : init_state;
+  oblig : oblig_state;
+  deferred : bool;
+  (* An allocator view was taken from the inline owner in this
+     slot, so the owner value cannot move: the view points at this
+     slot. Cleared when the owner is finished or overwritten. *)
+  pinned : bool;
+}
 
 type state = {
   slots : (int * slot_state) list;
@@ -24,6 +33,10 @@ type state = {
   extracted : (int * (int * string)) list;
   finished : Span.t list;
   covered : Span.t list;
+  (* Value ids known to be the zero value, so storing one into an
+     allocator-owner slot creates no obligation: a zero owner is
+     not an owner. *)
+  zero_values : int list;
 }
 
 let empty_state =
@@ -39,12 +52,14 @@ let empty_state =
     extracted = [];
     finished = [];
     covered = [];
+    zero_values = [];
   }
 
 let slot_state st sid =
   match List.assoc_opt sid st.slots with
   | Some s -> s
-  | None -> { init = Uninit; oblig = No_oblig; deferred = false }
+  | None ->
+      { init = Uninit; oblig = No_oblig; deferred = false; pinned = false }
 
 let set_slot st sid s =
   { st with slots = (sid, s) :: List.remove_assoc sid st.slots }
@@ -87,6 +102,7 @@ let join_state a b =
               init = join_init sa.init sb.init;
               oblig = join_oblig sa.oblig sb.oblig;
               deferred = sa.deferred && sb.deferred;
+              pinned = sa.pinned || sb.pinned;
             } ))
         slot_ids;
     values =
@@ -120,13 +136,15 @@ let join_state a b =
     extracted = List.filter (fun pair -> List.mem pair b.extracted) a.extracted;
     finished = List.sort_uniq compare (a.finished @ b.finished);
     covered = List.sort_uniq compare (a.covered @ b.covered);
+    zero_values =
+      List.filter (fun vid -> List.mem vid b.zero_values) a.zero_values;
   }
 
 let state_equal a b =
   let norm_slots s =
     List.sort compare
       (List.map
-         (fun (sid, ss) -> (sid, ss.init, ss.oblig, ss.deferred))
+         (fun (sid, ss) -> (sid, ss.init, ss.oblig, ss.deferred, ss.pinned))
          s.slots)
   in
   let norm_values s = List.sort compare s.values in
@@ -137,6 +155,7 @@ let state_equal a b =
   && List.sort compare a.addr_slots = List.sort compare b.addr_slots
   && List.sort compare a.slot_depths = List.sort compare b.slot_depths
   && a.scope_depth = b.scope_depth
+  && List.sort compare a.zero_values = List.sort compare b.zero_values
 
 let diag code span message = Diagnostic.error ~code ~span message
 let ty_name ty = Hir_pp.ty_to_string ty
@@ -152,7 +171,8 @@ let is_bare_must_consume ty =
          || Mir.is_package_ty "fs" "File" t
          || Mir.is_package_ty "fs" "FileReader" t
          || Mir.is_package_ty "fs" "FileWriter" t
-         || Mir.is_package_ty "process" "Child" t ->
+         || Mir.is_package_ty "process" "Child" t
+         || Mir.is_allocator_owner_ty t ->
       true
   | _ -> false
 
@@ -308,6 +328,88 @@ let report ctx d =
             ctx.diags)
   then ctx.diags <- d :: ctx.diags
 
+(* Allocator owner methods borrow or finish through a pointer
+   receiver, so they are recognized by callee identity and receiver
+   address origin rather than by a must-consume argument. The
+   callee path is normalized to the defining package, and the
+   receiver pointee must be that package's owner type, so a user
+   type or function sharing a name does not borrow or finish. *)
+type owner_method = {
+  om_package : string;
+  om_owner : string;
+  om_method : string;
+  om_inline : bool;
+}
+
+let owner_methods =
+  [
+    ( "heap",
+      "Fixed",
+      true,
+      [ "allocator"; "used"; "remaining"; "owns"; "reset"; "deinit" ] );
+    ( "heap",
+      "Arena",
+      true,
+      [ "allocator"; "reserved"; "reset"; "reset_free"; "deinit" ] );
+    ( "heap",
+      "Gpa",
+      false,
+      [ "allocator"; "thread_safe_allocator"; "stats"; "deinit" ] );
+    ( "heap",
+      "DebugAllocator",
+      true,
+      [
+        "allocator";
+        "violations";
+        "last_violation";
+        "live_count";
+        "live_bytes";
+        "deinit";
+      ] );
+    ( "testing",
+      "FailingAllocator",
+      true,
+      [ "allocator"; "allocations"; "failures"; "set_fail_after"; "deinit" ] );
+  ]
+
+let owner_method_of path args =
+  match (path, args) with
+  | [ package; last ], receiver :: _ -> (
+      match String.split_on_char '$' last with
+      | [ owner; method_name ] -> (
+          match
+            List.find_opt
+              (fun (pkg, name, _, _) -> pkg = package && name = owner)
+              owner_methods
+          with
+          | Some (_, _, inline, methods)
+            when List.mem method_name methods
+                 &&
+                 match receiver.Mir.vty with
+                 | Hir.Ty_pointer pointee ->
+                     Mir.is_package_ty package owner pointee
+                 | _ -> false ->
+              Some
+                {
+                  om_package = package;
+                  om_owner = owner;
+                  om_method = method_name;
+                  om_inline = inline;
+                }
+          | _ -> None)
+      | _ -> None)
+  | _ -> None
+
+let pin_diag span name ty =
+  diag "E0519" span
+    (Printf.sprintf
+       "`%s` cannot move here because an allocator view taken from it points \
+        at this binding, so moving this %s would strand the view on the old \
+        slot while the moved owner carries a second copy of its state. Finish \
+        the owner here with `unsafe { %s.deinit() }` after the view's last \
+        use, or move the owner before taking the view"
+       name (ty_name ty) name)
+
 (* Storage that cannot preserve the obligation to finish a resource
    handle exactly once is rejected wherever it appears, including
    inside [unsafe]: the boundary is storage and retention, not
@@ -348,12 +450,11 @@ let check_extract_use ctx st v span =
   | Some sid when List.exists (fun (s, _) -> s = sid) st.taken -> ()
   | _ -> check_value_use ctx st v span
 
-let consume_value ?(allow_taken = false) ctx st v span =
+let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
   check_value_use ctx st v span;
   (match List.assoc_opt v.Mir.vid st.origins with
   | Some sid
-    when must_consume ctx v.Mir.vty
-         && (not allow_taken)
+    when must_consume ctx v.Mir.vty && (not allow_taken)
          && List.exists (fun (s, _) -> s = sid) st.taken
          && not (is_bare_must_consume v.Mir.vty) ->
       report ctx
@@ -362,6 +463,12 @@ let consume_value ?(allow_taken = false) ctx st v span =
             the whole value cannot be copied or moved now: that would \
             duplicate the taken handle. Finish the remaining handles where \
             they are")
+  | _ -> ());
+  (match List.assoc_opt v.Mir.vid st.origins with
+  | Some sid
+    when (not allow_pinned) && (slot_state st sid).pinned
+         && Mir.contains_allocator_owner_ty_in ctx.decls v.Mir.vty ->
+      report ctx (pin_diag span v.Mir.vname v.Mir.vty)
   | _ -> ());
   (match List.assoc_opt v.Mir.vid st.origins with
   | Some sid when (slot_state st sid).deferred && must_consume ctx v.Mir.vty ->
@@ -436,6 +543,25 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
             (slot.Mir.sid, st.scope_depth)
             :: List.remove_assoc slot.Mir.sid st.slot_depths;
         }
+    | Mir.Addr_of slot ->
+        let ss = slot_state st slot.Mir.sid in
+        (match ss.oblig with
+        | Consumed when must_consume ctx slot.Mir.sty && not ss.deferred ->
+            report ctx
+              (diag "E0502" span
+                 (Printf.sprintf
+                    "`%s` was already moved or finished, so this %s cannot be \
+                     used again"
+                    slot.Mir.sname (ty_name slot.Mir.sty)))
+        | _ when ss.deferred && must_consume ctx slot.Mir.sty ->
+            report ctx
+              (diag "E0502" span
+                 (Printf.sprintf
+                    "`%s` is already scheduled to be finished by a `defer`, so \
+                     it cannot also be used or moved here"
+                    slot.Mir.sname))
+        | Live _ | Maybe_live _ | No_oblig | Consumed -> ());
+        st
     | Mir.Load slot ->
         let ss = slot_state st slot.Mir.sid in
         if ss.init <> Init then
@@ -449,13 +575,12 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         | Consumed
           when (must_consume ctx slot.Mir.sty
                || match slot.Mir.sty with Hir.Ty_fn _ -> true | _ -> false)
-               && not ss.deferred
+               && (not ss.deferred)
                (* A container with some fields taken out may be loaded
                   again to take a sibling field; extraction rejects a
                   repeated field and whole-value copy rejects any
                   taken field, so this cannot duplicate a handle. *)
-               && not (List.exists (fun (s, _) -> s = slot.Mir.sid) st.taken)
-          ->
+               && not (List.exists (fun (s, _) -> s = slot.Mir.sid) st.taken) ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
@@ -520,33 +645,84 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                      this %s first, for example with `join()` or `close()`"
                     o.oname (ty_name o.oty)))
         | No_oblig | Consumed -> ());
+        let is_errdefer_snapshot =
+          String.ends_with ~suffix:".errdefer" slot.Mir.sname
+        in
+        let errdefer_owner =
+          is_errdefer_snapshot
+          && Mir.contains_allocator_owner_ty_in ctx.decls slot.Mir.sty
+        in
+        if errdefer_owner then
+          report ctx
+            (diag "E0501" span
+               (Printf.sprintf
+                  "`errdefer` cannot finish this %s yet: it snapshots the \
+                   owner now, and allocations made through a view after this \
+                   point would leave the snapshot stale, so the error path \
+                   would deinit the wrong state. Use `defer unsafe { \
+                   owner.deinit() }` when the owner is finished on every path, \
+                   or deinit explicitly on the error path"
+                  (ty_name slot.Mir.sty)));
         let oblig =
-          match value_oblig st v with
-          | (Live _ | Maybe_live _) as o -> o
-          | No_oblig | Consumed ->
-              if
-                must_consume ctx slot.Mir.sty
-                && not
-                     (ctx.borrow_receiver
-                     && (slot.Mir.sname = "self" || slot.Mir.sname = "cond"))
-              then
-                Live
-                  {
-                    ospan = span;
-                    oname = slot.Mir.sname;
-                    oty = slot.Mir.sty;
-                    odepth = st.scope_depth;
-                  }
-              else No_oblig
+          if errdefer_owner then No_oblig
+          else
+            match value_oblig st v with
+            | Live o -> Live { o with oname = slot.Mir.sname }
+            | Maybe_live o -> Maybe_live { o with oname = slot.Mir.sname }
+            | No_oblig | Consumed ->
+                if
+                  must_consume ctx slot.Mir.sty
+                  (* A zero owner is not an owner: storing the zero
+                     value into a slot that only contains allocator
+                     owners creates no obligation. *)
+                  && (not
+                        (List.mem v.Mir.vid st.zero_values
+                        && Mir.contains_allocator_owner_ty_in ctx.decls
+                             slot.Mir.sty
+                        && not
+                             (Mir.contains_non_owner_must_consume_ty_in
+                                ctx.decls slot.Mir.sty)))
+                  && not
+                       (ctx.borrow_receiver
+                       && (slot.Mir.sname = "self" || slot.Mir.sname = "cond"))
+                then
+                  Live
+                    {
+                      ospan = span;
+                      oname = slot.Mir.sname;
+                      oty = slot.Mir.sty;
+                      odepth = st.scope_depth;
+                    }
+                else No_oblig
         in
         let is_defer_snapshot =
-          String.ends_with ~suffix:".defer" slot.Mir.sname
+          is_errdefer_snapshot
+          || String.ends_with ~suffix:".defer" slot.Mir.sname
           || String.contains slot.Mir.sname '.'
              && List.mem "defer" (String.split_on_char '.' slot.Mir.sname)
         in
-        let st = consume_value ctx st v span in
+        let origin_oblig = value_oblig st v in
+        let st = consume_value ~allow_pinned:is_defer_snapshot ctx st v span in
         let st =
-          if is_defer_snapshot then
+          if errdefer_owner then
+            (* The rejected errdefer snapshot discharges nothing:
+               put the obligation back on the origin binding so the
+               success path is checked normally and the rejection
+               does not cascade. *)
+            match List.assoc_opt v.Mir.vid st.origins with
+            | Some sid ->
+                let orig = slot_state st sid in
+                set_slot st sid
+                  {
+                    orig with
+                    oblig =
+                      (match origin_oblig with
+                      | (Live _ | Maybe_live _) as o -> o
+                      | No_oblig | Consumed -> orig.oblig);
+                    deferred = false;
+                  }
+            | None -> st
+          else if is_defer_snapshot then
             match List.assoc_opt v.Mir.vid st.origins with
             | Some sid ->
                 let orig = slot_state st sid in
@@ -559,7 +735,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           | Live o | Maybe_live o -> { st with covered = o.ospan :: st.covered }
           | No_oblig | Consumed -> st
         in
-        set_slot st slot.Mir.sid { init = Init; oblig; deferred = ss.deferred }
+        set_slot st slot.Mir.sid
+          { init = Init; oblig; deferred = ss.deferred; pinned = false }
     | Mir.Call (callee, args, _) ->
         let path =
           Mir.normalize_stdlib_path
@@ -575,6 +752,52 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               match List.assoc_opt (String.concat "." path) ctx.out_params with
               | Some idxs -> idxs
               | None -> [])
+        in
+        (* Allocator owner borrow, pin, and finish through the
+           pointer receiver. [allocator()] on an inline owner pins
+           its slot; [deinit()] finishes the obligation and clears
+           the pin; reset and the query methods borrow. A receiver
+           that is not a local slot (a [*Owner] parameter) transfers
+           nothing here: the caller binding keeps its obligation. *)
+        let st =
+          match (owner_method_of path args, args) with
+          | Some om, receiver :: _ -> (
+              match List.assoc_opt receiver.Mir.vid st.addr_slots with
+              | None -> st
+              | Some sid ->
+                  let ss = slot_state st sid in
+                  if
+                    (om.om_method = "reset" || om.om_method = "reset_free")
+                    && ss.deferred
+                    &&
+                    match ss.oblig with
+                    | Live _ | Maybe_live _ -> true
+                    | No_oblig | Consumed -> false
+                  then (
+                    report ctx
+                      (diag "E0502" span
+                         (Printf.sprintf
+                            "a deferred `%s` does not reset the owner that \
+                             allocator views point at, because `defer` \
+                             snapshots the owner value. Reset the owner \
+                             directly where the views are dead, or defer \
+                             `deinit()` instead"
+                            om.om_method));
+                    (* Discharge the snapshot so the rejection does
+                       not cascade into a forgotten-owner report. *)
+                    set_slot st sid { ss with oblig = Consumed })
+                  else if om.om_method = "deinit" then
+                    let finished =
+                      match ss.oblig with
+                      | Live o | Maybe_live o -> o.ospan :: st.finished
+                      | No_oblig | Consumed -> st.finished
+                    in
+                    set_slot { st with finished } sid
+                      { ss with oblig = Consumed; pinned = false }
+                  else if om.om_method = "allocator" && om.om_inline then
+                    set_slot st sid { ss with pinned = true }
+                  else st)
+          | _ -> st
         in
         (* Every must-consume argument is consumed by the call:
            join/detach/close consume by design (D-CON-2/D-CON-15);
@@ -760,6 +983,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                       {
                         init = Init;
                         deferred = ss.deferred;
+                        pinned = false;
                         oblig =
                           Live
                             {
@@ -808,7 +1032,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                 finished. Keep it in a local binding and finish it with \
                 `join()` or `close()`")
         else if
-          Mir.contains_resource_handle_ty_in ctx.decls v.Mir.vty
+          (Mir.contains_resource_handle_ty_in ctx.decls v.Mir.vty
+          || Mir.contains_allocator_owner_ty_in ctx.decls v.Mir.vty)
           && (not (List.mem_assoc addr.Mir.vid st.addr_slots))
           && not (List.mem addr.Mir.vid ctx.param_values)
         then
@@ -871,6 +1096,13 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         match instr.Mir.iresult with
         | Some result when must_consume ctx result.Mir.vty -> (
             check_extract_use ctx st v span;
+            (match List.assoc_opt v.Mir.vid st.origins with
+            | Some sid
+              when (slot_state st sid).pinned
+                   && Mir.contains_allocator_owner_ty_in ctx.decls
+                        result.Mir.vty ->
+                report ctx (pin_diag span v.Mir.vname result.Mir.vty)
+            | _ -> ());
             match List.assoc_opt v.Mir.vid st.origins with
             | Some sid ->
                 if List.mem (sid, field) st.taken then (
@@ -1000,6 +1232,13 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         | Mir.Make_optional None
         | Mir.Make_error_union (_, true) ->
             No_oblig
+        | Mir.Convert (v, _)
+        | Mir.Unwrap_error v
+        | Mir.Unwrap_optional v
+        | Mir.Make_optional (Some v)
+        | Mir.Make_error_union (v, false)
+          when List.mem v.Mir.vid st0.zero_values ->
+            No_oblig
         | _ ->
             Live
               {
@@ -1028,6 +1267,28 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         | _ -> oblig
       in
       let st = set_value st result oblig in
+      let st =
+        match instr.Mir.idesc with
+        | Mir.Zero _ | Mir.Null
+        | Mir.Make_optional None
+        | Mir.Make_error_union (_, true) ->
+            { st with zero_values = result.Mir.vid :: st.zero_values }
+        | Mir.Convert (v, _)
+        | Mir.Unwrap_error v
+        | Mir.Unwrap_optional v
+        | Mir.Make_optional (Some v)
+        | Mir.Make_error_union (v, false)
+          when List.mem v.Mir.vid st0.zero_values ->
+            { st with zero_values = result.Mir.vid :: st.zero_values }
+        | Mir.Load slot
+          when (slot_state st0 slot.Mir.sid).oblig = No_oblig
+               && Mir.contains_allocator_owner_ty_in ctx.decls slot.Mir.sty
+               && not
+                    (Mir.contains_non_owner_must_consume_ty_in ctx.decls
+                       slot.Mir.sty) ->
+            { st with zero_values = result.Mir.vid :: st.zero_values }
+        | _ -> st
+      in
       match instr.Mir.idesc with
       | Mir.Extract (v, field) -> (
           match List.assoc_opt v.Mir.vid st.origins with
@@ -1082,6 +1343,14 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           else st
       | _ -> st)
   | Some result -> (
+      let st =
+        match instr.Mir.idesc with
+        | Mir.Zero _ | Mir.Null
+        | Mir.Make_optional None
+        | Mir.Make_error_union (_, true) ->
+            { st with zero_values = result.Mir.vid :: st.zero_values }
+        | _ -> st
+      in
       match instr.Mir.idesc with
       | Mir.Load slot ->
           {

@@ -317,6 +317,16 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
             file_child = true;
             noun = "child process";
           }
+      else if
+        pkg = Some "heap"
+        && List.mem last [ "Gpa"; "Fixed"; "Arena"; "DebugAllocator" ]
+        || (pkg = Some "testing" && last = "FailingAllocator")
+      then
+        bare_handle
+          (handle_display st
+             (match pkg with Some p -> p | None -> "heap")
+             last ty)
+          "allocator owner"
       else if pkg = Some "backdrop" && last = "CancelSource" then
         bare_handle
           (handle_display st "backdrop" "CancelSource" ty)
@@ -569,7 +579,13 @@ let check_alloc_formation st (t : template) args span =
   if template_pkg t = Some "mem" && List.mem t.tname alloc_formation_names then
     match args with
     | arg :: _ when not (contains_unresolved st arg) -> (
-        match find_handle st true arg with
+        match
+          match find_handle st false arg with
+          | Some handle
+            when handle.file_child || handle.noun = "allocator owner" ->
+              Some handle
+          | _ -> None
+        with
         | Some handle ->
             let span = effective_span st span in
             let key = "mem." ^ t.tname ^ "(" ^ encode_ty arg ^ ")" in

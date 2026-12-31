@@ -51,16 +51,29 @@ let check_exits ctx st (fn : Mir.fn) term =
     then
       report ctx
         (diag "E0501" span
-           (Printf.sprintf
-              "`%s` is never finished on the %s path. Finish this %s exactly \
-               once, for example with `join()`, `detach()`, or `close()`"
-              o.oname where (ty_name o.oty)))
+           (if Mir.contains_allocator_owner_ty_in ctx.decls o.oty then
+              Printf.sprintf
+                "`%s` is never finished on the %s path. Finish this %s exactly \
+                 once with `unsafe { %s.deinit() }`, or transfer it to the \
+                 caller by returning it"
+                o.oname where (ty_name o.oty) o.oname
+            else
+              Printf.sprintf
+                "`%s` is never finished on the %s path. Finish this %s exactly \
+                 once, for example with `join()`, `detach()`, or `close()`"
+                o.oname where (ty_name o.oty)))
   in
   let returned_slot =
     match returned_vid with
     | Some vid -> List.assoc_opt vid st.origins
     | None -> None
   in
+  (match (term.Mir.tdesc, returned_slot) with
+  | Mir.Return (Some v), Some sid
+    when (slot_state st sid).pinned
+         && Mir.contains_allocator_owner_ty_in ctx.decls v.Mir.vty ->
+      report ctx (pin_diag span v.Mir.vname v.Mir.vty)
+  | _ -> ());
   List.iter
     (fun slot ->
       if Some slot.Mir.sid <> returned_slot then

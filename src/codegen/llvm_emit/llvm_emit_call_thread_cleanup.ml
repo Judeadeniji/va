@@ -127,6 +127,20 @@ let deinit_symbol e ty =
       | _ -> None)
     e.local_fns
 
+(* Allocator owner deinit takes a pointer receiver and returns
+   [void] or a leak count. The deinit instantiation is in the
+   program whenever the child finishes the owner, which flow
+   checking requires. *)
+let owner_deinit_symbol e ty =
+  List.find_map
+    (fun (name, fn) ->
+      match fn.Mir.fparams with
+      | [ param ] when param.Mir.vty = Hir.Ty_pointer ty && is_deinit_name name
+        ->
+          Some (T.fn_symbol name, fn.Mir.fret)
+      | _ -> None)
+    e.local_fns
+
 let rec cleanup_value e ptr ty =
   if not (must_consume e ty) then ()
   else
@@ -167,6 +181,13 @@ let rec cleanup_value e ptr ty =
               | _ -> "__va_sync_decref_free"
             in
             call_void e (Printf.sprintf "@%s(ptr %s)" helper state))
+    | Hir.Ty_named _ when Mir.is_allocator_owner_ty ty -> (
+        match owner_deinit_symbol e ty with
+        | Some (symbol, Hir.Ty_void) ->
+            call_void e (Printf.sprintf "@%s(ptr %s)" symbol ptr)
+        | Some (symbol, _) ->
+            call_discard_i64 e (Printf.sprintf "@%s(ptr %s)" symbol ptr)
+        | None -> ())
     | Hir.Ty_named path -> (
         match T.decl_of e.ctx path with
         | Some (Mir.Decl_struct (_, fields, layout, _)) ->

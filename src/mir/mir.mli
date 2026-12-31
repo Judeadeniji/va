@@ -192,6 +192,11 @@ val is_package_ty : string -> string -> ty -> bool
     defined by a module of the standard library [package], however it was
     reached (direct import, re-export, or alias). *)
 
+val is_allocator_owner_ty : ty -> bool
+(** [heap.Gpa], [heap.Fixed], [heap.Arena], [heap.DebugAllocator], and
+    [testing.FailingAllocator]: move-only allocator owners that must be finished
+    with [deinit] exactly once or transferred. *)
+
 val is_must_consume_ty : ty -> bool
 (** [thread.JoinHandle(T)] and [backdrop.CancelSource] (D-CTL-9, D-MEM-9): the
     v0.1 non-copyable, must-consume types. *)
@@ -206,6 +211,8 @@ val is_resource_handle_ty : ty -> bool
     threads or be retained in untracked storage. *)
 
 val contains_resource_handle_ty_in : type_decl list -> ty -> bool
+val contains_allocator_owner_ty_in : type_decl list -> ty -> bool
+val contains_non_owner_must_consume_ty_in : type_decl list -> ty -> bool
 
 val contains_retained_handle_form_in : type_decl list -> ty -> bool
 (** True when the type contains an optional or error-union node wrapping a

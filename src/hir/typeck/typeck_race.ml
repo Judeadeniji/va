@@ -116,9 +116,33 @@ let handle_names =
     [ "process"; "Child" ];
   ]
 
+let owner_names =
+  [
+    [ "heap"; "Gpa" ];
+    [ "heap"; "Fixed" ];
+    [ "heap"; "Arena" ];
+    [ "heap"; "DebugAllocator" ];
+    [ "testing"; "FailingAllocator" ];
+  ]
+
+(* Allocator owners other than [heap.Gpa] keep their state in the
+   owner value and are not synchronized: they stay in one thread.
+   [heap.Gpa] may move once, and sharing goes through
+   [mem.ThreadSafeAllocator] views while one thread keeps the
+   owner and its deinit obligation. *)
+let single_thread_owner_names =
+  List.filter (fun name -> name <> [ "heap"; "Gpa" ]) owner_names
+
+let owner_reason path =
+  "it contains a `" ^ String.concat "." path
+  ^ "` allocator owner, which is single-threaded: its state lives in the owner \
+     value and allocator views point at that binding. Keep the owner in one \
+     thread and send plain data, or share a `heap.Gpa` through \
+     `gpa.thread_safe_allocator()` views while one thread keeps the owner"
+
 let is_must_consume_named ctx path =
   is_named ctx path
-    (handle_names
+    (handle_names @ owner_names
     @ [ [ "backdrop"; "CancelSource" ]; [ "backdrop"; "OwnedBackdrop" ] ])
   || is_sync_handle_path (canonical ctx path)
 
@@ -307,7 +331,9 @@ let rec classify ctx ~in_scope ~seen ty : string option =
   | Hir.Ty_join_handle inner -> classify ctx ~in_scope ~seen inner
   | Hir.Ty_module _ | Hir.Ty_type -> Some "it is not a runtime value"
   | Hir.Ty_named path -> (
-      if
+      if is_named ctx path single_thread_owner_names then
+        Some (owner_reason (canonical ctx path))
+      else if
         (* Resource handles classify by their fields: the descriptor is
          a plain integer, and the obligation moves with the value.
          Routes that cannot preserve the obligation reject the handle
@@ -630,6 +656,8 @@ let rec payload_classify ctx kind ~seen ty : string option =
             bad
               ("it contains a synchronized handle (`" ^ String.concat "." path
              ^ "`), which moves once and cannot be copied into a payload")
+      else if is_named ctx path single_thread_owner_names then
+        bad (owner_reason path)
       else if is_named ctx path handle_names then bad payload_reason
       else if is_named ctx path [ [ "backdrop"; "Backdrop" ] ] then
         bad

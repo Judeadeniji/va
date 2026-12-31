@@ -221,6 +221,11 @@ let registry =
        finishes it if starting the child fails; it cannot be returned from a \
        child, queued in a channel, shared across parallel workers, or kept \
        under a slice or pointer." );
+    ( "E0519",
+      "An allocator view taken from this owner points at this binding, so the \
+       owner cannot move while the view may still be used. Finish the owner \
+       here with `unsafe { owner.deinit() }` after the view's last use, or \
+       move the owner before taking the view." );
     ( "W0503",
       "This code can never run because control flow never reaches it. Remove \
        it, or fix the condition or return above it." );

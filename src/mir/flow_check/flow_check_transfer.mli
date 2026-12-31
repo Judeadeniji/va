@@ -10,7 +10,13 @@ type oblig_state =
   | Consumed
 
 type init_state = Init | Uninit | Maybe_init
-type slot_state = { init : init_state; oblig : oblig_state; deferred : bool }
+
+type slot_state = {
+  init : init_state;
+  oblig : oblig_state;
+  deferred : bool;
+  pinned : bool;
+}
 
 type state = {
   slots : (int * slot_state) list;
@@ -24,6 +30,7 @@ type state = {
   extracted : (int * (int * string)) list;
   finished : Span.t list;
   covered : Span.t list;
+  zero_values : int list;
 }
 
 type ctx = {
@@ -44,6 +51,7 @@ val value_oblig : state -> Mir.value -> oblig_state
 val join_state : state -> state -> state
 val state_equal : state -> state -> bool
 val diag : string -> Span.t -> string -> Diagnostic.t
+val pin_diag : Span.t -> string -> Hir.ty -> Diagnostic.t
 val storage_diag : Span.t -> string -> Hir.ty -> Diagnostic.t
 val ty_name : Hir.ty -> string
 val report : ctx -> Diagnostic.t -> unit
