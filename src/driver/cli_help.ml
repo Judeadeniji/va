@@ -83,15 +83,6 @@ let commands =
       "va fix <FILE> [--dry-run]"
       [ "va fix main.va"; "va fix main.va --dry-run" ]
       [ "check"; "dry-run" ] 1 1 "FILE";
-    info "Source tools" "lint" "Report lint warnings"
-      "va lint <FILE> [--check] [--fix] [--json] [-W<WARN>]"
-      [
-        "va lint main.va";
-        "va lint main.va --fix";
-        "va lint main.va -Wnaming --json";
-      ]
-      [ "check"; "fix"; "dry-run"; "warn" ]
-      1 1 "FILE";
     info "Source tools" "doc" "Generate API documentation"
       "va doc [PATH...] [--message-format=json]"
       [ "va doc"; "va doc main.va"; "va doc --message-format=json main.va" ]
@@ -281,7 +272,7 @@ let exit_codes (c : command_info) =
        usage error · 101 panic"
   | "test" | "bench" ->
       "0 all passed · 1 failures or compile failure · 2 usage error"
-  | "fmt" | "fix" | "lint" ->
+  | "fmt" | "fix" ->
       "0 clean · 1 not formatted, lint errors, or warnings with --check · 2 \
        usage error"
   | _ -> "0 success · 1 compile failure · 2 usage error · 101 panic"
@@ -295,7 +286,7 @@ let file_types (c : command_info) =
          check/test/bench/dump also accept lib.va beside va.toml)"
   | "fmt" ->
       Some "FILE is a .va source file, a directory of .va files, or - for stdin"
-  | "fix" | "lint" | "doc" | "lex" -> Some "FILE is a .va source file"
+  | "fix" | "doc" | "lex" -> Some "FILE is a .va source file"
   | _ -> None
 
 let flag_group = function

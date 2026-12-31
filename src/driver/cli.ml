@@ -9,7 +9,6 @@ type command =
   | Bench
   | Fmt
   | Doc
-  | Lint
   | New
   | Init
   | Lsp
@@ -74,7 +73,6 @@ let command_name = function
   | Bench -> "bench"
   | Fmt -> "fmt"
   | Doc -> "doc"
-  | Lint -> "lint"
   | New -> "new"
   | Init -> "init"
   | Lsp -> "lsp"
@@ -99,7 +97,6 @@ let command_of_name = function
   | "bench" -> Some Bench
   | "fmt" -> Some Fmt
   | "doc" -> Some Doc
-  | "lint" -> Some Lint
   | "new" -> Some New
   | "init" -> Some Init
   | "lsp" -> Some Lsp
@@ -387,14 +384,20 @@ let print_help color_choice topic =
             (Driver_style.error err_on "error:"
             ^ " unknown command `" ^ name ^ "`"
             ^
-            match
-              Cli_help.suggest name
-                (List.map
-                   (fun (c : Cli_help.command_info) -> c.name)
-                   Cli_help.commands)
-            with
-            | Some suggestion -> ". Did you mean `" ^ suggestion ^ "`?"
-            | None -> "");
+            match name with
+            | "lint" -> ". Lint findings live behind `va check --lint`"
+            | "fix" ->
+                ". Verified fixes live behind `va check --fix`; formatting is \
+                 `va fmt`"
+            | _ -> (
+                match
+                  Cli_help.suggest name
+                    (List.map
+                       (fun (c : Cli_help.command_info) -> c.name)
+                       Cli_help.commands)
+                with
+                | Some suggestion -> ". Did you mean `" ^ suggestion ^ "`?"
+                | None -> ""));
           print_string (Cli_help.render_main ~color:on);
           exit 2)
 
@@ -469,9 +472,15 @@ let parse args =
               usage_error
                 ("unknown command `" ^ first ^ "`"
                 ^
-                match suggestion with
-                | Some s -> ". Did you mean `" ^ s ^ "`?"
-                | None -> "")
+                match first with
+                | "lint" -> ". Lint findings live behind `va check --lint`"
+                | "fix" ->
+                    ". Verified fixes live behind `va check --fix`; formatting \
+                     is `va fmt`"
+                | _ -> (
+                    match suggestion with
+                    | Some s -> ". Did you mean `" ^ s ^ "`?"
+                    | None -> ""))
           | None, [] ->
               (* Only flags: va --verbose builds the package entry. *)
               (Build, [])

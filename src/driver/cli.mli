@@ -16,7 +16,6 @@ type command =
   | Bench
   | Fmt
   | Doc
-  | Lint
   | New
   | Init
   | Lsp

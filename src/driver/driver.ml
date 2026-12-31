@@ -1409,7 +1409,6 @@ let run () =
       | Cli.Bench -> run_cases config ~bench:true
       | Cli.Fmt -> fmt config
       | Cli.Doc -> Driver_tooling.doc config
-      | Cli.Lint -> Driver_tooling.lint config
       | Cli.New -> Driver_tooling.new_package config
       | Cli.Init -> Driver_tooling.init_package config
       | Cli.Env -> (
