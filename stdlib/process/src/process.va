@@ -41,6 +41,7 @@ struct RawArgs {
 /// once, by `wait`: copying it moves it, and using it after a
 /// consuming wait is a compile error. `kill` and `pid` only
 /// borrow it.
+#[must_consume(using = [wait])]
 pub struct Child {
     pid: i64
 }

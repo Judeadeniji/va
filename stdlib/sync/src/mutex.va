@@ -7,6 +7,7 @@ const condvar = @import("./condvar")
 const handle = @import("./handle")
 
 
+#[must_consume(using = [deinit])]
 pub fn Mutex(T: type): type {
     return struct {
         token: handle.HandleToken

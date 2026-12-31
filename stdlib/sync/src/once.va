@@ -6,6 +6,7 @@ const backdrop = @import("backdrop")
 const handle = @import("./handle")
 
 
+#[must_consume(using = [deinit])]
 pub struct Once {
     token: handle.HandleToken
 }
@@ -99,6 +100,7 @@ pub fn Once.call(self: Once, bd: backdrop.Backdrop, f: fn(): void): void | backd
     }
 }
 
+#[must_consume(using = [deinit])]
 pub fn OnceValue(T: type): type {
     return struct {
         token: handle.HandleToken

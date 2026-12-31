@@ -32,6 +32,7 @@ pub struct Backdrop {
 /// transferable across threads by move or clone; the compiler
 /// validates the complete safe interface at this declaration.
 #[synchronized]
+#[must_consume(using = [close])]
 pub struct OwnedBackdrop {
     node: *u8,
     reserved: *u8
@@ -43,6 +44,7 @@ pub struct OwnedBackdrop {
 /// synchronized and safely transferable across threads by move;
 /// the compiler validates the complete safe interface here.
 #[synchronized]
+#[must_consume(using = [close])]
 pub struct CancelSource {
     node: *u8,
     reserved: *u8

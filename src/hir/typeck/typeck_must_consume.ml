@@ -14,6 +14,12 @@ module Ast = Va_syntax.Ast
 
 type decl_kind = Concrete | Generic of string list
 
+let join_handle_decl =
+  {
+    Hir.mc_path = [ "thread"; "JoinHandle" ];
+    mc_finishers = [ "join"; "detach" ];
+  }
+
 let is_type_fn (f : Ast.item) =
   match f.idesc with
   | Ast.Item_fn fn -> (
@@ -179,12 +185,8 @@ let method_names ~type_name ~kind items =
   List.filter_map
     (fun item ->
       match fn_name item with
-      | Some name
-        when owner_matches ~type_name ~kind item
-             ||
-             match self_param item with
-             | Some ty -> receiver_matches ~type_name ~kind ty
-             | None -> false ->
+      | Some name when classify ~type_name ~kind ~fields:[] items name = Valid
+        ->
           Some name
       | _ -> None)
     items

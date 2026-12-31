@@ -6,6 +6,7 @@ const backdrop = @import("backdrop")
 const handle = @import("./handle")
 
 
+#[must_consume(using = [deinit])]
 pub struct Semaphore {
     token: handle.HandleToken
 }

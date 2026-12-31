@@ -25,12 +25,14 @@ pub enum(error) RecvError {
     Canceled
 }
 
+#[must_consume(using = [close, deinit])]
 pub fn Sender(T: type): type {
     return struct {
         token: handle.HandleToken
     }
 }
 
+#[must_consume(using = [close, deinit])]
 pub fn Receiver(T: type): type {
     return struct {
         token: handle.HandleToken
@@ -381,10 +383,12 @@ pub enum(error) BytesRecvError {
     TooSmall
 }
 
+#[must_consume(using = [close, deinit])]
 pub struct BytesSender {
     token: handle.HandleToken
 }
 
+#[must_consume(using = [close, deinit])]
 pub struct BytesReceiver {
     token: handle.HandleToken
 }

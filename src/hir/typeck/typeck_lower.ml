@@ -888,6 +888,7 @@ let lower_file checker ~target ~name ?(user_modules = [])
         mitems = items;
         mexports;
         mwarnings = diagnostics ctx;
-        mmust_consume = must_consume_decls;
+        mmust_consume =
+          Typeck_must_consume.join_handle_decl :: must_consume_decls;
         msynchronized = ctx.synchronized_types;
       }

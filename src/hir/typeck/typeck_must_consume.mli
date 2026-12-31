@@ -5,6 +5,10 @@
     not read the attribute yet; the hardcoded recognition in MIR stays
     authoritative until a later gate. *)
 
+val join_handle_decl : Hir.must_consume_decl
+(** The compiler-generated thread.JoinHandle(T) declaration. Its finishers are
+    join and detach; there is no close method. *)
+
 val validate :
   Typeck_state.ctx -> Va_syntax.Ast.item list -> Hir.must_consume_decl list
 (** Validate every #[must_consume] declaration in the module and return its

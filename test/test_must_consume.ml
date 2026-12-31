@@ -240,7 +240,11 @@ pub fn Conn.detach(self: *Conn): i32 {
         ^ " using "
         ^ String.concat ", " d.mc_finishers))
     mir.Va_mir.Mir.mmust_consume;
-  [%expect {| main.Conn using close, detach |}]
+  [%expect
+    {|
+    thread.JoinHandle using join, detach
+    main.Conn using close, detach
+    |}]
 
 (* Equivalence cross-check for the migration census: every
    non-allocator type that will declare the attribute is still

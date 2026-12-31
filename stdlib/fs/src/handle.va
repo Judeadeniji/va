@@ -23,6 +23,7 @@ pub enum(error) FsError {
 /// it moves it, and using it after close is a compile error.
 /// Reading, writing, seeking, sizing, and taking an owning
 /// reader or writer stream only borrow it.
+#[must_consume(using = [close])]
 pub struct File {
     fd: i64
 }
@@ -165,12 +166,14 @@ pub fn File.size(self: File): i64 | FsError {
 /// `File` it came from, so the offset, file status flags, and
 /// access mode are shared with the `File` and any sibling stream,
 /// while closing either handle does not close the other.
+#[must_consume(using = [close])]
 pub struct FileReader {
     fd: i64
 }
 
 /// An owning writer over a duplicated descriptor, with the same
 /// ownership and shared-description semantics as `FileReader`.
+#[must_consume(using = [close])]
 pub struct FileWriter {
     fd: i64
 }

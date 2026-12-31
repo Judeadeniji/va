@@ -5,6 +5,7 @@ const heap = @import("heap")
 const handle = @import("./handle")
 
 
+#[must_consume(using = [deinit])]
 pub struct Condvar {
     token: handle.HandleToken
 }

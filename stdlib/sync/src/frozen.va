@@ -11,6 +11,7 @@ pub fn View(T: type): type {
     return T
 }
 
+#[must_consume(using = [deinit])]
 pub fn Frozen(T: type): type {
     return struct {
         token: handle.HandleToken
