@@ -8,12 +8,12 @@ const format = @import("./format")
 
 pub fn write_str(bd: backdrop.Backdrop, w: *io.Writer, s: str): void | io.IoError | backdrop.BackdropError {
     w.write_all(bd, mem.bytes_from_str(s))?
-    return
+
 }
 
 pub fn write_bytes(bd: backdrop.Backdrop, w: *io.Writer, data: []const u8): void | io.IoError | backdrop.BackdropError {
     w.write_all(bd, data)?
-    return
+
 }
 
 pub fn write_i64(bd: backdrop.Backdrop, w: *io.Writer, value: i64): void | io.IoError | backdrop.BackdropError {
@@ -21,7 +21,7 @@ pub fn write_i64(bd: backdrop.Backdrop, w: *io.Writer, value: i64): void | io.Io
     const text = format.format_i64(buf[0..24], value)
     if @is_error(text) { return io.IoError.WriteFailed }
     write_str(bd, w, text)?
-    return
+
 }
 
 pub fn write_u64(bd: backdrop.Backdrop, w: *io.Writer, value: u64): void | io.IoError | backdrop.BackdropError {
@@ -29,12 +29,12 @@ pub fn write_u64(bd: backdrop.Backdrop, w: *io.Writer, value: u64): void | io.Io
     const text = format.format_u64(buf[0..24], value)
     if @is_error(text) { return io.IoError.WriteFailed }
     write_str(bd, w, text)?
-    return
+
 }
 
 pub fn write_bool(bd: backdrop.Backdrop, w: *io.Writer, value: bool): void | io.IoError | backdrop.BackdropError {
     write_str(bd, w, if value { "true" } else { "false" })?
-    return
+
 }
 
 test "fmt helpers" {
