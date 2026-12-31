@@ -135,3 +135,21 @@ may be compiled out.
   > EOF
   $ ../../src/main.exe check narrow_debug_assert.va 2>&1 | head -1
   error[E0300]: return value: expected i32, found ?i32. These are different types and VA does not convert between them automatically
+
+Chained checks intersect in either order: ?i32 | E minus null minus
+error is i32, and the read peels both layers.
+
+  $ cat > narrow_chain.va <<'EOF'
+  > enum(error) E { Bad }
+  > fn main(): i32 {
+  >     const a: ?i32 | E = 20
+  >     if a == null { return 1 }
+  >     if @is_error(a) { return 2 }
+  >     const b: ?i32 | E = 22
+  >     if @is_error(b) { return 3 }
+  >     if b == null { return 4 }
+  >     return a + b
+  > }
+  > EOF
+  $ ../../src/main.exe run narrow_chain.va; echo "exit=$?"
+  exit=42

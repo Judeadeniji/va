@@ -330,7 +330,7 @@ and lower_name _ops st e path =
   match path with
   | [ name ] -> (
       match B.lookup st name with
-      | Some slot -> (
+      | Some slot ->
           let loaded =
             B.emit_value st name slot.Mir.sty Mir.Prov_unknown (Mir.Load slot)
               span
@@ -339,17 +339,34 @@ and lower_name _ops st e path =
              extract the payload/tag from the union slot here. *)
           if slot.Mir.sty = e.Hir.ety then loaded
           else
-            match (slot.Mir.sty, e.Hir.ety) with
-            | Hir.Ty_error_union (payload, _), t when t = payload ->
-                B.emit_value st name t Mir.Prov_unknown
-                  (Mir.Unwrap_error loaded) span
-            | Hir.Ty_optional inner, t when t = inner ->
-                B.emit_value st name t Mir.Prov_unknown
-                  (Mir.Unwrap_optional loaded) span
-            | _ ->
-                B.emit_value st name e.Hir.ety Mir.Prov_unknown
-                  (Mir.Convert (loaded, e.Hir.ety))
-                  span)
+            (* Chained checks peel more than one layer: [?i32 | E]
+               narrowed to [i32] unwraps error, then optional. *)
+            let rec reachable ty =
+              ty = e.Hir.ety
+              ||
+              match ty with
+              | Hir.Ty_error_union (payload, _) -> reachable payload
+              | Hir.Ty_optional inner -> reachable inner
+              | _ -> false
+            in
+            let rec peel v =
+              if v.Mir.vty = e.Hir.ety then v
+              else
+                match v.Mir.vty with
+                | Hir.Ty_error_union (payload, _) when reachable payload ->
+                    peel
+                      (B.emit_value st name payload Mir.Prov_unknown
+                         (Mir.Unwrap_error v) span)
+                | Hir.Ty_optional inner when reachable inner ->
+                    peel
+                      (B.emit_value st name inner Mir.Prov_unknown
+                         (Mir.Unwrap_optional v) span)
+                | _ ->
+                    B.emit_value st name e.Hir.ety Mir.Prov_unknown
+                      (Mir.Convert (v, e.Hir.ety))
+                      span
+            in
+            peel loaded
       | None ->
           if
             match e.Hir.ety with

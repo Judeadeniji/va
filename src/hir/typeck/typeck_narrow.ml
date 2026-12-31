@@ -14,7 +14,7 @@ module T = Typeck_types
    - a const bool alias of any of the above
    - && (then side) and || (else side) composition *)
 
-let remaining_ty declared member =
+let rec remaining_ty declared member =
   match declared with
   | Hir.Ty_union members -> (
       match List.filter (fun m -> not (T.ty_equal m member)) members with
@@ -24,16 +24,49 @@ let remaining_ty declared member =
   | Hir.Ty_error_union (success, set) ->
       if T.ty_equal member success then
         match set with [ single ] -> Hir.Ty_named single | _ -> Hir.Ty_error
-      else success
-  | Hir.Ty_optional inner -> if member = Hir.Ty_null then inner else Hir.Ty_null
+      else if List.exists (fun e -> T.ty_equal member (Hir.Ty_named e)) set then
+        success
+      else
+        (* Removing a member of the success side keeps the errors:
+           [?i32 | E] minus null is [i32 | E], not [?i32]. *)
+        let success' = remaining_ty success member in
+        if T.ty_equal success' success then declared
+        else Hir.Ty_error_union (success', set)
+  | Hir.Ty_optional inner ->
+      if member = Hir.Ty_null then inner
+      else
+        let inner' = remaining_ty inner member in
+        if T.ty_equal inner' inner then declared else Hir.Ty_optional inner'
   | _ -> declared
+
+(* Chained checks intersect: a second check on an already-narrowed
+   place starts from the narrowed type, not the declared one, so
+   [?i32 | E] minus null minus error is [i32]. *)
+let current_ty ctx key span declared =
+  match declared with
+  | Hir.Ty_optional (Hir.Ty_optional _) ->
+      (* [??T] narrowed to [?T]: the next check still talks about the
+         outer optional (identity [.?] semantics), so keep declared. *)
+      declared
+  | _ -> (
+      match
+        List.find_opt
+          (fun (name, _, valid, nspan) -> name = key && nspan = span && !valid)
+          ctx.narrowing
+      with
+      | Some (_, ty, _, _) -> ty
+      | None -> declared)
 
 (* The place a check talks about: a name, or one field of a name. *)
 let place_of ctx env (e : Ast.expr) =
   match e.Ast.edesc with
   | Ast.Expr_name [ id ] -> (
       match Name_res.lookup env id.name with
-      | Some sym -> Some (id.name, sym.Name_res.sty, sym.Name_res.sspan)
+      | Some sym ->
+          Some
+            ( id.name,
+              current_ty ctx id.name sym.Name_res.sspan sym.Name_res.sty,
+              sym.Name_res.sspan )
       | None -> None)
   | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, field) -> (
       match Name_res.lookup env id.name with
@@ -90,7 +123,12 @@ let place_of ctx env (e : Ast.expr) =
             | _ -> []
           in
           match List.assoc_opt field.name fields with
-          | Some ty -> Some (id.name ^ "." ^ field.name, ty, sym.Name_res.sspan)
+          | Some ty ->
+              let key = id.name ^ "." ^ field.name in
+              Some
+                ( key,
+                  current_ty ctx key sym.Name_res.sspan ty,
+                  sym.Name_res.sspan )
           | None -> None)
       | None -> None)
   | _ -> None
@@ -158,7 +196,7 @@ let rec facts_of ctx env (cond : Ast.expr) : narrowing_fact list =
           match place_of ctx env arg with
           | Some ((_, declared, _) as place) -> (
               match declared with
-              | Hir.Ty_optional _ | Hir.Ty_union _ ->
+              | Hir.Ty_optional _ | Hir.Ty_union _ | Hir.Ty_error_union _ ->
                   let f = fact place declared Hir.Ty_null in
                   if op = Ast.Eq then [ f ]
                   else
