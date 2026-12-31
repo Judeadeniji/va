@@ -6,9 +6,14 @@
 /// `fminimum_num.rs`, `fmaximum_num.rs`, and `math/nextafter.rs`
 /// with `nextafterf.rs` (same algorithm at both widths, so one
 /// generic body). Public names are thin wrappers: f64 bare, f32
-/// with the `_f32` type suffix. The VA extras `is_nan`,
+/// with the `_f32` type suffix. On wasm32 `fabs` and `fabs_f32`
+/// select the core `f32.abs`/`f64.abs` operations through
+/// `@fabs`, matching upstream `math/arch/wasm32/fabs.rs`; this
+/// clears the sign bit only, so NaN payloads are preserved
+/// exactly, including signaling NaNs. The VA extras `is_nan`,
 /// `is_inf`, and `pow_f64` at the end of this file have no
 /// upstream counterpart and are not part of the port.
+const builtin = @import("builtin")
 const traits = @import("./support/traits")
 
 #[inline(always)]
@@ -18,10 +23,18 @@ fn fabs_impl(T: type, I: type, x: T): T {
 
 /// Absolute value.
 pub fn fabs(x: f64): f64 {
-    return fabs_impl(f64, u64, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @fabs(x)
+    } else {
+        return fabs_impl(f64, u64, x)
+    }
 }
 pub fn fabs_f32(x: f32): f32 {
-    return fabs_impl(f32, u32, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @fabs(x)
+    } else {
+        return fabs_impl(f32, u32, x)
+    }
 }
 
 #[inline(always)]
@@ -304,4 +317,22 @@ test "basic float functions" {
     assert(pow_f64(2.0, -2) == 0.25 && pow_f64(2.0, 10) == 1024.0, "pow_f64 extra")
     assert(pow_f64(3.0, 0) == 1.0 && pow_f64(nan, 0) == 1.0, "pow_f64 zero exponent")
     assert(pow_f64(-2.0, 3) == -8.0 && pow_f64(0.5, -1) == 2.0, "pow_f64 signs")
+    // Public fabs selection is payload-exact over deterministic
+    // arbitrary bit patterns, including NaNs.
+    var state: u64 = 0x243f6a8885a308d3
+    var i: u32 = 0
+    while i < 8192 {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        const x = traits.from_bits(f64, u64, state)
+        assert(bits64(fabs(x)) == bits64(fabs_impl(f64, u64, x)), "fabs selection sweep")
+        i = i + 1
+    }
+    var state32: u32 = 0x243f6a88
+    var j: u32 = 0
+    while j < 8192 {
+        state32 = state32 *% 1664525 +% 1013904223
+        const x = traits.from_bits(f32, u32, state32)
+        assert(bits32(fabs_f32(x)) == bits32(fabs_impl(f32, u32, x)), "fabs f32 selection sweep")
+        j = j + 1
+    }
 }

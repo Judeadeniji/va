@@ -9,9 +9,10 @@
 ///   2025), one generic body over `(T, I)`. Correctly rounded.
 ///   The iteration widths and round counts are upstream's per
 ///   width: f32 runs 3 final rounds at u32; f64 runs 2 rounds at
-///   u32 then 2 final rounds at u64. On x86_64 the public wrappers
-///   select the hardware square root through `@sqrt`, matching
-///   upstream `math/arch/x86/sqrt.rs`; the generic body remains
+///   u32 then 2 final rounds at u64. On x86_64 and wasm32 the
+///   public wrappers select the hardware square root through
+///   `@sqrt`, matching upstream `math/arch/x86/sqrt.rs` and
+///   `math/arch/wasm32/sqrt.rs`; the generic body remains
 ///   the fallback and reference on other targets. Results are
 ///   bit-identical except that a NaN result's payload and sign
 ///   are unspecified on the hardware path.
@@ -405,14 +406,14 @@ pub fn sqrt_impl(T: type, I: type, x: T): T {
 /// (including -inf) and NaN return a quiet NaN; `sqrt(-0)` is
 /// `-0` and `sqrt(+inf)` is `+inf`.
 pub fn sqrt(x: f64): f64 {
-    if builtin.arch == builtin.Arch.x86_64 {
+    if builtin.arch == builtin.Arch.x86_64 || builtin.arch == builtin.Arch.wasm32 {
         return @sqrt(x)
     } else {
         return sqrt_impl(f64, u64, x)
     }
 }
 pub fn sqrt_f32(x: f32): f32 {
-    if builtin.arch == builtin.Arch.x86_64 {
+    if builtin.arch == builtin.Arch.x86_64 || builtin.arch == builtin.Arch.wasm32 {
         return @sqrt(x)
     } else {
         return sqrt_impl(f32, u32, x)

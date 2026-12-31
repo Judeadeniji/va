@@ -39,10 +39,10 @@ tuple instead of writing a caller slice. No numerical deviation.
 | math/arch/loongarch/rounding.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/loongarch/sqrt.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/mod.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
-| math/arch/wasm32/fabs.rs | - | excluded: arch implementation, generic path ported | tested | - | basic.va test block |
+| math/arch/wasm32/fabs.rs | src/basic.va | arch selection | tested | payload-exact, including signaling NaN; generic fallback retained | basic.va test block; wasm32 execution sweep in Node vs generic |
 | math/arch/wasm32/mod.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
-| math/arch/wasm32/rounding.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
-| math/arch/wasm32/sqrt.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
+| math/arch/wasm32/rounding.rs | src/rounding.va | arch selection | tested | trunc/ceil/floor/rint only; round and roundeven stay generic; NaN payload/sign unspecified on wasm path; generic fallback retained | rounding.va test block; wasm32 execution sweep in Node vs generic |
+| math/arch/wasm32/sqrt.rs | src/roots.va | arch selection | tested | NaN payload/sign unspecified on wasm path; generic fallback retained | roots.va test blocks; wasm32 execution sweep in Node vs generic |
 | math/arch/x86/detect.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/x86/fma.rs | src/fma.va | arch selection | tested | compile-time CPU-level gating instead of upstream runtime CPUID dispatch; NaN payload/sign unspecified on hardware path; generic fallback retained | fma.va test blocks; native x86_64 baseline and x86-64-v3 execution sweeps vs generic |
 | math/arch/x86/mod.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |

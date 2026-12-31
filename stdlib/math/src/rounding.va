@@ -7,7 +7,17 @@
 /// FP flags, so only the value is returned (recorded deviation,
 /// no result difference). The musl ceilf/floorf algorithms are
 /// used at both widths, as upstream does, because performance is
-/// better and they avoid i386 rounding errors.
+/// better and they avoid i386 rounding errors. On wasm32 the
+/// public `trunc`, `ceil`, `floor`, and `rint` wrappers (both
+/// widths) select the exact core operations `f32/f64.trunc`,
+/// `.ceil`, `.floor`, and `.nearest` through `@trunc`, `@ceil`,
+/// `@floor`, and `@rint`, matching upstream
+/// `math/arch/wasm32/rounding.rs`. `round` and `roundeven` stay
+/// generic: upstream's wasm rounding selection is `rint`, and
+/// VA `roundeven` is not silently folded into it. Results are
+/// bit-identical except that a NaN result's payload and sign are
+/// unspecified on the wasm path.
+const builtin = @import("builtin")
 const traits = @import("./support/traits")
 const basic = @import("./basic")
 
@@ -27,10 +37,18 @@ fn trunc_impl(T: type, I: type, x: T): T {
 
 /// Round toward zero.
 pub fn trunc(x: f64): f64 {
-    return trunc_impl(f64, u64, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @trunc(x)
+    } else {
+        return trunc_impl(f64, u64, x)
+    }
 }
 pub fn trunc_f32(x: f32): f32 {
-    return trunc_impl(f32, u32, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @trunc(x)
+    } else {
+        return trunc_impl(f32, u32, x)
+    }
 }
 
 #[inline(always)]
@@ -62,10 +80,18 @@ fn ceil_impl(T: type, I: type, x: T): T {
 
 /// Round toward positive infinity.
 pub fn ceil(x: f64): f64 {
-    return ceil_impl(f64, u64, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @ceil(x)
+    } else {
+        return ceil_impl(f64, u64, x)
+    }
 }
 pub fn ceil_f32(x: f32): f32 {
-    return ceil_impl(f32, u32, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @ceil(x)
+    } else {
+        return ceil_impl(f32, u32, x)
+    }
 }
 
 #[inline(always)]
@@ -95,10 +121,18 @@ fn floor_impl(T: type, I: type, x: T): T {
 
 /// Round toward negative infinity.
 pub fn floor(x: f64): f64 {
-    return floor_impl(f64, u64, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @floor(x)
+    } else {
+        return floor_impl(f64, u64, x)
+    }
 }
 pub fn floor_f32(x: f32): f32 {
-    return floor_impl(f32, u32, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @floor(x)
+    } else {
+        return floor_impl(f32, u32, x)
+    }
 }
 
 #[inline(always)]
@@ -148,10 +182,18 @@ fn rint_impl(T: type, I: type, x: T): T {
 /// behavior; VA has no dynamic rounding mode, so this is not
 /// C's current-mode `rint`.
 pub fn rint(x: f64): f64 {
-    return rint_impl(f64, u64, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @rint(x)
+    } else {
+        return rint_impl(f64, u64, x)
+    }
 }
 pub fn rint_f32(x: f32): f32 {
-    return rint_impl(f32, u32, x)
+    if builtin.arch == builtin.Arch.wasm32 {
+        return @rint(x)
+    } else {
+        return rint_impl(f32, u32, x)
+    }
 }
 
 /// Round to nearest integer, ties to even (IEEE 754-2019
@@ -166,6 +208,11 @@ pub fn roundeven_f32(x: f32): f32 {
 
 fn bits64(x: f64): u64 {
     const b: u64 = @bit_cast(x)
+    return b
+}
+
+fn bits32(x: f32): u32 {
+    const b: u32 = @bit_cast(x)
     return b
 }
 
@@ -201,4 +248,29 @@ test "rounding functions" {
     assert(round_f32(f32(0.5)) == f32(1.0) && round_f32(f32(-0.5)) == f32(-1.0), "round f32")
     assert(rint_f32(f32(2.5)) == f32(2.0) && roundeven_f32(f32(3.5)) == f32(4.0), "rint f32")
     assert(ceil_f32(f32(8388608.0)) == f32(8388608.0), "ceil f32 2^23")
+    // Public selection agrees with the generic references over
+    // deterministic arbitrary bit patterns. NaN payload and sign
+    // are unspecified on a hardware path.
+    var state: u64 = 0x9e3779b97f4a7c15
+    var i: u32 = 0
+    while i < 8192 {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        const x = traits.from_bits(f64, u64, state)
+        assert(traits.is_nan(f64, trunc(x)) && traits.is_nan(f64, trunc_impl(f64, u64, x)) || bits64(trunc(x)) == bits64(trunc_impl(f64, u64, x)), "trunc selection sweep")
+        assert(traits.is_nan(f64, ceil(x)) && traits.is_nan(f64, ceil_impl(f64, u64, x)) || bits64(ceil(x)) == bits64(ceil_impl(f64, u64, x)), "ceil selection sweep")
+        assert(traits.is_nan(f64, floor(x)) && traits.is_nan(f64, floor_impl(f64, u64, x)) || bits64(floor(x)) == bits64(floor_impl(f64, u64, x)), "floor selection sweep")
+        assert(traits.is_nan(f64, rint(x)) && traits.is_nan(f64, rint_impl(f64, u64, x)) || bits64(rint(x)) == bits64(rint_impl(f64, u64, x)), "rint selection sweep")
+        i = i + 1
+    }
+    var state32: u32 = 0x9e3779b9
+    var j: u32 = 0
+    while j < 8192 {
+        state32 = state32 *% 1664525 +% 1013904223
+        const x = traits.from_bits(f32, u32, state32)
+        assert(traits.is_nan(f32, trunc_f32(x)) && traits.is_nan(f32, trunc_impl(f32, u32, x)) || bits32(trunc_f32(x)) == bits32(trunc_impl(f32, u32, x)), "trunc f32 selection sweep")
+        assert(traits.is_nan(f32, ceil_f32(x)) && traits.is_nan(f32, ceil_impl(f32, u32, x)) || bits32(ceil_f32(x)) == bits32(ceil_impl(f32, u32, x)), "ceil f32 selection sweep")
+        assert(traits.is_nan(f32, floor_f32(x)) && traits.is_nan(f32, floor_impl(f32, u32, x)) || bits32(floor_f32(x)) == bits32(floor_impl(f32, u32, x)), "floor f32 selection sweep")
+        assert(traits.is_nan(f32, rint_f32(x)) && traits.is_nan(f32, rint_impl(f32, u32, x)) || bits32(rint_f32(x)) == bits32(rint_impl(f32, u32, x)), "rint f32 selection sweep")
+        j = j + 1
+    }
 }
