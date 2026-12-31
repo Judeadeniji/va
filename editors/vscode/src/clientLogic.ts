@@ -200,6 +200,11 @@ export function auditCapabilities(
     sub(`codeActionProvider (${kind})`, feature, codeActionKinds.includes(kind));
   }
   sub(
+    "workspace.fileOperations.willRename",
+    "import paths updating when a .va file is renamed in the explorer",
+    Array.isArray(capabilities?.workspace?.fileOperations?.willRename?.filters),
+  );
+  sub(
     "workspace.workspaceFolders",
     "workspace folder changes reaching the server in a multi-root window",
     capabilities?.workspace?.workspaceFolders?.supported === true &&

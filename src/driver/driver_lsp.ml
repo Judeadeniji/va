@@ -342,42 +342,33 @@ let run ~target ~format_source =
                 (Driver_lsp_refs.locations_json ~include_declaration info
                    (Driver_lsp_refs.occurrences_of ~roots:!roots
                       ~documents:!documents ~target uri text info)))
-    | "textDocument/prepareRename" -> (
+    | "textDocument/prepareRename" ->
         let uri, text, offset = doc_params params in
-        if kind_of uri <> Va then respond id JNull
-        else
-          match
-            Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents
-              ~target uri text offset
-          with
-          | Some info when Driver_lsp_refs.renameable info ->
-              let start, stop = info.Driver_lsp_refs.word_span in
-              respond id
-                (JObj
-                   [
-                     ("range", Driver_lsp_pos.range_json text start stop);
-                     ("placeholder", JStr info.Driver_lsp_refs.word);
-                   ])
-          | _ -> respond id JNull)
-    | "textDocument/rename" -> (
+        respond id
+          (if kind_of uri = Foreign then JNull
+           else
+             Driver_lsp_rename_extra.prepare ~roots:!roots ~documents:!documents
+               ~target
+               ~is_va:(kind_of uri = Va)
+               uri text offset)
+    | "textDocument/rename" ->
         let uri, text, offset = doc_params params in
-        if kind_of uri <> Va then respond id JNull
-        else
-          let new_name =
-            Option.value
-              (Option.bind (field "newName" params) as_string)
-              ~default:""
-          in
-          match
-            Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents
-              ~target uri text offset
-          with
-          | Some info when Driver_lsp_refs.renameable info && new_name <> "" ->
-              respond id
-                (Driver_lsp_refs.workspace_edit_json info ~new_name
-                   (Driver_lsp_refs.occurrences_of ~roots:!roots
-                      ~documents:!documents ~target uri text info))
-          | _ -> respond id JNull)
+        let new_name =
+          Option.value
+            (Option.bind (field "newName" params) as_string)
+            ~default:""
+        in
+        respond id
+          (if kind_of uri = Foreign then JNull
+           else
+             Driver_lsp_rename_extra.rename ~roots:!roots ~documents:!documents
+               ~target
+               ~is_va:(kind_of uri = Va)
+               uri text offset ~new_name)
+    | "workspace/willRenameFiles" ->
+        respond id
+          (Driver_lsp_rename_extra.will_rename_files ~roots:!roots
+             ~documents:!documents ~target params)
     | "textDocument/completion" ->
         let uri, text, offset = doc_params params in
         let trigger =

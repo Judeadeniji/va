@@ -104,6 +104,9 @@ const current = {
   },
   workspace: {
     workspaceFolders: { supported: true, changeNotifications: true },
+    fileOperations: {
+      willRename: { filters: [{ scheme: "file", pattern: { glob: "**/*.va" } }] },
+    },
   },
 };
 check("current server audits clean", auditCapabilities(current).missing.length === 0,
@@ -146,6 +149,7 @@ for (const id of [
   "semanticTokensProvider (range and delta)",
   "codeLensProvider.resolveProvider",
   "workspace.workspaceFolders",
+  "workspace.fileOperations.willRename",
 ]) {
   check(`sub-capability ${id} caught`, subIds.includes(id), subIds.join(", "));
 }

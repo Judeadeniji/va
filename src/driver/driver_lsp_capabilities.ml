@@ -98,5 +98,25 @@ let capabilities =
                 [
                   ("supported", JBool true); ("changeNotifications", JBool true);
                 ] );
+            (* Renaming a .va file in the explorer asks the server
+               first, so import strings and manifest entries that
+               name the file move with it. *)
+            ( "fileOperations",
+              JObj
+                [
+                  ( "willRename",
+                    JObj
+                      [
+                        ( "filters",
+                          JArr
+                            [
+                              JObj
+                                [
+                                  ("scheme", JStr "file");
+                                  ("pattern", JObj [ ("glob", JStr "**/*.va") ]);
+                                ];
+                            ] );
+                      ] );
+                ] );
           ] );
     ]

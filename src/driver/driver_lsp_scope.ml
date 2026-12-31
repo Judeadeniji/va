@@ -362,6 +362,20 @@ let analyze target text =
     match item.idesc with
     | A.Item_fn f ->
         let venv = bind venv f.fname in
+        (* An owner-qualified method spells its type parameters in
+           the owner before declaring them: [fn List(T).get(T: type,
+           ...)] uses the [T] the signature binds, so the owner is
+           walked with those bindings already in scope. *)
+        let type_params =
+          f.fsig.params
+          |> List.filter_map (fun (param : A.param) ->
+              match (param.pdesc, param.pty) with
+              | A.Param_name id, Some { A.tdesc = A.Ty_name [ t ]; _ }
+                when t.name = "type" ->
+                  Some (id.name, Some (span_of id))
+              | _ -> None)
+        in
+        Option.iter (ty (venv, type_params @ tenv)) f.fowner;
         let env' = sig_env (venv, tenv) f.fsig in
         Option.iter (ty env') f.fsig.ret;
         Option.iter (block_expr env') f.fbody;
