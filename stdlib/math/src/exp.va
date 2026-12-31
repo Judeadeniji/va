@@ -1,0 +1,2052 @@
+/// math package: exponential functions.
+///
+/// Faithful port of compiler-builtins libm (pinned ff60a33, MIT):
+/// `math/exp.rs`, `expf.rs`, `exp2.rs`, `exp2f.rs`, `exp10.rs`,
+/// `exp10f.rs`, `expm1.rs`, `expm1f.rs` (FreeBSD msun, Sun
+/// Microsystems / David Schultz), `math/exp2m1.rs` and
+/// `exp2m1f.rs` (CORE-MATH, correctly rounded; attribution at
+/// those functions), and the internal kernels `expo2.rs`,
+/// `k_expo2.rs`, `k_expo2f.rs` used by the hyperbolic family.
+/// Widths diverge upstream (different polynomials, tables, and
+/// thresholds), so both bodies are kept width-specific behind
+/// the wrapper shape: f64 bare, f32 with the `_f32` suffix.
+/// Constants are hex float literals or exact bit patterns.
+///
+/// Deviations, recorded: upstream `force_eval` evaluations only
+/// raise floating-point flags, which VA does not expose, so they
+/// are dropped with no result difference. Arch implementations
+/// (x87) are skipped; the generic path is ported. The CORE-MATH
+/// functions use fused multiply-add and double-double helpers
+/// from upstream `support/float_traits.rs`; VA has no `@fma`
+/// intrinsic and no contraction, so `fma64` below is the ported
+/// public `fma` (correctly rounded, single rounding) plus the
+/// `a_mul` / `fast_two_sum` / `fast_sum` / `s_mul` / `d_mul`
+/// helpers, shared with the log family.
+const exponent = @import("./exponent")
+const pow_mod = @import("./pow")
+const rounding = @import("./rounding")
+const fma_mod = @import("./fma")
+
+fn bits64(x: f64): u64 {
+    const b: u64 = @bit_cast(x)
+    return b
+}
+
+fn from_bits64(b: u64): f64 {
+    const v: f64 = @bit_cast(b)
+    return v
+}
+
+fn bits32(x: f32): u32 {
+    const b: u32 = @bit_cast(x)
+    return b
+}
+
+fn from_bits32(b: u32): f32 {
+    const v: f32 = @bit_cast(b)
+    return v
+}
+
+/// Exact fused multiply-add: a * b + c rounded once, as
+/// upstream `Float::fma`. This is the ported public `fma`.
+pub(package) fn fma64(a: f64, b: f64, c: f64): f64 {
+    return fma_mod.fma(a, b, c)
+}
+
+/// Exact product split: hi + lo = a * b (upstream `a_mul`).
+pub(package) fn a_mul64(a: f64, b: f64): [f64, f64] {
+    const hi = a * b
+    const lo = fma64(a, b, -hi)
+    return [hi, lo]
+}
+
+/// Rounded sum and exact error, assuming |a| >= |b|
+/// (upstream `fast_two_sum`).
+pub(package) fn fast_two_sum64(a: f64, b: f64): [f64, f64] {
+    const s = a + b
+    const z = s - a
+    const t = b - z
+    return [s, t]
+}
+
+/// a + (bh + bl) as a double-double, assuming |a| >= |bh|
+/// (upstream `fast_sum`).
+pub(package) fn fast_sum64(a: f64, bh: f64, bl: f64): [f64, f64] {
+    const pair = fast_two_sum64(a, bh)
+    return [pair.0, pair.1 + bl]
+}
+
+/// a * (bh + bl) as a double-double (upstream `s_mul`).
+pub(package) fn s_mul64(a: f64, bh: f64, bl: f64): [f64, f64] {
+    const pair = a_mul64(a, bh)
+    return [pair.0, fma64(a, bl, pair.1)]
+}
+
+/// (ah + al) * (bh + bl) - al * bl as a double-double
+/// (upstream `d_mul`).
+pub(package) fn d_mul64(ah: f64, al: f64, bh: f64, bl: f64): [f64, f64] {
+    const pair = a_mul64(ah, bh)
+    var lo = fma64(ah, bl, pair.1)
+    lo = fma64(al, bh, lo)
+    return [pair.0, lo]
+}
+
+/// Exponential, base e. Argument reduction x = k*ln2 + r with
+/// |r| <= 0.5*ln2, a degree-5 rational approximation of exp(r)
+/// (error below 1 ulp), then scaling by 2^k. Overflow above
+/// about 709.78, underflow to zero below about -745.13.
+pub fn exp(x_in: f64): f64 {
+    var x = x_in
+    const ln2hi: f64 = 0x1.62e42feep-1
+    const ln2lo: f64 = 0x1.a39ef35793c76p-33
+    const invln2: f64 = 0x1.71547652b82fep+0
+    const p1: f64 = 0x1.555555555553ep-3
+    const p2: f64 = -0x1.6c16c16bebd93p-9
+    const p3: f64 = 0x1.1566aaf25de2cp-14
+    const p4: f64 = -0x1.bbd41c5d26bf1p-20
+    const p5: f64 = 0x1.6376972bea4d0p-25
+    const x1p1023 = from_bits64(0x7fe0000000000000)
+    var hx: u32 = u32(bits64(x) >> 32)
+    const sign = i32(hx >> 31)
+    hx = hx & 0x7fffffff
+    if hx >= 0x4086232b {
+        // |x| >= 708.39...
+        if x != x { return x }
+        if x > 0x1.62e42fefa39efp+9 {
+            x = x * x1p1023
+            return x
+        }
+        if x < -0x1.6232bdd7abcd2p+9 {
+            // Underflow flag evaluation dropped (no FP flags).
+            if x < -0x1.74910d52d3051p+9 { return 0.0 }
+        }
+    }
+    var k: i32 = 0
+    var hi: f64 = 0.0
+    var lo: f64 = 0.0
+    if hx > 0x3fd62e42 {
+        // |x| > 0.5 ln2.
+        if hx >= 0x3ff0a2b2 {
+            const half: f64 = if sign == 0 { 0.5 } else { -0.5 }
+            k = i32(invln2 * x + half)
+        } else { k = 1 - sign - sign }
+        hi = x - f64(k) * ln2hi
+        lo = f64(k) * ln2lo
+        x = hi - lo
+    } else if hx > 0x3e300000 {
+        // |x| > 2^-28.
+        k = 0
+        hi = x
+        lo = 0.0
+    } else {
+        // Inexact if x != 0 (flag evaluation dropped).
+        return 1.0 + x
+    }
+    const xx = x * x
+    const c = x - xx * (p1 + xx * (p2 + xx * (p3 + xx * (p4 + xx * p5))))
+    const y = 1.0 + (x * c / (2.0 - c) - lo + hi)
+    if k == 0 { return y }
+    return exponent.scalbn(y, k)
+}
+
+/// Exponential, base e (f32).
+pub fn exp_f32(x_in: f32): f32 {
+    var x = x_in
+    const ln2_hi: f32 = f32(0x1.62e4p-1)
+    const ln2_lo: f32 = f32(0x1.7f7d1cp-20)
+    const inv_ln2: f32 = f32(0x1.715476p+0)
+    // Domain [-0.34568, 0.34568]: |x*(exp(x)+1)/(exp(x)-1) - p(x)|
+    // below 2^-27.74.
+    const p1: f32 = f32(0x1.55551ep-3)
+    const p2: f32 = f32(-0x1.6aa42ap-9)
+    const x1p127 = from_bits32(0x7f000000)
+    var hx = bits32(x)
+    const sign = i32(hx >> 31)
+    hx = hx & 0x7fffffff
+    if hx >= 0x42aeac50 {
+        if hx > 0x7f800000 { return x }
+        if hx >= 0x42b17218 && sign == 0 {
+            x = x * x1p127
+            return x
+        }
+        if sign != 0 {
+            // Underflow flag evaluation dropped.
+            if hx >= 0x42cff1b5 { return f32(0.0) }
+        }
+    }
+    var k: i32 = 0
+    var hi: f32 = f32(0.0)
+    var lo: f32 = f32(0.0)
+    if hx > 0x3eb17218 {
+        if hx > 0x3f851592 {
+            const half: f32 = if sign == 0 { f32(0.5) } else { f32(-0.5) }
+            k = i32(inv_ln2 * x + half)
+        } else { k = 1 - sign - sign }
+        const kf = f32(k)
+        hi = x - kf * ln2_hi
+        lo = kf * ln2_lo
+        x = hi - lo
+    } else if hx > 0x39000000 {
+        k = 0
+        hi = x
+        lo = f32(0.0)
+    } else { return f32(1.0) + x }
+    const xx = x * x
+    const c = x - xx * (p1 + xx * p2)
+    const y = f32(1.0) + (x * c / (f32(2.0) - c) - lo + hi)
+    if k == 0 { return y }
+    return exponent.scalbn_f32(y, k)
+}
+
+/// Exponential, base 2. Peak error below 0.503 ulp for
+/// normalized results. Method (Gal's accurate tables): reduce
+/// x = k + y with |y| <= 1/2, then y = i/256 + z - eps[i] with
+/// a table of exp2(i/256 + eps[i]) accurate to 2^-64 and a
+/// degree-5 minimax polynomial for exp2(z - eps[i]).
+pub fn exp2(x_in: f64): f64 {
+    var x = x_in
+    const redux = from_bits64(0x4338000000000000) / 256.0
+    const p1 = from_bits64(0x3fe62e42fefa39ef)
+    const p2 = from_bits64(0x3fcebfbdff82c575)
+    const p3 = from_bits64(0x3fac6b08d704a0a6)
+    const p4 = from_bits64(0x3f83b2ab88f70400)
+    const p5 = from_bits64(0x3f55d88003875c74)
+    const x1p1023 = from_bits64(0x7fe0000000000000)
+    const ui = bits64(x)
+    const ix = ui >> 32 & 0x7fffffff
+    if ix >= 0x408ff000 {
+        // |x| >= 1022 or NaN.
+        if ix >= 0x40900000 && ui >> 63 == 0 {
+            x = x * x1p1023
+            return x
+        }
+        if ix >= 0x7ff00000 { return -1.0 / x }
+        if ui >> 63 != 0 {
+            // Underflow flag evaluation dropped.
+            if x <= -1075.0 { return 0.0 }
+        }
+    } else if ix < 0x3c900000 {
+        // |x| < 2^-54.
+        return 1.0 + x
+    }
+    const ui2 = bits64(x + redux)
+    var i0: u32 = u32(ui2 & 0xffffffff)
+    i0 = i0 +% 128
+    const ku = i0 / 256 * 256
+    const ku_signed: i32 = @bit_cast(ku)
+    const ki = ku_signed / 256
+    i0 = i0 % 256
+    const uf = from_bits64(ui2) - redux
+    var z = x - uf
+    const t = from_bits64(EXP2_TBL[usize(i0) * 2])
+    z = z - from_bits64(EXP2_TBL[usize(i0) * 2 + 1])
+    const r = t + t * z * (p1 + z * (p2 + z * (p3 + z * (p4 + z * p5))))
+    return exponent.scalbn(r, ki)
+}
+
+/// Exponential, base 2 (f32). Peak error below 0.501 ulp.
+/// Equally spaced table of 16 entries plus a degree-4 minimax
+/// polynomial, computed in f64 (Tang's method).
+pub fn exp2_f32(x_in: f32): f32 {
+    var x = x_in
+    const redux = from_bits32(0x4b400000) / f32(16.0)
+    const p1 = from_bits32(0x3f317218)
+    const p2 = from_bits32(0x3e75fdf0)
+    const p3 = from_bits32(0x3d6359a4)
+    const p4 = from_bits32(0x3c1d964e)
+    const x1p127 = from_bits32(0x7f000000)
+    const ui = bits32(x)
+    const ix = ui & 0x7fffffff
+    if ix > 0x42fc0000 {
+        // |x| > 126.
+        if ix > 0x7f800000 { return x }
+        if ui >= 0x43000000 && ui < 0x80000000 {
+            x = x * x1p127
+            return x
+        }
+        if ui >= 0x80000000 {
+            // Underflow flag evaluation dropped.
+            if ui >= 0xc3160000 { return f32(0.0) }
+        }
+    } else if ix <= 0x33000000 { return f32(1.0) + x }
+    const ui2 = bits32(x + redux)
+    var i0 = ui2 +% 8
+    const k = i0 / 16
+    const ukf = from_bits64(0x3ff + u64(k) << 52)
+    i0 = i0 & 15
+    var uf = from_bits32(ui2)
+    uf = uf - redux
+    const z = f64(x - uf)
+    const r0 = from_bits64(EXP2F_TBL[usize(i0)])
+    const t = r0 * z
+    const r = r0 + t * (f64(p1) + z * f64(p2)) + t * (z * z) * (f64(p3) + z * f64(p4))
+    return f32(r * ukf)
+}
+
+const EXP10_P10: [31]f64 = [
+    0x1.203af9ee75616p-50,
+    0x1.6849b86a12b9bp-47,
+    0x1.c25c268497682p-44,
+    0x1.19799812dea11p-40,
+    0x1.5fd7fe1796495p-37,
+    0x1.b7cdfd9d7bdbbp-34,
+    0x1.12e0be826d695p-30,
+    0x1.5798ee2308c3ap-27,
+    0x1.ad7f29abcaf48p-24,
+    0x1.0c6f7a0b5ed8dp-20,
+    0x1.4f8b588e368f1p-17,
+    0x1.a36e2eb1c432dp-14,
+    0x1.0624dd2f1a9fcp-10,
+    0x1.47ae147ae147bp-7,
+    0x1.999999999999ap-4,
+    0x1.0000000000000p+0,
+    0x1.4000000000000p+3,
+    0x1.9000000000000p+6,
+    0x1.f400000000000p+9,
+    0x1.3880000000000p+13,
+    0x1.86a0000000000p+16,
+    0x1.e848000000000p+19,
+    0x1.312d000000000p+23,
+    0x1.7d78400000000p+26,
+    0x1.dcd6500000000p+29,
+    0x1.2a05f20000000p+33,
+    0x1.74876e8000000p+36,
+    0x1.d1a94a2000000p+39,
+    0x1.2309ce5400000p+43,
+    0x1.6bcc41e900000p+46,
+    0x1.c6bf526340000p+49,
+]
+
+/// 10 raised to the power of `x`. Small integer parts use an
+/// exact power-of-ten table times exp2 of the fraction; larger
+/// arguments go through pow.
+pub fn exp10(x: f64): f64 {
+    const parts = exponent.modf(x)
+    var y = parts.0
+    const n = parts.1
+    const u = bits64(n)
+    // |n| < 16 without raising invalid on NaN.
+    if u >> 52 & 0x7ff < 0x3ff + 4 {
+        const idx = usize(i32(n) + 15)
+        if y == 0.0 { return EXP10_P10[idx] }
+        y = exp2(0x1.a934f0979a371p+1 * y)
+        return y * EXP10_P10[idx]
+    }
+    return pow_mod.pow(10.0, x)
+}
+
+const EXP10F_P10: [15]f32 = [
+    f32(0x1.ad7f2a0000000p-24),
+    f32(0x1.0c6f7a0000000p-20),
+    f32(0x1.4f8b580000000p-17),
+    f32(0x1.a36e2e0000000p-14),
+    f32(0x1.0624de0000000p-10),
+    f32(0x1.47ae140000000p-7),
+    f32(0x1.99999a0000000p-4),
+    f32(0x1.0000000000000p+0),
+    f32(0x1.4000000000000p+3),
+    f32(0x1.9000000000000p+6),
+    f32(0x1.f400000000000p+9),
+    f32(0x1.3880000000000p+13),
+    f32(0x1.86a0000000000p+16),
+    f32(0x1.e848000000000p+19),
+    f32(0x1.312d000000000p+23),
+]
+
+/// 10 raised to the power of `x` (f32).
+pub fn exp10_f32(x: f32): f32 {
+    const parts = exponent.modf_f32(x)
+    var y = parts.0
+    const n = parts.1
+    const u = bits32(n)
+    // |n| < 8 without raising invalid on NaN.
+    if u >> 23 & 0xff < 0x7f + 3 {
+        const idx = usize(i32(n) + 7)
+        if y == f32(0.0) { return EXP10F_P10[idx] }
+        y = exp2_f32(f32(0x1.a934f0p+1) * y)
+        return y * EXP10F_P10[idx]
+    }
+    return f32(exp2(0x1.a934f0979a371p+1 * f64(x)))
+}
+
+/// exp(x) / 2 for x >= log(DBL_MAX), slightly better than
+/// 0.5 * exp(x/2) * exp(x/2). Internal kernel for sinh.
+pub(package) fn expo2(x: f64): f64 {
+    // k is such that k*ln2 has minimal relative error and
+    // x - k*ln2 > log(DBL_MIN). k is odd, scale*scale overflows.
+    const kln2 = from_bits64(0x40962066151add8b)
+    const scale = from_bits64(0x3ff + 2043 / 2 << 52)
+    return exp(x - kln2) * scale * scale
+}
+
+/// exp(x) / 2 for large x, internal kernel for cosh.
+pub(package) fn k_expo2(x: f64): f64 {
+    const k_ln2 = from_bits64(0x40962066151add8b)
+    const scale = from_bits64(0x3ff + 2043 / 2 << 52)
+    return exp(x - k_ln2) * scale * scale
+}
+
+/// exp_f32(x) / 2 for x >= log(FLT_MAX), internal kernel.
+pub(package) fn k_expo2_f32(x: f32): f32 {
+    const k_ln2 = from_bits32(0x4322e3bc)
+    const scale = from_bits32(0x7f + 235 / 2 << 23)
+    return exp_f32(x - k_ln2) * scale * scale
+}
+
+/// exp(x) - 1, accurate for small x where exp(x) - 1 would
+/// lose digits. Argument reduction as in exp, with a rational
+/// approximation in the primary range and careful recombination
+/// for each k.
+pub fn expm1(x_in: f64): f64 {
+    var x = x_in
+    const o_threshold: f64 = 0x1.62e42fefa39efp+9
+    const ln2_hi: f64 = 0x1.62e42feep-1
+    const ln2_lo: f64 = 0x1.a39ef35793c76p-33
+    const invln2: f64 = 0x1.71547652b82fep+0
+    // Scaled Q coefficients for R(2z), z = x*x/2.
+    const q1: f64 = -0x1.11111111110f4p-5
+    const q2: f64 = 0x1.a01a019fe5585p-10
+    const q3: f64 = -0x1.4ce199eaadbb7p-14
+    const q4: f64 = 0x1.0cfca86e65239p-18
+    const q5: f64 = -0x1.afdb76e09c32dp-23
+    const ui = bits64(x)
+    const hx: u32 = u32(ui >> 32) & 0x7fffffff
+    const sign = i32(ui >> 63)
+    if hx >= 0x4043687a {
+        // |x| >= 56*ln2.
+        if x != x { return x }
+        if sign != 0 { return -1.0 }
+        if x > o_threshold {
+            x = x * from_bits64(0x7fe0000000000000)
+            return x
+        }
+    }
+    var k: i32 = 0
+    var c: f64 = 0.0
+    if hx > 0x3fd62e42 {
+        // |x| > 0.5 ln2.
+        var hi: f64 = 0.0
+        var lo: f64 = 0.0
+        if hx < 0x3ff0a2b2 {
+            // |x| < 1.5 ln2.
+            if sign == 0 {
+                hi = x - ln2_hi
+                lo = ln2_lo
+                k = 1
+            } else {
+                hi = x + ln2_hi
+                lo = -ln2_lo
+                k = -1
+            }
+        } else {
+            const half: f64 = if sign != 0 { -0.5 } else { 0.5 }
+            k = i32(invln2 * x + half)
+            const t = f64(k)
+            hi = x - t * ln2_hi
+            lo = t * ln2_lo
+        }
+        x = hi - lo
+        c = hi - x - lo
+    } else if hx < 0x3c900000 {
+        // |x| < 2^-54: return x (underflow flag dropped).
+        return x
+    } else {
+        c = 0.0
+        k = 0
+    }
+    const hfx = 0.5 * x
+    const hxs = x * hfx
+    const r1 = 1.0 + hxs * (q1 + hxs * (q2 + hxs * (q3 + hxs * (q4 + hxs * q5))))
+    const t = 3.0 - r1 * hfx
+    var e = hxs * ((r1 - t) / (6.0 - x * t))
+    if k == 0 { return x - (x * e - hxs) }
+    e = x * (e - c) - c
+    e = e - hxs
+    // exp(x) ~ 2^k * (x_reduced - e + 1).
+    if k == -1 { return 0.5 * (x - e) - 0.5 }
+    if k == 1 {
+        if x < -0.25 { return -2.0 * (e - (x + 0.5)) }
+        return 1.0 + 2.0 * (x - e)
+    }
+    const twopk = from_bits64(u64(0x3ff + k) << 52)
+    if k < 0 || k > 56 {
+        var y = x - e + 1.0
+        if k == 1024 { y = y * 2.0 * from_bits64(0x7fe0000000000000) } else { y = y * twopk }
+        return y - 1.0
+    }
+    const uf = from_bits64(u64(0x3ff - k) << 52)
+    if k < 20 { return (x - e + (1.0 - uf)) * twopk }
+    return (x - (e + uf) + 1.0) * twopk
+}
+
+/// exp(x) - 1 (f32), accurate for small x.
+pub fn expm1_f32(x_in: f32): f32 {
+    var x = x_in
+    const ln2_hi: f32 = f32(0x1.62e3p-1)
+    const ln2_lo: f32 = f32(0x1.2fefa2p-17)
+    const inv_ln2: f32 = f32(0x1.715476p+0)
+    // Domain [-0.34568, 0.34568], scaled Q coefficients.
+    const q1: f32 = f32(-0x1.1110dp-5)
+    const q2: f32 = f32(0x1.9e602p-10)
+    const x1p127 = from_bits32(0x7f000000)
+    var hx = bits32(x)
+    const sign = hx >> 31 != 0
+    hx = hx & 0x7fffffff
+    if hx >= 0x4195b844 {
+        // |x| >= 27*ln2.
+        if hx > 0x7f800000 { return x }
+        if sign { return f32(-1.0) }
+        if hx > 0x42b17217 {
+            x = x * x1p127
+            return x
+        }
+    }
+    var k: i32 = 0
+    var c: f32 = f32(0.0)
+    if hx > 0x3eb17218 {
+        var hi: f32 = f32(0.0)
+        var lo: f32 = f32(0.0)
+        if hx < 0x3f851592 {
+            if !sign {
+                hi = x - ln2_hi
+                lo = ln2_lo
+                k = 1
+            } else {
+                hi = x + ln2_hi
+                lo = -ln2_lo
+                k = -1
+            }
+        } else {
+            const half: f32 = if sign { f32(-0.5) } else { f32(0.5) }
+            k = i32(inv_ln2 * x + half)
+            const t = f32(k)
+            hi = x - t * ln2_hi
+            lo = t * ln2_lo
+        }
+        x = hi - lo
+        c = hi - x - lo
+    } else if hx < 0x33000000 {
+        // |x| < 2^-25: return x (underflow flag dropped).
+        return x
+    } else { k = 0 }
+    const hfx = f32(0.5) * x
+    const hxs = x * hfx
+    const r1 = f32(1.0) + hxs * (q1 + hxs * q2)
+    const t = f32(3.0) - r1 * hfx
+    var e = hxs * ((r1 - t) / (f32(6.0) - x * t))
+    if k == 0 { return x - (x * e - hxs) }
+    e = x * (e - c) - c
+    e = e - hxs
+    if k == -1 { return f32(0.5) * (x - e) - f32(0.5) }
+    if k == 1 {
+        if x < f32(-0.25) { return f32(-2.0) * (e - (x + f32(0.5))) }
+        return f32(1.0) + f32(2.0) * (x - e)
+    }
+    const twopk = from_bits32(u32(0x7f + k) << 23)
+    if k < 0 || k > 56 {
+        var y = x - e + f32(1.0)
+        if k == 128 { y = y * f32(2.0) * x1p127 } else { y = y * twopk }
+        return y - f32(1.0)
+    }
+    const uf = from_bits32(u32(0x7f - k) << 23)
+    if k < 23 { return (x - e + (f32(1.0) - uf)) * twopk }
+    return (x - (e + uf) + f32(1.0)) * twopk
+}
+
+/// Base-2 exponential minus one (f32): 2^x - 1, correctly
+/// rounded.
+/// origin: core-math/src/binary32/exp2m1/exp2m1f.c
+/// Copyright (c) 2022-2025 Alexei Sibidanov.
+/// Ported to Rust in 2026, malezjaa
+/// Approximate CORE-MATH commit: 8ea8ea35c518d06b72de4cf1d528e7a2d16f104c
+/// SPDX-License-Identifier: MIT
+pub fn exp2m1_f32(x: f32): f32 {
+    const q: [3][
+        f32,
+        f32,
+    ] = [
+        [f32(0x1.fffffep127), f32(0x1.fffffep127)],
+        [f32(0x1.fffffep127), f32(0x1p103)],
+        [f32(-1.0), f32(0x1p-26)],
+    ]
+    const z = f64(x)
+    const ux = bits32(x)
+    const ax = ux & 0x7fffffff
+    // x <= -25.
+    if ux >= 0xc1c80000 {
+        if ax > 0xff << 23 { return x + x }
+        if ux == 0xff800000 { return q[2].0 }
+        return q[2].0 + q[2].1
+    }
+    // x >= 128: result is infinite (default rounding).
+    if ax >= 0x43000000 {
+        if ax > 0xff << 23 { return x + x }
+        var special: usize = 0
+        if x == f32(128.0) && q[1].0 + q[1].1 == q[1].0 { special = 1 }
+        if ux == 0x7f800000 { return x }
+        return q[special].0 + q[special].1
+    }
+    if ax < 0x3df95f1f {
+        // |x| < 8.44e-2/log(2): polynomial in f64.
+        const z2 = z * z
+        var r: f64 = 0.0
+        if ax < 0x3d67a4cc {
+            if ax < 0x3caa2fee {
+                if ax < 0x3bac1405 {
+                    if ax < 0x3a358876 {
+                        if ax < 0x37d32ef6 {
+                            if ax < 0x331fdd82 {
+                                if ax <
+                                    0x2538aa3b {
+                                    r = 0x1.62e42fefa39efp-1
+                                } else { r = 0x1.62e42fefa39fp-1 + z * 0x1.ebfbdff82c58fp-3 }
+                            } else {
+                                if ux == 0xb3d85005 { return f32(-0x1.2bdf76p-24 - 0x1.8p-77) }
+                                if ux == 0x3338428d { return f32(0x1.fee08ap-26 + 0x1p-80) }
+                                const c: [3]f64 = [
+                                    0x1.62e42fefa39efp-1,
+                                    0x1.ebfbdff8548fdp-3,
+                                    0x1.c6b08d704a06dp-5,
+                                ]
+                                r = c[0] + z * (c[1] + z * c[2])
+                            }
+                        } else {
+                            if ux == 0x388bca4f { return f32(0x1.839702p-15 - 0x1.8p-68) }
+                            const c: [4]f64 = [
+                                0x1.62e42fefa39efp-1,
+                                0x1.ebfbdff82c58fp-3,
+                                0x1.c6b08dc82b347p-5,
+                                0x1.3b2ab6fbad172p-7,
+                            ]
+                            r = c[0] + z * c[1] + z2 * (c[2] + z * c[3])
+                        }
+                    } else {
+                        const c: [5]f64 = [
+                            0x1.62e42fefa39efp-1,
+                            0x1.ebfbdff82c068p-3,
+                            0x1.c6b08d704a6dcp-5,
+                            0x1.3b2ac262c3eedp-7,
+                            0x1.5d87fe7af779ap-10,
+                        ]
+                        r = c[0] + z * c[1] + z2 * (c[2] + z * (c[3] + z * c[4]))
+                    }
+                } else {
+                    const c: [6]f64 = [
+                        0x1.62e42fefa39fp-1,
+                        0x1.ebfbdff82c58dp-3,
+                        0x1.c6b08d7011d13p-5,
+                        0x1.3b2ab6fbd267dp-7,
+                        0x1.5d88a81cea49ep-10,
+                        0x1.430912ea9b963p-13,
+                    ]
+                    r = c[0] + z * c[1] + z2 * (c[2] + z * c[3] + z2 * (c[4] + z * c[5]))
+                }
+            } else {
+                const c: [7]f64 = [
+                    0x1.62e42fefa39efp-1,
+                    0x1.ebfbdff82c639p-3,
+                    0x1.c6b08d7049f1cp-5,
+                    0x1.3b2ab6f5243bdp-7,
+                    0x1.5d87fe80a9e6cp-10,
+                    0x1.430d0b9257fa8p-13,
+                    0x1.ffcbfc4cf0952p-17,
+                ]
+                r = c[0] + z * c[1] + z2 * (c[2] + z * c[3] + z2 * (c[4] + z * (c[5] + z * c[6])))
+            }
+        } else {
+            const c: [8]f64 = [
+                0x1.62e42fefa39efp-1,
+                0x1.ebfbdff82c591p-3,
+                0x1.c6b08d704cf6bp-5,
+                0x1.3b2ab6fba00cep-7,
+                0x1.5d87fdfdaadb4p-10,
+                0x1.4309137333066p-13,
+                0x1.ffe5e90daf7ddp-17,
+                0x1.62c0220eed731p-20,
+            ]
+            r = c[0] + z * c[1] + z2 * (c[2] + z * c[3]) +
+                z2 * z2 * (c[4] + z * c[5] + z2 * (c[6] + z * c[7]))
+        }
+        r = r * z
+        return f32(r)
+    }
+    const c: [6]f64 = [
+        0x1.62e42fefa398bp-5,
+        0x1.ebfbdff84555ap-11,
+        0x1.c6b08d4ad86d3p-17,
+        0x1.3b2ad1b1716a2p-23,
+        0x1.5d7472718ce9dp-30,
+        0x1.4a1d7f457ac56p-37,
+    ]
+    const tb: [16]f64 = [
+        0x1p0,
+        0x1.0b5586cf9890fp0,
+        0x1.172b83c7d517bp0,
+        0x1.2387a6e756238p0,
+        0x1.306fe0a31b715p0,
+        0x1.3dea64c123422p0,
+        0x1.4bfdad5362a27p0,
+        0x1.5ab07dd485429p0,
+        0x1.6a09e667f3bcdp0,
+        0x1.7a11473eb0187p0,
+        0x1.8ace5422aa0dap0,
+        0x1.9c49182a3f09p0,
+        0x1.ae89f995ad3adp0,
+        0x1.c199bdd85529cp0,
+        0x1.d5818dcfba487p0,
+        0x1.ea4afa2a490dap0,
+    ]
+    const a = 16.0 * z
+    const ia = rounding.floor(a)
+    const h = a - ia
+    const h2 = h * h
+    const i = i64(ia)
+    const j = i & 0xf
+    var e = i - j
+    e = e >> 4
+    var s = tb[usize(j)]
+    const su = from_bits64(u64(e + 0x3ff) << 52)
+    s = s * su
+    var c0 = c[0] + h * c[1]
+    const c2 = c[2] + h * c[3]
+    const c4 = c[4] + h * c[5]
+    c0 = c0 + h2 * (c2 + h2 * c4)
+    const w = s * h
+    return f32(s - 1.0 + w * c0)
+}
+
+const EXP2M1_LN2H: f64 = 0x1.62e42fefa39efp-1
+const EXP2M1_LN2L: f64 = 0x1.abc9e3b39803fp-56
+
+/// Base-2 exponential minus one: 2^x - 1, correctly rounded.
+/// origin: core-math/src/binary64/exp2m1/exp2m1.c
+/// Copyright (c) 2022-2025 Paul Zimmermann, Tom Hubrecht and
+/// Claude-Pierre Jeannerod. Ported to Rust in 2026, malezjaa.
+/// Approximate CORE-MATH commit:
+/// ac1993d82a2f83eadc045cb587fa8428c9ebaa16
+/// SPDX-License-Identifier: MIT
+/// Ziv strategy: a fast double-double approximation with a
+/// proven error bound, falling back to an accurate path (with
+/// exception tables for hard-to-round cases) when the bound
+/// cannot decide the rounding.
+pub fn exp2m1(x: f64): f64 {
+    const ux = bits64(x)
+    const ax = ux & 0x7fffffffffffffff
+    if ux >= 0xc04b000000000000 {
+        // x = -NaN or x <= -54.
+        if ux >> 52 == 0xfff {
+            if ux > 0xfff0000000000000 { return x + x }
+            return -1.0
+        }
+        // For x <= -54, exp2m1(x) rounds to -1 to nearest.
+        return -1.0 + 0x1p-54
+    } else if ax >= 0x4090000000000000 {
+        // x = +NaN or x >= 1024.
+        if ux >> 52 == 0x7ff { return x + x }
+        return 0x1.fffffffffffffp1023 + x * 0x1.fffffffffffffp960
+    } else if ax <= 0x3cc0527dbd87e24d {
+        // |x| <= 0x1.0527dbd87e24dp-51: the second Taylor term
+        // is below half an ulp of the first.
+        if ax <= 0x3970000000000000 {
+            // |x| <= 2^-104.
+            if x == 0.0 { return x }
+            const xs = x * 0x1p106
+            const pair = a_mul64(EXP2M1_LN2H, xs)
+            var hi = pair.0
+            var lo = fma64(EXP2M1_LN2L, xs, pair.1)
+            var h2 = hi + lo
+            h2 = h2 * 0x1p-106
+            hi = fma64(-h2, 0x1p106, hi) + lo
+            const res = fma64(hi, 0x1p-106, h2)
+            // Underflow flag evaluation dropped.
+            return res
+        } else {
+            const found = lookup_exception(EXP2M1_EXC_SMALL[0..56], x)
+            if found != null { return found.? }
+            // log(2)^2/2, added last for cancellation reasons
+            // upstream.
+            const c2: f64 = 0x1.ebfbdff82c58fp-3
+            const pair = a_mul64(EXP2M1_LN2H, x)
+            var lo = fma64(EXP2M1_LN2L, x, pair.1)
+            lo = lo + c2 * x * x
+            return pair.0 + lo
+        }
+    }
+    // Now -54 < x < -0x1.0527dbd87e24dp-51 or the positive side
+    // up to 1024. Exact for integer x in [-53, 53].
+    if ux << 17 == 0 {
+        const i = rounding.floor(x)
+        if x == i && i >= -53.0 && i <= 53.0 {
+            if i >= 0.0 {
+                const v: u64 = (u64(1) << i32(i)) - 1
+                return f64(v)
+            }
+            return -1.0 + exponent.ldexp(1.0, i32(i))
+        }
+    }
+    const fast = exp2m1_fast(x, ax <= 0x3fc0000000000000)
+    const left = fast.0 + (fast.1 - fast.2)
+    const right = fast.0 + (fast.1 + fast.2)
+    if left == right { return left }
+    return exp2m1_accurate(x)
+}
+
+/// Binary search of an exception table sorted by input value;
+/// each entry is [input, hi, lo], result hi + lo.
+fn lookup_exception(table: []const [f64, f64, f64], x: f64): ?f64 {
+    var lo: usize = 0
+    var hi: usize = table.len
+    while lo < hi {
+        const middle = (lo + hi) / 2
+        const entry = table[middle]
+        if x == entry.0 { return entry.1 + entry.2 }
+        if x < entry.0 { hi = middle } else { lo = middle + 1 }
+    }
+    return null
+}
+
+/// Double-double approximation of exp2m1(x) with maximal
+/// absolute error, for the range in exp2m1 above. `tiny` is
+/// |x| <= 0.125.
+fn exp2m1_fast(x: f64, tiny: bool): [f64, f64, f64] {
+    if tiny { return exp2m1_fast_tiny(x) }
+    // Approximate exp(x*log(2)) and subtract 1. The s_mul error
+    // analysis upstream bounds |hi + lo - x*log(2)| < 2^-94.9,
+    // and exp_1 gives relative error below 2^-74.138, so the
+    // relative error after subtracting 1 is below 2^-70.67.
+    const scaled = s_mul64(x, EXP2M1_LN2H, EXP2M1_LN2L)
+    const e = exp2m1_exp1(scaled.0, scaled.1)
+    var pair: [f64, f64] = [0.0, 0.0]
+    if x >= 0.0 { pair = fast_two_sum64(e.0, -1.0) } else { pair = fast_two_sum64(-1.0, e.0) }
+    const lo = e.1 + pair.1
+    const err = 0x1.42p-71 * pair.0
+    return [pair.0, lo, err]
+}
+
+fn exp2m1_accurate(x: f64): f64 {
+    const ax = bits64(x) & 0x7fffffffffffffff
+    if ax <= 0x3fc0000000000000 { return exp2m1_accurate_tiny(x) }
+    const found = lookup_exception(EXP2M1_EXC_ACC[0..93], x)
+    if found != null { return found.? }
+    const e = exp2m1_exp2(x)
+    var pair: [f64, f64] = [0.0, 0.0]
+    if x >= 0.0 { pair = fast_two_sum64(e.0, -1.0) } else { pair = fast_two_sum64(-1.0, e.0) }
+    const lo = e.1 + pair.1
+    return pair.0 + lo
+}
+
+/// Degree-10 Sollya polynomial path for |x| <= 0.125, relative
+/// error below 2^-65.62 (upstream analysis).
+fn exp2m1_fast_tiny(x: f64): [f64, f64, f64] {
+    const x2 = x * x
+    const x4 = x2 * x2
+    var c8 = fma64(EXP2M1_P[10], x, EXP2M1_P[9])
+    var c6 = fma64(EXP2M1_P[8], x, EXP2M1_P[7])
+    var c4 = fma64(EXP2M1_P[6], x, EXP2M1_P[5])
+    c8 = fma64(EXP2M1_P[11], x2, c8)
+    c4 = fma64(c6, x2, c4)
+    c4 = fma64(c8, x4, c4)
+    _ = c6
+    var pair = a_mul64(c4, x)
+    pair = fast_sum64(EXP2M1_P[4], pair.0, pair.1)
+    pair = s_mul64(x, pair.0, pair.1)
+    var sum = fast_two_sum64(EXP2M1_P[2], pair.0)
+    var lo = pair.1 + (sum.1 + EXP2M1_P[3])
+    pair = s_mul64(x, sum.0, lo)
+    sum = fast_two_sum64(EXP2M1_P[0], pair.0)
+    lo = pair.1 + (sum.1 + EXP2M1_P[1])
+    pair = s_mul64(x, sum.0, lo)
+    const err = 0x1.4ep-66 * pair.0
+    return [pair.0, pair.1, err]
+}
+
+/// Accurate degree-15 polynomial path for tiny |x|.
+fn exp2m1_accurate_tiny(x: f64): f64 {
+    const found = lookup_exception(EXP2M1_EXC_TINY[0..59], x)
+    if found != null { return found.? }
+    const x2 = x * x
+    const x4 = x2 * x2
+    var c13 = fma64(EXP2M1_Q[20], x, EXP2M1_Q[19])
+    const c11 = fma64(EXP2M1_Q[18], x, EXP2M1_Q[17])
+    c13 = fma64(EXP2M1_Q[21], x2, c13)
+    var pair = fast_two_sum64(EXP2M1_Q[15], EXP2M1_Q[16] * x + c11 * x2 + c13 * x4)
+    var idx: usize = 14
+    while true {
+        pair = s_mul64(x, pair.0, pair.1)
+        const sum = fast_two_sum64(EXP2M1_Q[idx], pair.0)
+        var lo = pair.1 + sum.1
+        if idx < 14 { lo = pair.1 + (sum.1 + EXP2M1_Q[idx + 1]) }
+        pair = [sum.0, lo]
+        if idx == 0 { break }
+        idx = idx - 2
+    }
+    pair = s_mul64(x, pair.0, pair.1)
+    return pair.0 + pair.1
+}
+
+/// Approximation of exp(xh + xl) as hi + lo, relative error
+/// below 2^-74.139 (upstream exp_1). Assumes |xl/xh| < 2^-23.89
+/// and |xl| < 2^-14.3486.
+fn exp2m1_exp1(xh: f64, xl: f64): [f64, f64] {
+    const invlog2: f64 = 0x1.71547652b82fep12
+    const log2h: f64 = 0x1.62e42fefa39efp-13
+    const log2l: f64 = 0x1.abc9e3b39803fp-68
+    const kf = rounding.roundeven(xh * invlog2)
+    const khl = s_mul64(kf, log2h, log2l)
+    var pair = fast_two_sum64(xh - khl.0, xl)
+    const yl = pair.1 - khl.1
+    const yh = pair.0
+    const k = i64(kf)
+    const m = (k >> 12) + 0x3ff
+    const i2 = usize(k >> 6 & 0x3f)
+    const i1 = usize(k & 0x3f)
+    const t1 = EXP2M1_T1[i2]
+    const t2 = EXP2M1_T2[i1]
+    pair = d_mul64(t2.0, t2.1, t1.0, t1.1)
+    const q = exp2m1_q1(yh, yl)
+    pair = d_mul64(pair.0, pair.1, q.0, q.1)
+    var hi = pair.0
+    var lo = pair.1
+    // Scale by 2^k; m = 2047 would encode infinity.
+    var scale = from_bits64(u64(m) << 52)
+    if m == 0x7ff {
+        hi = hi * 2.0
+        lo = lo * 2.0
+        scale = from_bits64(u64(m - 1) << 52)
+    }
+    hi = hi * scale
+    lo = lo * scale
+    return [hi, lo]
+}
+
+/// Double-double approximation of exp(x*log(2)) for |x| < 745
+/// (upstream exp_2, accurate path).
+fn exp2m1_exp2(x: f64): [f64, f64] {
+    const kf = rounding.roundeven(x * 0x1p12)
+    const yh0 = fma64(-kf, 0x1p-12, x)
+    const pair_y = s_mul64(yh0, EXP2M1_LN2H, EXP2M1_LN2L)
+    const k = i64(kf)
+    const mm = (k >> 12) + 0x3ff
+    const i2 = usize(k >> 6 & 0x3f)
+    const i1 = usize(k & 0x3f)
+    const t1 = EXP2M1_T1[i2]
+    const t2 = EXP2M1_T2[i1]
+    var pair = d_mul64(t2.0, t2.1, t1.0, t1.1)
+    const q = exp2m1_q2(pair_y.0, pair_y.1)
+    pair = d_mul64(pair.0, pair.1, q.0, q.1)
+    var hi = pair.0
+    var lo = pair.1
+    var scale = from_bits64(u64(mm) << 52)
+    if mm == 0x7ff {
+        hi = hi * 2.0
+        lo = lo * 2.0
+        scale = from_bits64(u64(mm - 1) << 52)
+    }
+    hi = hi * scale
+    lo = lo * scale
+    return [hi, lo]
+}
+
+/// Degree-4 polynomial approximation of exp(z), z = zh + zl,
+/// |z| < 0.000130273 (upstream q_1).
+fn exp2m1_q1(zh: f64, zl: f64): [f64, f64] {
+    const z = zh + zl
+    var q = fma64(EXP2M1_Q1[4], zh, EXP2M1_Q1[3])
+    q = fma64(q, z, EXP2M1_Q1[2])
+    var pair = fast_two_sum64(EXP2M1_Q1[1], q * z)
+    pair = d_mul64(zh, zl, pair.0, pair.1)
+    return fast_sum64(EXP2M1_Q1[0], pair.0, pair.1)
+}
+
+/// Degree-7 polynomial approximation of exp(z), z = zh + zl
+/// (upstream q_2).
+fn exp2m1_q2(zh: f64, zl: f64): [f64, f64] {
+    const z = zh + zl
+    var q = fma64(EXP2M1_Q2[8], zh, EXP2M1_Q2[7])
+    q = fma64(q, z, EXP2M1_Q2[6])
+    q = fma64(q, z, EXP2M1_Q2[5])
+    var pair = a_mul64(q, z)
+    var sum = fast_two_sum64(EXP2M1_Q2[3], pair.0)
+    const lo = pair.1 + (sum.1 + EXP2M1_Q2[4])
+    pair = [sum.0, lo]
+    var idx: usize = 2
+    while true {
+        pair = d_mul64(pair.0, pair.1, zh, zl)
+        pair = fast_sum64(EXP2M1_Q2[idx], pair.0, pair.1)
+        if idx == 0 { break }
+        idx = idx - 1
+    }
+    return pair
+}
+// exp2(z + eps) / eps pairs, interleaved as upstream.
+const EXP2_TBL: [512]u64 = [
+    //  exp2(z + eps)          eps
+    0x3fe6a09e667f3d5d,
+    0x3d39880000000000,
+    0x3fe6b052fa751744,
+    0x3cd8000000000000,
+    0x3fe6c012750bd9fe,
+    0xbd28780000000000,
+    0x3fe6cfdcddd476bf,
+    0x3d1ec00000000000,
+    0x3fe6dfb23c651a29,
+    0xbcd8000000000000,
+    0x3fe6ef9298593ae3,
+    0xbcbc000000000000,
+    0x3fe6ff7df9519386,
+    0xbd2fd80000000000,
+    0x3fe70f7466f42da3,
+    0xbd2c880000000000,
+    0x3fe71f75e8ec5fc3,
+    0x3d13c00000000000,
+    0x3fe72f8286eacf05,
+    0xbd38300000000000,
+    0x3fe73f9a48a58152,
+    0xbd00c00000000000,
+    0x3fe74fbd35d7ccfc,
+    0x3d2f880000000000,
+    0x3fe75feb564267f1,
+    0x3d03e00000000000,
+    0x3fe77024b1ab6d48,
+    0xbd27d00000000000,
+    0x3fe780694fde5d38,
+    0xbcdd000000000000,
+    0x3fe790b938ac1d00,
+    0x3ce3000000000000,
+    0x3fe7a11473eb0178,
+    0xbced000000000000,
+    0x3fe7b17b0976d060,
+    0x3d20400000000000,
+    0x3fe7c1ed0130c133,
+    0x3ca0000000000000,
+    0x3fe7d26a62ff8636,
+    0xbd26900000000000,
+    0x3fe7e2f336cf4e3b,
+    0xbd02e00000000000,
+    0x3fe7f3878491c3e8,
+    0xbd24580000000000,
+    0x3fe80427543e1b4e,
+    0x3d33000000000000,
+    0x3fe814d2add1071a,
+    0x3d0f000000000000,
+    0x3fe82589994ccd7e,
+    0xbd21c00000000000,
+    0x3fe8364c1eb942d0,
+    0x3d29d00000000000,
+    0x3fe8471a4623cab5,
+    0x3d47100000000000,
+    0x3fe857f4179f5bbc,
+    0x3d22600000000000,
+    0x3fe868d99b4491af,
+    0xbd32c40000000000,
+    0x3fe879cad931a395,
+    0xbd23000000000000,
+    0x3fe88ac7d98a65b8,
+    0xbd2a800000000000,
+    0x3fe89bd0a4785800,
+    0xbced000000000000,
+    0x3fe8ace5422aa223,
+    0x3d33280000000000,
+    0x3fe8be05bad619fa,
+    0x3d42b40000000000,
+    0x3fe8cf3216b54383,
+    0xbd2ed00000000000,
+    0x3fe8e06a5e08664c,
+    0xbd20500000000000,
+    0x3fe8f1ae99157807,
+    0x3d28280000000000,
+    0x3fe902fed0282c0e,
+    0xbd1cb00000000000,
+    0x3fe9145b0b91ff96,
+    0xbd05e00000000000,
+    0x3fe925c353aa2ff9,
+    0x3cf5400000000000,
+    0x3fe93737b0cdc64a,
+    0x3d17200000000000,
+    0x3fe948b82b5f98ae,
+    0xbd09000000000000,
+    0x3fe95a44cbc852cb,
+    0x3d25680000000000,
+    0x3fe96bdd9a766f21,
+    0xbd36d00000000000,
+    0x3fe97d829fde4e2a,
+    0xbd01000000000000,
+    0x3fe98f33e47a23a3,
+    0x3d2d000000000000,
+    0x3fe9a0f170ca0604,
+    0xbd38a40000000000,
+    0x3fe9b2bb4d53ff89,
+    0x3d355c0000000000,
+    0x3fe9c49182a3f15b,
+    0x3d26b80000000000,
+    0x3fe9d674194bb8c5,
+    0xbcec000000000000,
+    0x3fe9e86319e3238e,
+    0x3d17d00000000000,
+    0x3fe9fa5e8d07f302,
+    0x3d16400000000000,
+    0x3fea0c667b5de54d,
+    0xbcf5000000000000,
+    0x3fea1e7aed8eb8f6,
+    0x3d09e00000000000,
+    0x3fea309bec4a2e27,
+    0x3d2ad80000000000,
+    0x3fea42c980460a5d,
+    0xbd1af00000000000,
+    0x3fea5503b23e259b,
+    0x3d0b600000000000,
+    0x3fea674a8af46213,
+    0x3d38880000000000,
+    0x3fea799e1330b3a7,
+    0x3d11200000000000,
+    0x3fea8bfe53c12e8d,
+    0x3d06c00000000000,
+    0x3fea9e6b5579fcd2,
+    0xbd29b80000000000,
+    0x3feab0e521356fb8,
+    0x3d2b700000000000,
+    0x3feac36bbfd3f381,
+    0x3cd9000000000000,
+    0x3fead5ff3a3c2780,
+    0x3ce4000000000000,
+    0x3feae89f995ad2a3,
+    0xbd2c900000000000,
+    0x3feafb4ce622f367,
+    0x3d16500000000000,
+    0x3feb0e07298db790,
+    0x3d2fd40000000000,
+    0x3feb20ce6c9a89a9,
+    0x3d12700000000000,
+    0x3feb33a2b84f1a4b,
+    0x3d4d470000000000,
+    0x3feb468415b747e7,
+    0xbd38380000000000,
+    0x3feb59728de5593a,
+    0x3c98000000000000,
+    0x3feb6c6e29f1c56a,
+    0x3d0ad00000000000,
+    0x3feb7f76f2fb5e50,
+    0x3cde800000000000,
+    0x3feb928cf22749b2,
+    0xbd04c00000000000,
+    0x3feba5b030a10603,
+    0xbd0d700000000000,
+    0x3febb8e0b79a6f66,
+    0x3d0d900000000000,
+    0x3febcc1e904bc1ff,
+    0x3d02a00000000000,
+    0x3febdf69c3f3a16f,
+    0xbd1f780000000000,
+    0x3febf2c25bd71db8,
+    0xbd10a00000000000,
+    0x3fec06286141b2e9,
+    0xbd11400000000000,
+    0x3fec199bdd8552e0,
+    0x3d0be00000000000,
+    0x3fec2d1cd9fa64ee,
+    0xbd09400000000000,
+    0x3fec40ab5fffd02f,
+    0xbd0ed00000000000,
+    0x3fec544778fafd15,
+    0x3d39660000000000,
+    0x3fec67f12e57d0cb,
+    0xbd1a100000000000,
+    0x3fec7ba88988c1b6,
+    0xbd58458000000000,
+    0x3fec8f6d9406e733,
+    0xbd1a480000000000,
+    0x3feca3405751c4df,
+    0x3ccb000000000000,
+    0x3fecb720dcef9094,
+    0x3d01400000000000,
+    0x3feccb0f2e6d1689,
+    0x3cf0200000000000,
+    0x3fecdf0b555dc412,
+    0x3cf3600000000000,
+    0x3fecf3155b5bab3b,
+    0xbd06900000000000,
+    0x3fed072d4a0789bc,
+    0x3d09a00000000000,
+    0x3fed1b532b08c8fa,
+    0xbd15e00000000000,
+    0x3fed2f87080d8a85,
+    0x3d1d280000000000,
+    0x3fed43c8eacaa203,
+    0x3d01a00000000000,
+    0x3fed5818dcfba491,
+    0x3cdf000000000000,
+    0x3fed6c76e862e6a1,
+    0xbd03a00000000000,
+    0x3fed80e316c9834e,
+    0xbd0cd80000000000,
+    0x3fed955d71ff6090,
+    0x3cf4c00000000000,
+    0x3feda9e603db32ae,
+    0x3cff900000000000,
+    0x3fedbe7cd63a8325,
+    0x3ce9800000000000,
+    0x3fedd321f301b445,
+    0xbcf5200000000000,
+    0x3fede7d5641c05bf,
+    0xbd1d700000000000,
+    0x3fedfc97337b9aec,
+    0xbd16140000000000,
+    0x3fee11676b197d5e,
+    0x3d0b480000000000,
+    0x3fee264614f5a3e7,
+    0x3d40ce0000000000,
+    0x3fee3b333b16ee5c,
+    0x3d0c680000000000,
+    0x3fee502ee78b3fb4,
+    0xbd09300000000000,
+    0x3fee653924676d68,
+    0xbce5000000000000,
+    0x3fee7a51fbc74c44,
+    0xbd07f80000000000,
+    0x3fee8f7977cdb726,
+    0xbcf3700000000000,
+    0x3feea4afa2a490e8,
+    0x3ce5d00000000000,
+    0x3feeb9f4867ccae4,
+    0x3d161a0000000000,
+    0x3feecf482d8e680d,
+    0x3cf5500000000000,
+    0x3feee4aaa2188514,
+    0x3cc6400000000000,
+    0x3feefa1bee615a13,
+    0xbcee800000000000,
+    0x3fef0f9c1cb64106,
+    0xbcfa880000000000,
+    0x3fef252b376bb963,
+    0xbd2c900000000000,
+    0x3fef3ac948dd7275,
+    0x3caa000000000000,
+    0x3fef50765b6e4524,
+    0xbcf4f00000000000,
+    0x3fef6632798844fd,
+    0x3cca800000000000,
+    0x3fef7bfdad9cbe38,
+    0x3cfabc0000000000,
+    0x3fef91d802243c82,
+    0xbcd4600000000000,
+    0x3fefa7c1819e908e,
+    0xbd0b0c0000000000,
+    0x3fefbdba3692d511,
+    0xbcc0e00000000000,
+    0x3fefd3c22b8f7194,
+    0xbd10de8000000000,
+    0x3fefe9d96b2a23ee,
+    0x3cee430000000000,
+    0x3ff0000000000000,
+    0x0,
+    0x3ff00b1afa5abcbe,
+    0xbcb3400000000000,
+    0x3ff0163da9fb3303,
+    0xbd12170000000000,
+    0x3ff02168143b0282,
+    0x3cba400000000000,
+    0x3ff02c9a3e77806c,
+    0x3cef980000000000,
+    0x3ff037d42e11bbca,
+    0xbcc7400000000000,
+    0x3ff04315e86e7f89,
+    0x3cd8300000000000,
+    0x3ff04e5f72f65467,
+    0xbd1a3f0000000000,
+    0x3ff059b0d315855a,
+    0xbd02840000000000,
+    0x3ff0650a0e3c1f95,
+    0x3cf1600000000000,
+    0x3ff0706b29ddf71a,
+    0x3d15240000000000,
+    0x3ff07bd42b72a82d,
+    0xbce9a00000000000,
+    0x3ff0874518759bd0,
+    0x3ce6400000000000,
+    0x3ff092bdf66607c8,
+    0xbd00780000000000,
+    0x3ff09e3ecac6f383,
+    0xbc98000000000000,
+    0x3ff0a9c79b1f3930,
+    0x3cffa00000000000,
+    0x3ff0b5586cf988fc,
+    0xbcfac80000000000,
+    0x3ff0c0f145e46c8a,
+    0x3cd9c00000000000,
+    0x3ff0cc922b724816,
+    0x3d05200000000000,
+    0x3ff0d83b23395dd8,
+    0xbcfad00000000000,
+    0x3ff0e3ec32d3d1f3,
+    0x3d1bac0000000000,
+    0x3ff0efa55fdfa9a6,
+    0xbd04e80000000000,
+    0x3ff0fb66affed2f0,
+    0xbd0d300000000000,
+    0x3ff1073028d7234b,
+    0x3cf1500000000000,
+    0x3ff11301d0125b5b,
+    0x3cec000000000000,
+    0x3ff11edbab5e2af9,
+    0x3d16bc0000000000,
+    0x3ff12abdc06c31d5,
+    0x3ce8400000000000,
+    0x3ff136a814f2047d,
+    0xbd0ed00000000000,
+    0x3ff1429aaea92de9,
+    0x3ce8e00000000000,
+    0x3ff14e95934f3138,
+    0x3ceb400000000000,
+    0x3ff15a98c8a58e71,
+    0x3d05300000000000,
+    0x3ff166a45471c3df,
+    0x3d03380000000000,
+    0x3ff172b83c7d5211,
+    0x3d28d40000000000,
+    0x3ff17ed48695bb9f,
+    0xbd05d00000000000,
+    0x3ff18af9388c8d93,
+    0xbd1c880000000000,
+    0x3ff1972658375d66,
+    0x3d11f00000000000,
+    0x3ff1a35beb6fcba7,
+    0x3d10480000000000,
+    0x3ff1af99f81387e3,
+    0xbd47390000000000,
+    0x3ff1bbe084045d54,
+    0x3d24e40000000000,
+    0x3ff1c82f95281c43,
+    0xbd0a200000000000,
+    0x3ff1d4873168b9b2,
+    0x3ce3800000000000,
+    0x3ff1e0e75eb44031,
+    0x3ceac00000000000,
+    0x3ff1ed5022fcd938,
+    0x3d01900000000000,
+    0x3ff1f9c18438cdf7,
+    0xbd1b780000000000,
+    0x3ff2063b88628d8f,
+    0x3d2d940000000000,
+    0x3ff212be3578a81e,
+    0x3cd8000000000000,
+    0x3ff21f49917ddd41,
+    0x3d2b340000000000,
+    0x3ff22bdda2791323,
+    0x3d19f80000000000,
+    0x3ff2387a6e7561e7,
+    0xbd19c80000000000,
+    0x3ff2451ffb821427,
+    0x3d02300000000000,
+    0x3ff251ce4fb2a602,
+    0xbd13480000000000,
+    0x3ff25e85711eceb0,
+    0x3d12700000000000,
+    0x3ff26b4565e27d16,
+    0x3d11d00000000000,
+    0x3ff2780e341de00f,
+    0x3d31ee0000000000,
+    0x3ff284dfe1f5633e,
+    0xbd14c00000000000,
+    0x3ff291ba7591bb30,
+    0xbd13d80000000000,
+    0x3ff29e9df51fdf09,
+    0x3d08b00000000000,
+    0x3ff2ab8a66d10e9b,
+    0xbd227c0000000000,
+    0x3ff2b87fd0dada3a,
+    0x3d2a340000000000,
+    0x3ff2c57e39771af9,
+    0xbd10800000000000,
+    0x3ff2d285a6e402d9,
+    0xbd0ed00000000000,
+    0x3ff2df961f641579,
+    0xbcf4200000000000,
+    0x3ff2ecafa93e2ecf,
+    0xbd24980000000000,
+    0x3ff2f9d24abd8822,
+    0xbd16300000000000,
+    0x3ff306fe0a31b625,
+    0xbd32360000000000,
+    0x3ff31432edeea50b,
+    0xbd70df8000000000,
+    0x3ff32170fc4cd7b8,
+    0xbd22480000000000,
+    0x3ff32eb83ba8e9a2,
+    0xbd25980000000000,
+    0x3ff33c08b2641766,
+    0x3d1ed00000000000,
+    0x3ff3496266e3fa27,
+    0xbcdc000000000000,
+    0x3ff356c55f929f0f,
+    0xbd30d80000000000,
+    0x3ff36431a2de88b9,
+    0x3d22c80000000000,
+    0x3ff371a7373aaa39,
+    0x3d20600000000000,
+    0x3ff37f26231e74fe,
+    0xbd16600000000000,
+    0x3ff38cae6d05d838,
+    0xbd0ae00000000000,
+    0x3ff39a401b713ec3,
+    0xbd44720000000000,
+    0x3ff3a7db34e5a020,
+    0x3d08200000000000,
+    0x3ff3b57fbfec6e95,
+    0x3d3e800000000000,
+    0x3ff3c32dc313a8f2,
+    0x3cef800000000000,
+    0x3ff3d0e544ede122,
+    0xbd17a00000000000,
+    0x3ff3dea64c1234bb,
+    0x3d26300000000000,
+    0x3ff3ec70df1c4ecc,
+    0xbd48a60000000000,
+    0x3ff3fa4504ac7e8c,
+    0xbd3cdc0000000000,
+    0x3ff40822c367a0bb,
+    0x3d25b80000000000,
+    0x3ff4160a21f72e95,
+    0x3d1ec00000000000,
+    0x3ff423fb27094646,
+    0xbd13600000000000,
+    0x3ff431f5d950a920,
+    0x3d23980000000000,
+    0x3ff43ffa3f84b9eb,
+    0x3cfa000000000000,
+    0x3ff44e0860618919,
+    0xbcf6c00000000000,
+    0x3ff45c2042a7d201,
+    0xbd0bc00000000000,
+    0x3ff46a41ed1d0016,
+    0xbd12800000000000,
+    0x3ff4786d668b3326,
+    0x3d30e00000000000,
+    0x3ff486a2b5c13c00,
+    0xbd2d400000000000,
+    0x3ff494e1e192af04,
+    0x3d0c200000000000,
+    0x3ff4a32af0d7d372,
+    0xbd1e500000000000,
+    0x3ff4b17dea6db801,
+    0x3d07800000000000,
+    0x3ff4bfdad53629e1,
+    0xbd13800000000000,
+    0x3ff4ce41b817c132,
+    0x3d00800000000000,
+    0x3ff4dcb299fddddb,
+    0x3d2c700000000000,
+    0x3ff4eb2d81d8ab96,
+    0xbd1ce00000000000,
+    0x3ff4f9b2769d2d02,
+    0x3d19200000000000,
+    0x3ff508417f4531c1,
+    0xbd08c00000000000,
+    0x3ff516daa2cf662a,
+    0xbcfa000000000000,
+    0x3ff5257de83f51ea,
+    0x3d4a080000000000,
+    0x3ff5342b569d4eda,
+    0xbd26d80000000000,
+    0x3ff542e2f4f6ac1a,
+    0xbd32440000000000,
+    0x3ff551a4ca5d94db,
+    0x3d483c0000000000,
+    0x3ff56070dde9116b,
+    0x3d24b00000000000,
+    0x3ff56f4736b529de,
+    0x3d415a0000000000,
+    0x3ff57e27dbe2c40e,
+    0xbd29e00000000000,
+    0x3ff58d12d497c76f,
+    0xbd23080000000000,
+    0x3ff59c0827ff0b4c,
+    0x3d4dec0000000000,
+    0x3ff5ab07dd485427,
+    0xbcc4000000000000,
+    0x3ff5ba11fba87af4,
+    0x3d30080000000000,
+    0x3ff5c9268a59460b,
+    0xbd26c80000000000,
+    0x3ff5d84590998e3f,
+    0x3d469a0000000000,
+    0x3ff5e76f15ad20e1,
+    0xbd1b400000000000,
+    0x3ff5f6a320dcebca,
+    0x3d17700000000000,
+    0x3ff605e1b976dcb8,
+    0x3d26f80000000000,
+    0x3ff6152ae6cdf715,
+    0x3d01000000000000,
+    0x3ff6247eb03a5531,
+    0xbd15d00000000000,
+    0x3ff633dd1d1929b5,
+    0xbd12d00000000000,
+    0x3ff6434634ccc313,
+    0xbcea800000000000,
+    0x3ff652b9febc8efa,
+    0xbd28600000000000,
+    0x3ff6623882553397,
+    0x3d71fe0000000000,
+    0x3ff671c1c708328e,
+    0xbd37200000000000,
+    0x3ff68155d44ca97e,
+    0x3ce6800000000000,
+    0x3ff690f4b19e9471,
+    0xbd29780000000000,
+]
+
+const EXP2F_TBL: [16]u64 = [
+    0x3fe6a09e667f3bcd,
+    0x3fe7a11473eb0187,
+    0x3fe8ace5422aa0db,
+    0x3fe9c49182a3f090,
+    0x3feae89f995ad3ad,
+    0x3fec199bdd85529c,
+    0x3fed5818dcfba487,
+    0x3feea4afa2a490da,
+    0x3ff0000000000000,
+    0x3ff0b5586cf9890f,
+    0x3ff172b83c7d517b,
+    0x3ff2387a6e756238,
+    0x3ff306fe0a31b715,
+    0x3ff3dea64c123422,
+    0x3ff4bfdad5362a27,
+    0x3ff5ab07dd485429,
+]
+
+const EXP2M1_EXC_SMALL: [56][
+    f64,
+    f64,
+    f64,
+] = [
+    [-0x1.a16826a8e825dp-56, -0x1.21530a306cc85p-56, -0x1.38ac4a67cep-161],
+    [-0x1.8c525b64ed08ep-59, -0x1.12b592f889516p-59, -0x1.7b71d1eep-169],
+    [-0x1.0ede4c1293a9bp-59, -0x1.7780d5e5cf5c5p-60, -0x1.6b820f41efd9p-166],
+    [-0x1.bacdbd3005cd7p-60, -0x1.32ed98e196cf5p-60, -0x1.9b32a24b8p-166],
+    [-0x1.0481d96a2dfcap-61, -0x1.6923c31228cd3p-62, -0x1.59432bd8e301p-169],
+    [-0x1.103fc46963aafp-62, -0x1.796ad95f38488p-63, -0x1.efd4112076edap-170],
+    [-0x1.f1bc3ef3e6f36p-65, -0x1.5900fbf46981dp-65, -0x1.fffffffffffffp-119],
+    [-0x1.d8bedc057858cp-65, -0x1.47aea7608c02bp-65, -0x1.ef8a5d5p-172],
+    [-0x1.986d43391ffdp-65, -0x1.1b19925f9fc06p-65, -0x1.1aada6205370bp-170],
+    [-0x1.6a480c34c7c5bp-70, -0x1.f63a8ce2364f3p-71, -0x1.11e154c338558p-177],
+    [-0x1.03eda6663a4b2p-70, -0x1.6856506d8234ap-71, -0x1.f48368854ffd7p-178],
+    [-0x1.ec44ae4bc644p-74, -0x1.5536e12eb7335p-74, -0x1.fb8acp-181],
+    [-0x1.af82b29eef2ecp-74, -0x1.2b19ae19e4f3ep-74, -0x1.730d414c3032cp-180],
+    [-0x1.0e8e362e16fe6p-74, -0x1.7711d03d5c7bdp-75, -0x1.63020ffb5bda3p-181],
+    [-0x1.5754d81696c42p-76, -0x1.dbf55aa9a7eb9p-77, -0x1.c81798a2dea9ep-184],
+    [-0x1.e2b5692bd0c53p-80, -0x1.4e968fb1b5f41p-80, 0x1.fffffffffffffp-134],
+    [-0x1.0042796d534fdp-81, -0x1.6340571968b67p-82, -0x1.91fa30638e3b8p-188],
+    [-0x1.1e3a6eaa49c6ep-84, -0x1.8ccbeeaab37e4p-85, 0x1p-138],
+    [-0x1.19f9b6ddcc3e9p-84, -0x1.86e6a6125ee5fp-85, -0x1.d80acb1fd9a48p-191],
+    [-0x1.9b219a1974289p-86, -0x1.1cf977003bdd6p-86, -0x1.2a8a589db0f16p-194],
+    [-0x1.b102d7663223fp-87, -0x1.2c23f2bc02277p-87, -0x1.1304b8a0f41cdp-194],
+    [-0x1.3db1f733be456p-87, -0x1.b86b45d2c7c74p-88, -0x1.65075b3baa854p-194],
+    [-0x1.712c6b2a267f5p-90, -0x1.ffc87ce076dfap-91, -0x1.922d1954bd733p-196],
+    [-0x1.8bf6e9484dd46p-91, -0x1.127630515eb89p-91, -0x1.aa2e8ae4b621cp-198],
+    [-0x1.56fe8536a47e9p-91, -0x1.db7daf1e016dfp-92, -0x1.5a5357cd9fecap-199],
+    [-0x1.4abb72eb058bep-91, -0x1.ca7e01c959788p-92, -0x1.9c974667cda43p-198],
+    [-0x1.cf23f6232620ep-94, -0x1.4106468e7b671p-94, -0x1.a1de1e34f2642p-200],
+    [-0x1.0c197520b26f4p-94, -0x1.73aa2cd72b7ccp-95, -0x1.1p-148],
+    [-0x1.83266a65e67b3p-95, -0x1.0c5a1aeb10a7cp-95, -0x1.5d790953d37ccp-202],
+    [-0x1.e48acc7d41976p-97, -0x1.4fdbea8f31897p-97, -0x1.889c4c9736da4p-202],
+    [-0x1.241e7c1327b2ap-97, -0x1.94f6896c09e68p-98, -0x1.ad2fd62d965b7p-203],
+    [-0x1.c48ddf5beba98p-98, -0x1.39afc8fadbb98p-98, -0x1.37656827f3549p-203],
+    [-0x1.1d65d5fc31246p-98, -0x1.8ba5360a2b553p-99, -0x1.0bee24969cff9p-204],
+    [0x1.8a5dd21ef35afp-104, 0x1.115aa0fb29a7p-104, -0x1.1p-157],
+    [0x1.51cc163375e5cp-100, 0x1.d4494fb79c5f9p-101, 0x1.235a318115a7dp-210],
+    [0x1.086cbb0e900cfp-96, 0x1.6e920d043905ep-97, 0x1.0000000000001p-150],
+    [0x1.f8d2954ab444fp-91, 0x1.5dea9642be3ccp-91, 0x1.109cd4f731735p-199],
+    [0x1.8b571f80771bep-90, 0x1.12076e976275dp-90, -0x1.fffffffffffffp-144],
+    [0x1.453f5d718374ap-88, 0x1.c2e3888d4911bp-89, 0x1.fffffffffffffp-143],
+    [0x1.101c8b0d7df57p-85, 0x1.793a04a8764ap-86, 0x1.95385b3628535p-194],
+    [0x1.99ec5e10fdc8bp-83, 0x1.1c231eacb2814p-83, 0x1.f82d478ebc7fap-192],
+    [0x1.530a89e8c2834p-79, 0x1.d602c792ff217p-80, 0x1.4d765bf788c32p-186],
+    [0x1.6102ff22f3431p-78, 0x1.e960cd938fc71p-79, 0x1.fffffffffffffp-133],
+    [0x1.d7430e6a40aap-78, 0x1.46a764f31c407p-78, 0x1.fffffffffffffp-132],
+    [0x1.31677c77b4d02p-62, 0x1.a7615378454e9p-63, -0x1.fffffffffffffp-117],
+    [0x1.760aba9c35ed1p-62, 0x1.03441ed22884fp-62, -0x1.fffffffffffffp-116],
+    [0x1.5f3addb5548c6p-60, 0x1.e6e878c6cb8f4p-61, 0x1.46dbd6dc7b9eep-168],
+    [0x1.9a8401f6d9784p-60, 0x1.1c8c3a93ce469p-60, -0x1.fffffffffffffp-114],
+    [0x1.7382bd647eca8p-59, 0x1.0182f7f3350e1p-59, 0x1.5902345c6d87ep-166],
+    [0x1.8ddd5485a342fp-56, 0x1.13c75940129cbp-56, 0x1.365292846d16p-164],
+    [0x1.2736f975d3b57p-55, 0x1.994129328c805p-56, -0x1.fffffffffffffp-110],
+    [0x1.690ed9e3dd31p-55, 0x1.f4885e22dc71bp-56, -0x1.fffffffffffffp-110],
+    [0x1.e704310d30238p-55, 0x1.5192f360cac0ap-55, 0x1.30562032a2c95p-161],
+    [0x1.47bc52cdc6bc1p-53, 0x1.c6568b98a9929p-54, 0x1.3977497829482p-159],
+    [0x1.d622a201c030bp-52, 0x1.45df797393f11p-52, -0x1.cdcde906092cfp-159],
+    [0x1.02f371449097fp-51, 0x1.66fb73eec9971p-52, 0x1.8d182ad6f54d8p-157],
+]
+
+const EXP2M1_EXC_ACC: [93][
+    f64,
+    f64,
+    f64,
+] = [
+    [-0x1.da22611253866p+0, -0x1.722e3006b8e0bp-1, -0x1.cb1ddc7fbf64ep-109],
+    [-0x1.9e5bc7d550bb5p+0, -0x1.5943df965427p-1, 0x1.f00a26c16d035p-107],
+    [-0x1.e511f8c5f829fp-1, -0x1.ecfd3f665583fp-2, 0x1.cd0996b2d6842p-106],
+    [-0x1.cef4c143b5adfp-1, -0x1.dcd9f4d61d31fp-2, 0x1.88f636e171893p-109],
+    [-0x1.b444c224a70ccp-1, -0x1.c8b8c01ae382cp-2, -0x1.cb1ddc7fbf64ep-108],
+    [-0x1.9de261c7c8623p-1, -0x1.b7448eda85236p-2, 0x1.e2651db687d79p-106],
+    [-0x1.750291d22fdap-1, -0x1.95ffcf1509869p-2, 0x1.2aabef02ae4cbp-103],
+    [-0x1.3cb78faaa176ap-1, -0x1.650f7e59509cp-2, 0x1.f00a26c16d035p-106],
+    [-0x1.304447dcfa48ap-1, -0x1.59b94aff7c2b5p-2, 0x1.ca6392b99ad78p-106],
+    [-0x1.e242801b45d0dp-2, -0x1.1d32c9d218361p-2, 0x1.03dd41d134594p-109],
+    [-0x1.d2b12277c95d4p-2, -0x1.155f2f4b7a739p-2, 0x1.08b48f6466755p-106],
+    [-0x1.a4ec34efdd3e1p-2, -0x1.fbc1acbd1558ep-3, 0x1.be847d667711dp-105],
+    [-0x1.8827da1dbf35ep-2, -0x1.dd7867fe8d091p-3, 0x1.ffffffffffff8p-57],
+    [-0x1.75cfa7af70fep-2, -0x1.c9d8c829dad99p-3, -0x1.7e233fcc3fd44p-105],
+    [-0x1.6d729ff937eadp-2, -0x1.c0d1b0bcb29d6p-3, 0x1.7f0f685911fccp-105],
+    [-0x1.6b3801c55815ap-2, -0x1.be67897b4ab5ep-3, 0x1.636be28bf2c88p-106],
+    [-0x1.6822ccd5b876bp-2, -0x1.bb0f0bff2db03p-3, 0x1.4d6bbe2b72be3p-106],
+    [-0x1.5dbf023667d22p-2, -0x1.afbb4c7215b5bp-3, 0x1.3bbc634b006b1p-105],
+    [-0x1.5a0fba59f338fp-2, -0x1.abb2028f6491cp-3, 0x1.0a9c5a206828ep-104],
+    [-0x1.540658c7eedcap-2, -0x1.a50f96bbf778cp-3, 0x1.f14fe3c42820cp-105],
+    [-0x1.31c2bbece259bp-2, -0x1.7ee2b68e61af7p-3, -0x1.7852d3ddee861p-107],
+    [-0x1.253dd048bf2e7p-2, -0x1.70b709e65877ep-3, 0x1.3625f20d5b638p-104],
+    [-0x1.1249283f53506p-2, -0x1.5b076e9ede20bp-3, 0x1.14d2b0b9298b2p-105],
+    [-0x1.0f2086c7b8f83p-2, -0x1.57636305fd889p-3, 0x1.9442185db9d73p-104],
+    [-0x1.ff6ff72ac299dp-3, -0x1.458423bb5b025p-3, 0x1.140aa7335a14p-104],
+    [-0x1.fe89353e31cbfp-3, -0x1.44fd97cc9857p-3, -0x1.a549adf007feap-109],
+    [-0x1.ec7298061ebfap-3, -0x1.3a68f321de8abp-3, 0x1.7f700400ca84fp-103],
+    [-0x1.d4854d9f87fcap-3, -0x1.2c506fcda97fcp-3, -0x1.a4fedf7b3ca3fp-109],
+    [-0x1.a81224ff9a5cfp-3, -0x1.11d2b7526eae5p-3, 0x1.6fb9bdbb725b2p-106],
+    [-0x1.93314fd04393cp-3, -0x1.053dee1b48ebdp-3, 0x1.2c15fbfa775b3p-104],
+    [-0x1.8cd71c092c54dp-3, -0x1.0165759fe661fp-3, 0x1.395807142ed1ep-104],
+    [-0x1.747fb97a9be61p-3, -0x1.e52ae5003c9dbp-4, -0x1.dbf62ab30e6cp-106],
+    [-0x1.64b0e525bc004p-3, -0x1.d1cc0e1d08fa9p-4, 0x1.69442904d7698p-104],
+    [-0x1.539353db1bdebp-3, -0x1.bcb50aacb6649p-4, -0x1.a8b1eddf109b5p-107],
+    [-0x1.4faff91bda7ddp-3, -0x1.b7e630a3fab2ap-4, 0x1.47706b5ad802ap-105],
+    [-0x1.4c2bec34d5837p-3, -0x1.b38bcbad2b407p-4, -0x1.b4e03df36240cp-108],
+    [-0x1.439bb08833472p-3, -0x1.a8ebef4998a79p-4, -0x1.2c3a2b30f99cfp-105],
+    [-0x1.418f83945849ap-3, -0x1.a6606e818c2e3p-4, 0x1.145b99cfb763cp-104],
+    [-0x1.38417d7db5a2fp-3, -0x1.9aca18a87c03ap-4, 0x1.76a10886fcc65p-105],
+    [-0x1.3041fe0fc550bp-3, -0x1.90ccdeae8d3ddp-4, 0x1.f202cb751932p-104],
+    [-0x1.236e786c083dbp-3, -0x1.80b96ddbdb1b3p-4, 0x1.ec381ad5e1718p-105],
+    [-0x1.06c0eba373a18p-3, -0x1.5c86ed4f55301p-4, 0x1.fffffffffffe3p-58],
+    [-0x1.06559d8a9ff1ap-3, -0x1.5bfed18cc8ff3p-4, 0x1.87a53f06d41bdp-105],
+    [-0x1.0006ec0817742p-3, -0x1.53fc5e2bd9f6cp-4, -0x1.6fcda9953133bp-107],
+    [0x1.06d6b01577482p-3, 0x1.7d11edfaac429p-4, 0x1.ffffffffffffbp-58],
+    [0x1.079724fbb3d86p-3, 0x1.7e35970e11732p-4, -0x1.b3086fea6e73cp-107],
+    [0x1.0e2f828c93192p-3, 0x1.88376cd2f4076p-4, -0x1.0bc0000d21ae1p-106],
+    [0x1.111c072cd8f6ep-3, 0x1.8ca9045ba3e95p-4, 0x1.80f80d8a8722ap-105],
+    [0x1.165c1c6243beep-3, 0x1.94a6924c0b159p-4, 0x1.ffffffffffff9p-58],
+    [0x1.182f8cb329d34p-3, 0x1.976ed12501a66p-4, -0x1.b0e5142b2ec14p-105],
+    [0x1.1a8801599f756p-3, 0x1.9b02639918dcdp-4, 0x1.736bd9c878fbap-107],
+    [0x1.1bb1b31cf8c98p-3, 0x1.9cc894e900c64p-4, 0x1.218cf2d9f3926p-104],
+    [0x1.2ba99934336fcp-3, 0x1.b5379b9a6155cp-4, 0x1.68cdeb7f25f81p-106],
+    [0x1.2dbe99fec947ap-3, 0x1.b869aac963d94p-4, 0x1.59f0621f5fc6ep-107],
+    [0x1.2eecf76d63cdp-3, 0x1.ba39ff28e3eap-4, -0x1.cb1ddc7fbf64ep-107],
+    [0x1.45c447c5552ddp-3, 0x1.dd721415a4a8dp-4, -0x1.e5111c4062fa9p-108],
+    [0x1.502f26bc1aa18p-3, 0x1.ed99608511a69p-4, -0x1.603952f77b6d4p-106],
+    [0x1.5856bdae2f08fp-3, 0x1.fa489ed69464fp-4, 0x1.93f08a7946826p-104],
+    [0x1.5f38bbc1a9944p-3, 0x1.028230c4e5389p-3, 0x1.313458d3f84a2p-105],
+    [0x1.691b76c4b3c1bp-3, 0x1.0a3d166eacab7p-3, 0x1.9a98ee8a745ffp-104],
+    [0x1.6c4175ea0c6e1p-3, 0x1.0cb4b9c7701a4p-3, 0x1.a6605f3be564ep-108],
+    [0x1.6f6544ef96539p-3, 0x1.0f2b51ddc90e1p-3, 0x1.06e9b6d330daep-105],
+    [0x1.7a3ab625d0dc4p-3, 0x1.17b04242e48fep-3, 0x1.60215b123bdbdp-108],
+    [0x1.7d33f0271269bp-3, 0x1.1a0842d5b11e4p-3, -0x1.5c29b4c0046f9p-106],
+    [0x1.887678e0de774p-3, 0x1.22edc495eb728p-3, 0x1.e2651db687d79p-105],
+    [0x1.8fe3adec251f6p-3, 0x1.28d0ae0c0ac4fp-3, 0x1.e1bce5201668bp-104],
+    [0x1.926961243babap-3, 0x1.2ad15442773c8p-3, 0x1.112edd525e11cp-105],
+    [0x1.a066bd757bf54p-3, 0x1.35f4af72a0a25p-3, -0x1.59b2d13ebb9d3p-106],
+    [0x1.b00f80708d157p-3, 0x1.427c60cc0d217p-3, 0x1.344b77789552ap-103],
+    [0x1.b8ee8dcb0e797p-3, 0x1.499d2a386003fp-3, -0x1.e5d43d3c21c2ap-105],
+    [0x1.c3b0f79893bfcp-3, 0x1.5249b249243b7p-3, 0x1.1a9819f194524p-105],
+    [0x1.d5ac74e107b39p-3, 0x1.60db0007c78ffp-3, -0x1.a936bca36028fp-106],
+    [0x1.e9532c87abc5bp-3, 0x1.70e070f8d9706p-3, -0x1.0ab97f38bd529p-106],
+    [0x1.16383a5fe20dp-2, 0x1.a867756a9a8fep-3, -0x1.8ac73f07192e6p-106],
+    [0x1.2a381dbbc8f07p-2, 0x1.ca1a3ba1db0ebp-3, -0x1.7f5a08441b722p-105],
+    [0x1.8690e0aabd12cp-2, 0x1.35e1034d5ec8p-2, 0x1.f00a26c16d035p-105],
+    [0x1.a246f399a957bp-2, 0x1.4f22bccd234f1p-2, 0x1.ffffffffffff6p-56],
+    [0x1.b808c857723e7p-2, 0x1.634ce84a0e79dp-2, 0x1.ffffffffffff4p-56],
+    [0x1.bb2446a7b770fp-2, 0x1.663466e4bb92bp-2, -0x1.a00681268d32cp-106],
+    [0x1.c14d1ce57d7ebp-2, 0x1.6bfacbdf4334ep-2, 0x1.1cfc31c20bd19p-104],
+    [0x1.f8432a3c6c453p-2, 0x1.a096f253eca4bp-2, 0x1.56c0f7fb6fa16p-106],
+    [0x1.16a76ec41b516p-1, 0x1.d541a1690b18ep-2, 0x1.08b48f6466755p-105],
+    [0x1.1e5f48d8ba05ap-1, 0x1.e4f0e78affdcdp-2, 0x1.ffffffffffffep-56],
+    [0x1.4a63ff1d53f53p-1, 0x1.20cc3b425aa51p-1, 0x1.636be28bf2c88p-105],
+    [0x1.d906bc1caeb3dp-1, 0x1.cb5f21a856e8dp-1, 0x1.c737d097094f7p-104],
+    [0x1.25dd9eedac79ap+0, 0x1.37473fe51c7d4p+0, -0x1.cb1ddc7fbf64ep-106],
+    [0x1.61a4382aaf44bp+0, 0x1.9af081a6af64p+0, 0x1.f00a26c16d035p-104],
+    [0x1.8b53b7620da8bp+0, 0x1.eaa0d0b4858c7p+0, 0x1.08b48f6466755p-104],
+    [0x1.12eecf76d63cdp+1, 0x1.b7473fe51c7d4p+1, -0x1.cb1ddc7fbf64ep-105],
+    [0x1.92eecf76d63cdp+1, 0x1.f7473fe51c7d4p+2, -0x1.cb1ddc7fbf64ep-104],
+    [0x1.ffef3f31766b7p+5, 0x1.fd1ae8d0e6abdp+63, -0x1.5ea4d3ad23ccep-42],
+    [0x1.586b62dc1e8c2p+6, 0x1.134d37339fe93p+86, -0x1.1295610d3deffp-20],
+    [0x1.6f33cdaf56d6p+6, 0x1.bde76c2db52fbp+91, 0x1.564254439c8a9p-15],
+]
+
+const EXP2M1_P: [12]f64 = [
+    0x1.62e42fefa39efp-1,
+    0x1.abd1697afcaf8p-56, // degree 1, P[0], P[1]
+    0x1.ebfbdff82c58fp-3,
+    -0x1.5e5a1d09e1599p-57, // degree 2, P[2], P[3]
+    0x1.c6b08d704a0bfp-5, // degree 3, P[4]
+    0x1.3b2ab6fba4e78p-7, // degree 4, P[5]
+    0x1.5d87fe78a84e6p-10, // degree 5, P[6]
+    0x1.430912f86a48p-13, // degree 6, P[7]
+    0x1.ffcbfbc1f2b36p-17, // degree 7, P[8]
+    0x1.62c0226c7f6d1p-20, // degree 8, P[9]
+    0x1.b539529819e63p-24, // degree 9, P[10]
+    0x1.e4d552bed5b9cp-28, // degree 10, P[11]
+]
+
+const EXP2M1_Q: [22]f64 = [
+    0x1.62e42fefa39efp-1,
+    0x1.abc9e3b39804p-56, // degree 1: Q[0], Q[1]
+    0x1.ebfbdff82c58fp-3,
+    -0x1.5e43a53e44dcfp-57, // degree 2: Q[2], Q[3]
+    0x1.c6b08d704a0cp-5,
+    -0x1.d331627517168p-59, // degree 3: Q[4], Q[5]
+    0x1.3b2ab6fba4e77p-7,
+    0x1.4e65df0779f8cp-62, // degree 4: Q[6], Q[7]
+    0x1.5d87fe78a6731p-10,
+    0x1.0717fbf4bd05p-66, // degree 5: Q[8], Q[9]
+    0x1.430912f86c787p-13,
+    0x1.bd2bdec9bcd42p-67, // degree 6: Q[10], Q[11]
+    0x1.ffcbfc588b0c7p-17,
+    -0x1.e60aa6d5e4aa9p-71, // degree 7: Q[12], Q[13]
+    0x1.62c0223a5c824p-20, // degree 8: Q[14]
+    0x1.b5253d395e7d4p-24, // degree 9: Q[15]
+    0x1.e4cf5158b916p-28, // degree 10: Q[16]
+    0x1.e8cac734c6058p-32, // degree 11: Q[17]
+    0x1.c3bd64f17199dp-36, // degree 12: Q[18]
+    0x1.8161a17e05651p-40, // degree 13: Q[19]
+    0x1.3150b3d792231p-44, // degree 14: Q[20]
+    0x1.c184260bfad7ep-49, // degree 15: Q[21]
+]
+
+const EXP2M1_EXC_TINY: [59][
+    f64,
+    f64,
+    f64,
+] = [
+    [-0x1.f6ec73d3948c3p-4, -0x1.4e2d8b0cead45p-4, -0x1.40f3d5244acffp-109],
+    [-0x1.9b28778a9a8a3p-4, -0x1.134dec3a6324bp-4, -0x1.1acaaac7e1ff7p-110],
+    [-0x1.6f94484e5e1fdp-5, -0x1.f5baee010ccc6p-6, -0x1.3298bcde4f9a8p-115],
+    [-0x1.3918e8608bd5bp-8, -0x1.b153bf52832f9p-9, -0x1.fffffffffffffp-63],
+    [-0x1.8474969f5eb14p-9, -0x1.0cfafc07a957bp-9, -0x1.fffffffffffffp-63],
+    [-0x1.0867d8153350dp-9, -0x1.6e49b44e387f5p-10, -0x1.fffffffffffffp-64],
+    [-0x1.bfb3efcdf2bc4p-10, -0x1.3623eff91de91p-10, 0x1.cd506bd8d0439p-117],
+    [-0x1.0c3ebbd1a501fp-11, -0x1.73ccf8ee62819p-12, 0x1.3a3965a926c6dp-120],
+    [-0x1.3c7971b0ee205p-14, -0x1.b6b716c4bb87cp-15, 0x1.d7150e84d973dp-121],
+    [-0x1.3dbf41403c0b2p-15, -0x1.b87c37192e4f7p-16, 0x1.098861b427b13p-123],
+    [-0x1.3b6786a5a9a69p-17, -0x1.b53dee1a96ca4p-18, -0x1.282e0781f97f5p-124],
+    [-0x1.7b388eb924102p-18, -0x1.06dafba21afffp-18, 0x1.fffffffffffffp-72],
+    [-0x1.98aae9950914ep-19, -0x1.1b443a4805f8fp-19, 0x1.fffffffffffffp-73],
+    [-0x1.41e4bec9bc547p-19, -0x1.be3d238468f35p-20, -0x1.fffffffffffffp-74],
+    [-0x1.0f1c08e43f217p-20, -0x1.77d66368613b4p-21, 0x1.0d3de71c269fcp-130],
+    [-0x1.0d296993d1368p-20, -0x1.752326c780f68p-21, 0x1.1cade8dbbd5d8p-130],
+    [-0x1.8288f6bb77d79p-23, -0x1.0becf6ad924bfp-23, -0x1.fffffffffffffp-77],
+    [-0x1.0ee8225c19555p-23, -0x1.778e77e8b1e13p-24, -0x1.3da14df43e675p-129],
+    [-0x1.922076a30742p-24, -0x1.16bba98a001c1p-24, 0x1.d90eddeada3e4p-133],
+    [-0x1.3b6203ff2cbe6p-29, -0x1.b536a7dace8cap-30, 0x1.07bb47158694fp-137],
+    [-0x1.e07a2fbc7fd84p-30, -0x1.4d0a9e634dc35p-30, -0x1.fffffffffffffp-84],
+    [-0x1.ba24ff5dea796p-34, -0x1.3278a26ed0162p-34, 0x1.f837135341102p-142],
+    [-0x1.d091d774b141ep-35, -0x1.4203e2685b069p-35, -0x1.a166cdf05ff79p-143],
+    [-0x1.bfc1e9b0f73aep-35, -0x1.365ca0d933491p-35, -0x1.fffffffffffffp-89],
+    [-0x1.6d752e77a9dc2p-41, -0x1.faa1cb0d787b3p-42, -0x1.fffffffffffffp-96],
+    [-0x1.a1f242e670d73p-42, -0x1.21b2c54479c4dp-42, 0x1.48a5d173822e8p-150],
+    [-0x1.66ff2474821a7p-44, -0x1.f1accede78f51p-45, -0x1.fffffffffffffp-99],
+    [-0x1.3f596b7b1c5e2p-44, -0x1.bab64e105226ap-45, -0x1.1a2829f825272p-154],
+    [-0x1.daaead688f65fp-45, -0x1.4906541fb8d5cp-45, -0x1.31de54e6dc4ep-151],
+    [-0x1.0e5678a7b8bap-47, -0x1.76c48a7a527bp-48, -0x1.6fbb13d1e3faap-155],
+    [-0x1.a6d6a49f2187fp-50, -0x1.2516dafdf17adp-50, -0x1.85a87dc0b88p-157],
+    [-0x1.2716da024f6d9p-50, -0x1.9914a112c8dadp-51, 0x1.004287d8393fep-159],
+    [-0x1.2c506b0368099p-51, -0x1.a052e3d5e791p-52, -0x1.428e13d1da7cap-159],
+    [0x1.391609b20beaap-51, 0x1.b2078ba8f6835p-52, -0x1.85099d92fa919p-162],
+    [0x1.4bbbd21c8c721p-51, 0x1.cbe169f09f95ep-52, -0x1.256d63281c5efp-158],
+    [0x1.29d3990338b4ep-50, 0x1.9ce011cf5f46ep-51, -0x1.ba552cb13d27bp-161],
+    [0x1.d57070df38af8p-50, 0x1.4563f61023f7p-50, -0x1.ac66c9a5a19p-157],
+    [0x1.f6ac7a2928816p-49, 0x1.5c6d4854f6b3bp-49, 0x1.fffffffffffffp-103],
+    [0x1.c2ff91c241999p-47, 0x1.389bb3cfc42c2p-47, -0x1.023c49dbbc653p-154],
+    [0x1.ac65fdb418f72p-40, 0x1.28f171f05f6fap-40, -0x1.51612679f6f55p-146],
+    [0x1.f06778562781fp-38, 0x1.5814c6c101c7p-38, -0x1.333ad12f679a5p-145],
+    [0x1.02cdc0b0f314cp-37, 0x1.66c7342a5b89fp-38, -0x1.fffffffffffffp-92],
+    [0x1.2162f23d082d5p-36, 0x1.912cc5483c4bbp-37, -0x1.9b93a2f7e5da4p-145],
+    [0x1.2d664653786ecp-36, 0x1.a1d414c603907p-37, 0x1.fffffffffffffp-91],
+    [0x1.b3665a468351p-35, 0x1.2dcbd0c2b922fp-35, -0x1.fffffffffffffp-89],
+    [0x1.3dc2574084694p-34, 0x1.b881f93d3d7bcp-35, 0x1.4d32033399826p-141],
+    [0x1.b988be78bfb6bp-33, 0x1.320c53ed5fb63p-33, -0x1.fffffffffffffp-87],
+    [0x1.e755f4897c124p-27, 0x1.51cba0164bed2p-27, -0x1.16a01564a1359p-134],
+    [0x1.e4c5c9414182ep-26, 0x1.5004cdd3ec269p-26, -0x1.411c828b7c78ep-133],
+    [0x1.1c4baf7475e2dp-23, 0x1.8a1e1272b4997p-24, 0x1.fffffffffffffp-78],
+    [0x1.3a6de04d8d384p-22, 0x1.b3e437cdb56dep-23, 0x1p-76],
+    [0x1.4753a08baf7fbp-22, 0x1.c5c56aeb3c161p-23, 0x1.fffffffffffffp-77],
+    [0x1.b6275c496a3d5p-16, 0x1.2fb5318232c0cp-16, 0x1.666c5e4de0763p-123],
+    [0x1.02df58d57f81fp-13, 0x1.66e3866f48983p-14, -0x1.3e42ea0bb96a5p-121],
+    [0x1.a949818632705p-13, 0x1.26ceaaf78e39fp-13, -0x1.fffffffffffffp-67],
+    [0x1.dcc98bad34bd4p-13, 0x1.4a82829ba33efp-13, 0x1.3a222409353fep-120],
+    [0x1.8ff59817c7989p-9, 0x1.15862abd340e8p-9, 0x1.6ab813a41d504p-116],
+    [0x1.6a8ee6a3521fdp-6, 0x1.fa7ca1e176885p-7, 0x1.6530cb0e0ba64p-113],
+    [0x1.d4a8ebce833a3p-4, 0x1.52145769df4fbp-4, -0x1.5d8026da33cabp-111],
+]
+
+const EXP2M1_Q1: [5]f64 = [
+    0x1p0, // degree 0
+    0x1p0, // degree 1
+    0x1p-1, // degree 2
+    0x1.5555555995d37p-3, // degree 3
+    0x1.55555558489dcp-5, // degree 4
+]
+
+const EXP2M1_Q2: [9]f64 = [
+    0x1p0, // degree 0, Q_2[0]
+    0x1p0, // degree 1, Q_2[1]
+    0x1p-1, // degree 2, Q_2[2]
+    0x1.5555555555555p-3,
+    0x1.55555555c4d26p-57, // degree 3, Q_2[3], Q_2[4]
+    0x1.5555555555555p-5, // degree 4, Q_2[5]
+    0x1.1111111111111p-7, // degree 5, Q_2[6]
+    0x1.6c16c3fbb4213p-10, // degree 6, Q_2[7]
+    0x1.a01a023ede0d7p-13, // degree 7, Q_2[8]
+]
+
+const EXP2M1_T1: [64][
+    f64,
+    f64,
+] = [
+    [0x1p+0, 0x0p+0],
+    [0x1.02c9a3e778061p+0, -0x1.19083535b085dp-56],
+    [0x1.059b0d3158574p+0, 0x1.d73e2a475b465p-55],
+    [0x1.0874518759bc8p+0, 0x1.186be4bb284ffp-57],
+    [0x1.0b5586cf9890fp+0, 0x1.8a62e4adc610bp-54],
+    [0x1.0e3ec32d3d1a2p+0, 0x1.03a1727c57b53p-59],
+    [0x1.11301d0125b51p+0, -0x1.6c51039449b3ap-54],
+    [0x1.1429aaea92dep+0, -0x1.32fbf9af1369ep-54],
+    [0x1.172b83c7d517bp+0, -0x1.19041b9d78a76p-55],
+    [0x1.1a35beb6fcb75p+0, 0x1.e5b4c7b4968e4p-55],
+    [0x1.1d4873168b9aap+0, 0x1.e016e00a2643cp-54],
+    [0x1.2063b88628cd6p+0, 0x1.dc775814a8495p-55],
+    [0x1.2387a6e756238p+0, 0x1.9b07eb6c70573p-54],
+    [0x1.26b4565e27cddp+0, 0x1.2bd339940e9d9p-55],
+    [0x1.29e9df51fdee1p+0, 0x1.612e8afad1255p-55],
+    [0x1.2d285a6e4030bp+0, 0x1.0024754db41d5p-54],
+    [0x1.306fe0a31b715p+0, 0x1.6f46ad23182e4p-55],
+    [0x1.33c08b26416ffp+0, 0x1.32721843659a6p-54],
+    [0x1.371a7373aa9cbp+0, -0x1.63aeabf42eae2p-54],
+    [0x1.3a7db34e59ff7p+0, -0x1.5e436d661f5e3p-56],
+    [0x1.3dea64c123422p+0, 0x1.ada0911f09ebcp-55],
+    [0x1.4160a21f72e2ap+0, -0x1.ef3691c309278p-58],
+    [0x1.44e086061892dp+0, 0x1.89b7a04ef80dp-59],
+    [0x1.486a2b5c13cdp+0, 0x1.3c1a3b69062fp-56],
+    [0x1.4bfdad5362a27p+0, 0x1.d4397afec42e2p-56],
+    [0x1.4f9b2769d2ca7p+0, -0x1.4b309d25957e3p-54],
+    [0x1.5342b569d4f82p+0, -0x1.07abe1db13cadp-55],
+    [0x1.56f4736b527dap+0, 0x1.9bb2c011d93adp-54],
+    [0x1.5ab07dd485429p+0, 0x1.6324c054647adp-54],
+    [0x1.5e76f15ad2148p+0, 0x1.ba6f93080e65ep-54],
+    [0x1.6247eb03a5585p+0, -0x1.383c17e40b497p-54],
+    [0x1.6623882552225p+0, -0x1.bb60987591c34p-54],
+    [0x1.6a09e667f3bcdp+0, -0x1.bdd3413b26456p-54],
+    [0x1.6dfb23c651a2fp+0, -0x1.bbe3a683c88abp-57],
+    [0x1.71f75e8ec5f74p+0, -0x1.16e4786887a99p-55],
+    [0x1.75feb564267c9p+0, -0x1.0245957316dd3p-54],
+    [0x1.7a11473eb0187p+0, -0x1.41577ee04992fp-55],
+    [0x1.7e2f336cf4e62p+0, 0x1.05d02ba15797ep-56],
+    [0x1.82589994cce13p+0, -0x1.d4c1dd41532d8p-54],
+    [0x1.868d99b4492edp+0, -0x1.fc6f89bd4f6bap-54],
+    [0x1.8ace5422aa0dbp+0, 0x1.6e9f156864b27p-54],
+    [0x1.8f1ae99157736p+0, 0x1.5cc13a2e3976cp-55],
+    [0x1.93737b0cdc5e5p+0, -0x1.75fc781b57ebcp-57],
+    [0x1.97d829fde4e5p+0, -0x1.d185b7c1b85d1p-54],
+    [0x1.9c49182a3f09p+0, 0x1.c7c46b071f2bep-56],
+    [0x1.a0c667b5de565p+0, -0x1.359495d1cd533p-54],
+    [0x1.a5503b23e255dp+0, -0x1.d2f6edb8d41e1p-54],
+    [0x1.a9e6b5579fdbfp+0, 0x1.0fac90ef7fd31p-54],
+    [0x1.ae89f995ad3adp+0, 0x1.7a1cd345dcc81p-54],
+    [0x1.b33a2b84f15fbp+0, -0x1.2805e3084d708p-57],
+    [0x1.b7f76f2fb5e47p+0, -0x1.5584f7e54ac3bp-56],
+    [0x1.bcc1e904bc1d2p+0, 0x1.23dd07a2d9e84p-55],
+    [0x1.c199bdd85529cp+0, 0x1.11065895048ddp-55],
+    [0x1.c67f12e57d14bp+0, 0x1.2884dff483cadp-54],
+    [0x1.cb720dcef9069p+0, 0x1.503cbd1e949dbp-56],
+    [0x1.d072d4a07897cp+0, -0x1.cbc3743797a9cp-54],
+    [0x1.d5818dcfba487p+0, 0x1.2ed02d75b3707p-55],
+    [0x1.da9e603db3285p+0, 0x1.c2300696db532p-54],
+    [0x1.dfc97337b9b5fp+0, -0x1.1a5cd4f184b5cp-54],
+    [0x1.e502ee78b3ff6p+0, 0x1.39e8980a9cc8fp-55],
+    [0x1.ea4afa2a490dap+0, -0x1.e9c23179c2893p-54],
+    [0x1.efa1bee615a27p+0, 0x1.dc7f486a4b6bp-54],
+    [0x1.f50765b6e454p+0, 0x1.9d3e12dd8a18bp-54],
+    [0x1.fa7c1819e90d8p+0, 0x1.74853f3a5931ep-55],
+]
+
+const EXP2M1_T2: [64][
+    f64,
+    f64,
+] = [
+    [0x1p+0, 0x0p+0],
+    [0x1.000b175effdc7p+0, 0x1.ae8e38c59c72ap-54],
+    [0x1.00162f3904052p+0, -0x1.7b5d0d58ea8f4p-58],
+    [0x1.0021478e11ce6p+0, 0x1.4115cb6b16a8ep-54],
+    [0x1.002c605e2e8cfp+0, -0x1.d7c96f201bb2fp-55],
+    [0x1.003779a95f959p+0, 0x1.84711d4c35e9fp-54],
+    [0x1.0042936faa3d8p+0, -0x1.0484245243777p-55],
+    [0x1.004dadb113dap+0, -0x1.4b237da2025f9p-54],
+    [0x1.0058c86da1c0ap+0, -0x1.5e00e62d6b30dp-56],
+    [0x1.0063e3a559473p+0, 0x1.a1d6cedbb9481p-54],
+    [0x1.006eff583fc3dp+0, -0x1.4acf197a00142p-54],
+    [0x1.007a1b865a8cap+0, -0x1.eaf2ea42391a5p-57],
+    [0x1.0085382faef83p+0, 0x1.da93f90835f75p-56],
+    [0x1.00905554425d4p+0, -0x1.6a79084ab093cp-55],
+    [0x1.009b72f41a12bp+0, 0x1.86364f8fbe8f8p-54],
+    [0x1.00a6910f3b6fdp+0, -0x1.82e8e14e3110ep-55],
+    [0x1.00b1afa5abcbfp+0, -0x1.4f6b2a7609f71p-55],
+    [0x1.00bcceb7707ecp+0, -0x1.e1a258ea8f71bp-56],
+    [0x1.00c7ee448ee02p+0, 0x1.4362ca5bc26f1p-56],
+    [0x1.00d30e4d0c483p+0, 0x1.095a56c919d02p-54],
+    [0x1.00de2ed0ee0f5p+0, -0x1.406ac4e81a645p-57],
+    [0x1.00e94fd0398ep+0, 0x1.b5a6902767e09p-54],
+    [0x1.00f4714af41d3p+0, -0x1.91b2060859321p-54],
+    [0x1.00ff93412315cp+0, 0x1.427068ab22306p-55],
+    [0x1.010ab5b2cbd11p+0, 0x1.c1d0660524e08p-54],
+    [0x1.0115d89ff3a8bp+0, -0x1.e7bdfb3204be8p-54],
+    [0x1.0120fc089ff63p+0, 0x1.843aa8b9cbbc6p-55],
+    [0x1.012c1fecd613bp+0, -0x1.34104ee7edae9p-56],
+    [0x1.0137444c9b5b5p+0, -0x1.2b6aeb6176892p-56],
+    [0x1.01426927f5278p+0, 0x1.a8cd33b8a1bb3p-56],
+    [0x1.014d8e7ee8d2fp+0, 0x1.2edc08e5da99ap-56],
+    [0x1.0158b4517bb88p+0, 0x1.57ba2dc7e0c73p-55],
+    [0x1.0163da9fb3335p+0, 0x1.b61299ab8cdb7p-54],
+    [0x1.016f0169949edp+0, -0x1.90565902c5f44p-54],
+    [0x1.017a28af25567p+0, 0x1.70fc41c5c2d53p-55],
+    [0x1.018550706ab62p+0, 0x1.4b9a6e145d76cp-54],
+    [0x1.019078ad6a19fp+0, -0x1.008eff5142bf9p-56],
+    [0x1.019ba16628de2p+0, -0x1.77669f033c7dep-54],
+    [0x1.01a6ca9aac5f3p+0, -0x1.09bb78eeead0ap-54],
+    [0x1.01b1f44af9f9ep+0, 0x1.371231477ece5p-54],
+    [0x1.01bd1e77170b4p+0, 0x1.5e7626621eb5bp-56],
+    [0x1.01c8491f08f08p+0, -0x1.bc72b100828a5p-54],
+    [0x1.01d37442d507p+0, -0x1.ce39cbbab8bbep-57],
+    [0x1.01de9fe280ac8p+0, 0x1.16996709da2e2p-55],
+    [0x1.01e9cbfe113efp+0, -0x1.c11f5239bf535p-55],
+    [0x1.01f4f8958c1c6p+0, 0x1.e1d4eb5edc6b3p-55],
+    [0x1.020025a8f6a35p+0, -0x1.afb99946ee3fp-54],
+    [0x1.020b533856324p+0, -0x1.8f06d8a148a32p-54],
+    [0x1.02168143b0281p+0, -0x1.2bf310fc54eb6p-55],
+    [0x1.0221afcb09e3ep+0, -0x1.c95a035eb4175p-54],
+    [0x1.022cdece68c4fp+0, -0x1.491793e46834dp-54],
+    [0x1.02380e4dd22adp+0, -0x1.3e8d0d9c49091p-56],
+    [0x1.02433e494b755p+0, -0x1.314aa16278aa3p-54],
+    [0x1.024e6ec0da046p+0, 0x1.48daf888e9651p-55],
+    [0x1.02599fb483385p+0, 0x1.56dc8046821f4p-55],
+    [0x1.0264d1244c719p+0, 0x1.45b42356b9d47p-54],
+    [0x1.027003103b10ep+0, -0x1.082ef51b61d7ep-56],
+    [0x1.027b357854772p+0, 0x1.2106ed0920a34p-56],
+    [0x1.0286685c9e059p+0, -0x1.fd4cf26ea5d0fp-54],
+    [0x1.02919bbd1d1d8p+0, -0x1.09f8775e78084p-54],
+    [0x1.029ccf99d720ap+0, 0x1.64cbba902ca27p-58],
+    [0x1.02a803f2d170dp+0, 0x1.4383ef231d207p-54],
+    [0x1.02b338c811703p+0, 0x1.4a47a505b3a47p-54],
+    [0x1.02be6e199c811p+0, 0x1.e47120223467fp-54],
+]
+
+test "exp family" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    // fma64 exactness.
+    assert(fma64(1.5, 2.5, 0.25) == 4.0, "fma basic")
+    assert(
+        fma64(0x1.0000000000001p0, 0x1.0000000000001p0, -0x1.0000000000002p0) == 0x1p-104,
+        "fma cancellation",
+    )
+    assert(
+        fma64(0x1p-600, 0x1p-600, 0x1.fe0e7458ac1f8p-1025) == 0x1.fe0e7458ac1f8p-1025,
+        "fma subnormal addend",
+    )
+    assert(fma64(inf, 0.0, 1.0) != fma64(inf, 0.0, 1.0), "fma inf zero nan")
+    // The exact product 1e309 is finite, so fused with -inf the
+    // result is -inf, not the NaN an unfused inf + -inf gives.
+    assert(fma64(1e308, 10.0, -inf) == -inf, "fma finite product minus inf")
+    assert(fma64(inf, 10.0, -inf) != fma64(inf, 10.0, -inf), "fma inf minus inf nan")
+    assert(bits64(fma64(-0.0, 1.0, -0.0)) == 0x8000000000000000, "fma signed zero")
+    // exp.
+    assert(exp(0.0) == 1.0 && exp(-0.0) == 1.0, "exp zero")
+    assert(exp(1.0) == 2.7182818284590455, "exp 1")
+    assert(exp(-1.0) == 0.36787944117144233, "exp -1")
+    assert(exp(inf) == inf && exp(-inf) == 0.0, "exp inf")
+    assert(exp(nan) != exp(nan), "exp nan")
+    assert(exp(709.782712893384) < inf, "exp near overflow finite")
+    assert(exp(710.0) == inf, "exp overflow")
+    assert(bits64(exp(-745.0)) == 1, "exp near underflow")
+    assert(exp(-746.0) == 0.0, "exp underflow")
+    assert(bits64(exp(5e-324)) == 0x3ff0000000000000, "exp subnormal input")
+    assert(exp_f32(f32(0.0)) == f32(1.0), "exp f32 zero")
+    assert(exp_f32(f32(1.0)) == f32(2.7182817), "exp f32 1")
+    assert(exp_f32(f32(inf)) == f32(inf) && exp_f32(f32(-inf)) == f32(0.0), "exp f32 inf")
+    assert(exp_f32(f32(89.0)) == f32(inf), "exp f32 overflow")
+    assert(exp_f32(f32(-104.0)) == f32(0.0), "exp f32 underflow")
+    assert(exp_f32(f32(nan)) != exp_f32(f32(nan)), "exp f32 nan")
+    // exp2.
+    assert(exp2(0.0) == 1.0 && exp2(10.0) == 1024.0, "exp2 basic")
+    assert(exp2(0.5) == 1.4142135623730951, "exp2 half")
+    assert(exp2(-3.0 / 256.0) == from_bits64(0x3fefbdba3692d514), "exp2 upstream i0 wrap")
+    assert(exp2(1023.0) == 0x1p1023, "exp2 max pow")
+    assert(exp2(1024.0) == inf, "exp2 overflow")
+    assert(bits64(exp2(-1074.0)) == 1, "exp2 min subnormal")
+    assert(exp2(-1075.0) == 0.0, "exp2 underflow tie")
+    assert(exp2(inf) == inf && exp2(-inf) == 0.0, "exp2 inf")
+    assert(exp2(nan) != exp2(nan) && exp2(-nan) != exp2(-nan), "exp2 nan")
+    assert(exp2_f32(f32(10.0)) == f32(1024.0), "exp2 f32")
+    assert(exp2_f32(f32(0.5)) == f32(1.4142135), "exp2 f32 half")
+    assert(exp2_f32(f32(128.0)) == f32(inf), "exp2 f32 overflow")
+    assert(bits32(exp2_f32(f32(-149.0))) == 1, "exp2 f32 min subnormal")
+    assert(exp2_f32(f32(-150.0)) == f32(0.0), "exp2 f32 underflow")
+    assert(exp2_f32(f32(nan)) != exp2_f32(f32(nan)), "exp2 f32 nan")
+    // exp10.
+    assert(exp10(0.0) == 1.0 && exp10(2.0) == 100.0, "exp10 basic")
+    assert(exp10(15.0) == 1e15 && exp10(-15.0) == 1e-15, "exp10 table ends")
+    // Upstream exp10(0.5) lands 1 ulp below the correctly
+    // rounded sqrt(10); the algorithm is not correctly rounded.
+    assert(exp10(0.5) == 3.162277660168379, "exp10 half")
+    assert(exp10(309.0) == inf && exp10(-324.0) == 0.0, "exp10 over under")
+    assert(exp10(inf) == inf && exp10(-inf) == 0.0, "exp10 inf")
+    assert(exp10(nan) != exp10(nan), "exp10 nan")
+    assert(exp10_f32(f32(2.0)) == f32(100.0), "exp10 f32")
+    assert(exp10_f32(f32(7.0)) == f32(1e7), "exp10 f32 table")
+    assert(exp10_f32(f32(39.0)) == f32(inf), "exp10 f32 overflow")
+    assert(exp10_f32(f32(nan)) != exp10_f32(f32(nan)), "exp10 f32 nan")
+    // expm1.
+    assert(expm1(0.0) == 0.0 && bits64(expm1(-0.0)) == 0x8000000000000000, "expm1 zero")
+    assert(expm1(1.1) == 2.0041660239464334, "expm1 upstream sanity")
+    // Upstream expm1(1) lands 1 ulp below the correctly
+    // rounded value; the algorithm is not correctly rounded.
+    assert(expm1(1.0) == 0x1.b7e151628aed2p+0, "expm1 1")
+    assert(expm1(-1.0) == -0.6321205588285577, "expm1 -1")
+    assert(expm1(inf) == inf && expm1(-inf) == -1.0, "expm1 inf")
+    assert(expm1(nan) != expm1(nan), "expm1 nan")
+    assert(expm1(710.0) == inf, "expm1 overflow")
+    assert(expm1(-100.0) == -1.0, "expm1 large negative")
+    assert(expm1(5e-324) == 5e-324, "expm1 subnormal")
+    assert(bits32(expm1_f32(f32(1.0))) == 1071378600, "expm1 f32")
+    assert(bits32(expm1_f32(f32(-0.0))) == 0x80000000, "expm1 f32 -0")
+    assert(expm1_f32(f32(-inf)) == f32(-1.0), "expm1 f32 -inf")
+    assert(expm1_f32(f32(89.0)) == f32(inf), "expm1 f32 overflow")
+    // exp2m1, upstream known results.
+    assert(exp2m1(0.0) == 0.0 && bits64(exp2m1(-0.0)) == 0x8000000000000000, "exp2m1 zero")
+    assert(exp2m1(1.0) == 1.0 && exp2m1(-1.0) == -0.5, "exp2m1 one")
+    assert(bits64(exp2m1(from_bits64(1))) == 1, "exp2m1 min subnormal")
+    assert(bits64(exp2m1(from_bits64(2))) == 1, "exp2m1 two subnormal")
+    assert(exp2m1(54.0) == 0x1p54, "exp2m1 54")
+    assert(exp2m1(-54.0) == -1.0, "exp2m1 -54")
+    assert(exp2m1(1023.0) == 0x1p1023, "exp2m1 1023")
+    assert(exp2m1(1024.0) == inf, "exp2m1 overflow")
+    assert(exp2m1(inf) == inf && exp2m1(-inf) == -1.0, "exp2m1 inf")
+    assert(exp2m1(nan) != exp2m1(nan), "exp2m1 nan")
+    assert(exp2m1(53.0) == 9007199254740991.0, "exp2m1 exact int")
+    assert(exp2m1(0.5) == 0x1.a827999fcef32p-2, "exp2m1 half")
+    assert(exp2m1_f32(f32(0.0)) == f32(0.0), "exp2m1 f32 zero")
+    assert(bits32(exp2m1_f32(f32(-0.0))) == 0x80000000, "exp2m1 f32 -0")
+    assert(exp2m1_f32(f32(1.0)) == f32(1.0) && exp2m1_f32(f32(-1.0)) == f32(-0.5), "exp2m1 f32 one")
+    assert(exp2m1_f32(f32(128.0)) == f32(inf), "exp2m1 f32 overflow")
+    assert(exp2m1_f32(f32(-25.0)) == f32(-1.0), "exp2m1 f32 -25")
+    assert(exp2m1_f32(f32(inf)) == f32(inf) && exp2m1_f32(f32(-inf)) == f32(-1.0), "exp2m1 f32 inf")
+    assert(exp2m1_f32(f32(nan)) != exp2m1_f32(f32(nan)), "exp2m1 f32 nan")
+    assert(exp2m1_f32(f32(0.5)) == f32(0.41421357), "exp2m1 f32 half")
+    // Kernels: expo2(x) is exp(x)/2 for large x.
+    assert(expo2(710.0) > 0x1p1022, "expo2 large")
+    assert(k_expo2(710.0) == expo2(710.0), "k_expo2 matches expo2")
+    assert(k_expo2_f32(f32(89.0)) > f32(0x1p126), "k_expo2 f32 large")
+}
