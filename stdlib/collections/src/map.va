@@ -59,6 +59,13 @@ fn empty_retired_map(K: type, V: type): []RetiredMap(K, V) {
 /// `Map(K, V).on_buf(entries, hash, eq)`: a map writing into a
 /// caller-provided, zeroed entry buffer. The
 /// buffer length should be a power of two for even probing.
+/// Caller-alias contract: you keep a mutable alias of `entries`,
+/// and the buffer must outlive the map and every view taken from
+/// it. Writing through your alias while entries are live writes
+/// into the map's slots and can corrupt its probing invariants;
+/// the compiler cannot check this aliasing, so treat the buffer
+/// as the map's storage until the map is deinited or dead, after
+/// which the buffer may be reused (re-zero it first).
 pub fn Map(K, V).on_buf(K: type, V: type, entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
     return { entries: entries, len: 0, cap: entries.len, alloc: null, hash: hash, eq: eq, kind: 0, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
 }
@@ -342,7 +349,8 @@ fn eq_i64(a: i64, b: i64): bool {
 }
 
 /// `Map(str, V).str_on_buf(entries)`: a `str` keyed map over a
-/// caller-provided entry buffer.
+/// caller-provided entry buffer, under the same caller-alias
+/// contract as `Map(K, V).on_buf`.
 pub fn Map(str, V).str_on_buf(V: type, entries: []Entry(str, V)): Map(str, V) {
     var m = Map(str, V).on_buf(entries, hash_str, eq_str)
     m.kind = 1
@@ -358,7 +366,8 @@ pub fn Map(str, V).str_init(V: type, alloc: mem.Allocator): Map(str, V) {
 }
 
 /// `Map(i64, V).int_on_buf(entries)`: an `i64` keyed map over a
-/// caller-provided entry buffer.
+/// caller-provided entry buffer, under the same caller-alias
+/// contract as `Map(K, V).on_buf`.
 pub fn Map(i64, V).int_on_buf(V: type, entries: []Entry(i64, V)): Map(i64, V) {
     var m = Map(i64, V).on_buf(entries, hash_i64, eq_i64)
     m.kind = 2

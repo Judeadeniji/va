@@ -33,7 +33,13 @@ fn empty_retired_list(T: type): []RetiredList(T) {
 }
 
 /// `List(T).on_buf(buf)`: a list writing into `buf`. It cannot
-/// grow past `buf.len`.
+/// grow past `buf.len`. Caller-alias contract: you keep a mutable
+/// alias of `buf`, and the buffer must outlive the list and every
+/// view taken from it. Writing through your alias while elements
+/// are live writes into the list's elements, and reading it reads
+/// them; the compiler cannot check this aliasing, so treat the
+/// buffer as the list's storage until the list is deinited or
+/// dead, after which the buffer may be reused.
 pub fn List(T).on_buf(T: type, buf: []T): List(T) {
     return { items: buf, len: 0, cap: buf.len, alloc: null, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
 }
@@ -205,6 +211,8 @@ pub fn List(T).deinit(T: type, self: *List(T)): void {
 /// `Bytes.on_buf(buf)`, with the `List(u8)` receiver methods.
 pub const Bytes = List(u8)
 
+/// `Bytes.on_buf(buf)`: a byte list over `buf`, under the same
+/// caller-alias contract as `List(T).on_buf`.
 pub fn Bytes.on_buf(buf: []u8): List(u8) {
     return List(u8).on_buf(buf)
 }

@@ -522,6 +522,7 @@ test "fixed and arena allocators" {
         unsafe { owned.reset() }
         unsafe { owned.deinit() }
     }
+    unsafe { fx.deinit() }
 }
 
 test "arena grows, resets, and releases chunks" {
@@ -672,32 +673,31 @@ test "gpa size classes, stats, page path" {
     assert(unsafe { state.deinit() } == 0, "gpa deinit no leaks")
 }
 
-test "gpa copies share one allocator" {
+test "gpa views share one allocator" {
     var state = gpa.gpa()
     var alloc = state.allocator()
     var first = mem.alloc_slice(u8, alloc, 16)
-    assert(!@is_error(first), "gpa copy first alloc")
-    var copy = state
-    var copy_alloc = copy.allocator()
+    assert(!@is_error(first), "gpa view first alloc")
+    var second_view = state.thread_safe_allocator()
+    var copy_alloc = second_view.allocator()
     var a = mem.alloc_slice(u8, alloc, 16)
     var b = mem.alloc_slice(u8, copy_alloc, 16)
-    assert(!@is_error(a) && !@is_error(b), "gpa copy allocs succeed")
+    assert(!@is_error(a) && !@is_error(b), "gpa view allocs succeed")
     if !@is_error(a) {
         var a_owned = a
         if !@is_error(b) {
             var b_owned = b
             a_owned[0] = 7
             b_owned[0] = 9
-            assert(a_owned[0] == 7 && b_owned[0] == 9, "gpa copies do not alias live slots")
+            assert(a_owned[0] == 7 && b_owned[0] == 9, "gpa views do not alias live slots")
             unsafe { mem.free_slice(u8, copy_alloc, a_owned) }
             unsafe { mem.free_slice(u8, alloc, b_owned) }
         }
     }
     if !@is_error(first) { unsafe { mem.free_slice(u8, alloc, first) } }
-    assert(state.stats().live_allocations == 0, "gpa copy stats are shared")
-    assert(unsafe { copy.deinit() } == 0, "gpa deinit through copy")
+    assert(state.stats().live_allocations == 0, "gpa view stats are shared")
+    assert(unsafe { state.deinit() } == 0, "gpa deinit through owner")
     assert(@is_error(mem.alloc_slice(u8, alloc, 16)), "gpa alloc after deinit fails definedly")
-    assert(unsafe { state.deinit() } == 0, "gpa second deinit reports zero")
 }
 
 test "debug allocator detects contract violations" {

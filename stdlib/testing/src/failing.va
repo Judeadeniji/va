@@ -160,4 +160,6 @@ test "failing allocator injects out of memory" {
     state.set_fail_after(100)
     var e = mem.alloc_slice(u8, alloc, 16)
     assert(!@is_error(e), "raising the limit lets allocations succeed")
+    unsafe { state.deinit() }
+    unsafe { fx.deinit() }
 }
