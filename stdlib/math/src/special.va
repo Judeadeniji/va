@@ -1,0 +1,3007 @@
+/// math package: special functions (error function, gamma,
+/// Bessel).
+///
+/// Faithful port of compiler-builtins libm (pinned ff60a33, MIT):
+/// `math/erf.rs` and `math/erff.rs` (FreeBSD msun `s_erf.c` /
+/// `s_erff.c`, Sun Microsystems), `math/tgamma.rs` (Lanczos
+/// approximation; constants from Boost/Python via upstream) with
+/// `math/tgammaf.rs` (upstream computes in f64 and rounds to
+/// f32), `math/lgamma_r.rs` and `math/lgammaf_r.rs` (FreeBSD
+/// msun `e_lgamma_r.c` / `e_lgammaf_r.c`, Sun Microsystems),
+/// the `math/lgamma.rs` / `math/lgammaf.rs` wrappers, and the
+/// Bessel functions `math/j0.rs`, `math/j1.rs`, `math/jn.rs`
+/// (FreeBSD msun `e_j0.c` / `e_j1.c` / `e_jn.c`, Sun
+/// Microsystems) with the f32 forms `math/j0f.rs`,
+/// `math/j1f.rs`, `math/jnf.rs` (float conversion by Ian Lance
+/// Taylor). Upstream puts each second-kind Bessel function in
+/// the same file as its first-kind partner: y0 with j0, y1 with
+/// j1, yn with jn. Widths diverge upstream (different
+/// polynomials and thresholds; the f32 Bessel order-one common
+/// path computes in f64), so both bodies are kept
+/// width-specific behind the wrapper shape: f64 bare, f32 with
+/// the `_f32` suffix. Constants are exact hex float literals
+/// generated from the upstream bit patterns (the trailing
+/// comment is the pattern where upstream gives one).
+///
+/// `lgamma_r` returns `[log|gamma(x)|, sign]` as a tuple; there
+/// is no `signgam` global. `lgamma` is the first element, as
+/// upstream.
+///
+/// Bessel method, per upstream: for |x| < 2, a rational
+/// approximation in z = x*x (y0/y1 add the (2/pi) * j * log(x)
+/// term); for |x| >= 2, the asymptotic form sqrt(2/(pi*x))
+/// times p and q rational functions of 1/x^2 combined with
+/// sin(x) and cos(x), using sin(x) +- cos(x) =
+/// -cos(2x) / (sin(x) -+ cos(x)) to avoid cancellation. jn uses
+/// forward recurrence for n <= x, a continued fraction plus
+/// backward recurrence for n > x, and the asymptotic form for
+/// x > 2^302 (f64 only); yn uses forward recurrence
+/// throughout. Near a zero of the result the ulp error is
+/// larger, as upstream notes at each branch.
+///
+/// Deviations, recorded:
+/// - No errno and no floating-point exception flags, matching
+///   the rest of the port. The one `force_eval` in `tgamma`
+///   (raising underflow for large negative x) is dropped after
+///   per-use review: its only effect is that flag. No
+///   `force_eval` appears in the upstream Bessel files.
+/// - The Bessel |x| >= 2 branches call the ported `sin`/`cos`
+///   (f64) and `sin_f32`/`cos_f32` (f32) from `src/trig.va`,
+///   as upstream calls `sin`/`cos` and `sinf`/`cosf`.
+///   `tgamma` and `lgamma_r` call the shared upstream kernels
+///   `k_sin`/`k_cos` in `src/kernels.va`, and `lgamma_r_f32`
+///   calls `k_sinf`/`k_cosf` there (f64 argument, f32 result,
+///   as upstream).
+/// - Upstream `get_high_word` / `get_low_word` and `to_bits`
+///   become local bit helpers; the upstream `match` on
+///   `nm1 & 3` becomes an if/else chain; polynomial table
+///   selection copies the chosen table instead of borrowing
+///   it. None of these change a value.
+const basic = @import("./basic")
+const rounding = @import("./rounding")
+const exp_mod = @import("./exp")
+const log_mod = @import("./log")
+const pow_mod = @import("./pow")
+const trig_mod = @import("./trig")
+const kernels = @import("./kernels")
+const roots = @import("./roots")
+
+fn bits64(x: f64): u64 {
+    const b: u64 = @bit_cast(x)
+    return b
+}
+
+fn from_bits64(b: u64): f64 {
+    const v: f64 = @bit_cast(b)
+    return v
+}
+
+fn bits32(x: f32): u32 {
+    const b: u32 = @bit_cast(x)
+    return b
+}
+
+fn from_bits32(b: u32): f32 {
+    const v: f32 = @bit_cast(b)
+    return v
+}
+
+// ----------------------------------------------------------------
+// erf / erfc (f64), upstream math/erf.rs
+//
+// Method (upstream): rational approximation on [0, 0.84375],
+// Taylor-based rational on [0.84375, 1.25], and
+// erfc(x) = (1/x) * exp(-x*x - 0.5625 + R/S) beyond that, with
+// two rational pairs split at 1/0.35. erf(x) = 1 - erfc(x) for
+// |x| >= 0.84375. Error bounds are in the upstream header:
+// |R - (erf(x)-x)/x| <= 2^-57.90 on the first interval,
+// |P1/Q1 - (erf(|x|)-c)| <= 2^-59.06 on the second, and
+// |R1/S1 - f| < 2^-62.57, |R2/S2 - f| < 2^-61.52 for the
+// asymptotic pieces, so results are within about 1 ulp.
+// ----------------------------------------------------------------
+
+const ERF_ERX: f64 = 0x1.b0ac16p-1 // bits 0x3feb0ac160000000
+const ERF_EFX8: f64 = 0x1.06eba8214db69p+0 // bits 0x3ff06eba8214db69
+const ERF_PP0: f64 = 0x1.06eba8214db68p-3 // bits 0x3fc06eba8214db68
+const ERF_PP1: f64 = -0x1.4cd7d691cb913p-2 // bits 0xbfd4cd7d691cb913
+const ERF_PP2: f64 = -0x1.d2a51dbd7194fp-6 // bits 0xbf9d2a51dbd7194f
+const ERF_PP3: f64 = -0x1.7a291236668e4p-8 // bits 0xbf77a291236668e4
+const ERF_PP4: f64 = -0x1.8ead6120016acp-16 // bits 0xbef8ead6120016ac
+const ERF_QQ1: f64 = 0x1.97779cddadc09p-2 // bits 0x3fd97779cddadc09
+const ERF_QQ2: f64 = 0x1.0a54c5536cebap-4 // bits 0x3fb0a54c5536ceba
+const ERF_QQ3: f64 = 0x1.4d022c4d36b0fp-8 // bits 0x3f74d022c4d36b0f
+const ERF_QQ4: f64 = 0x1.15dc9221c1a1p-13 // bits 0x3f215dc9221c1a10
+const ERF_QQ5: f64 = -0x1.09c4342a2612p-18 // bits 0xbed09c4342a26120
+const ERF_PA0: f64 = -0x1.359b8bef77538p-9 // bits 0xbf6359b8bef77538
+const ERF_PA1: f64 = 0x1.a8d00ad92b34dp-2 // bits 0x3fda8d00ad92b34d
+const ERF_PA2: f64 = -0x1.7d240fbb8c3f1p-2 // bits 0xbfd7d240fbb8c3f1
+const ERF_PA3: f64 = 0x1.45fca805120e4p-2 // bits 0x3fd45fca805120e4
+const ERF_PA4: f64 = -0x1.c63983d3e28ecp-4 // bits 0xbfbc63983d3e28ec
+const ERF_PA5: f64 = 0x1.22a36599795ebp-5 // bits 0x3fa22a36599795eb
+const ERF_PA6: f64 = -0x1.1bf380a96073fp-9 // bits 0xbf61bf380a96073f
+const ERF_QA1: f64 = 0x1.b3e6618eee323p-4 // bits 0x3fbb3e6618eee323
+const ERF_QA2: f64 = 0x1.14af092eb6f33p-1 // bits 0x3fe14af092eb6f33
+const ERF_QA3: f64 = 0x1.2635cd99fe9a7p-4 // bits 0x3fb2635cd99fe9a7
+const ERF_QA4: f64 = 0x1.02660e763351fp-3 // bits 0x3fc02660e763351f
+const ERF_QA5: f64 = 0x1.bedc26b51dd1cp-7 // bits 0x3f8bedc26b51dd1c
+const ERF_QA6: f64 = 0x1.88b545735151dp-7 // bits 0x3f888b545735151d
+const ERF_RA0: f64 = -0x1.43412600d6435p-7 // bits 0xbf843412600d6435
+const ERF_RA1: f64 = -0x1.63416e4ba736p-1 // bits 0xbfe63416e4ba7360
+const ERF_RA2: f64 = -0x1.51e0441b0e726p+3 // bits 0xc0251e0441b0e726
+const ERF_RA3: f64 = -0x1.f300ae4cba38dp+5 // bits 0xc04f300ae4cba38d
+const ERF_RA4: f64 = -0x1.44cb184282266p+7 // bits 0xc0644cb184282266
+const ERF_RA5: f64 = -0x1.7135cebccabb2p+7 // bits 0xc067135cebccabb2
+const ERF_RA6: f64 = -0x1.4526557e4d2f2p+6 // bits 0xc054526557e4d2f2
+const ERF_RA7: f64 = -0x1.3a0efc69ac25cp+3 // bits 0xc023a0efc69ac25c
+const ERF_SA1: f64 = 0x1.3a6b9bd707687p+4 // bits 0x4033a6b9bd707687
+const ERF_SA2: f64 = 0x1.1350c526ae721p+7 // bits 0x4061350c526ae721
+const ERF_SA3: f64 = 0x1.b290dd58a1a71p+8 // bits 0x407b290dd58a1a71
+const ERF_SA4: f64 = 0x1.42b1921ec2868p+9 // bits 0x40842b1921ec2868
+const ERF_SA5: f64 = 0x1.ad02157700314p+8 // bits 0x407ad02157700314
+const ERF_SA6: f64 = 0x1.b28a3ee48ae2cp+6 // bits 0x405b28a3ee48ae2c
+const ERF_SA7: f64 = 0x1.a47ef8e484a93p+2 // bits 0x401a47ef8e484a93
+const ERF_SA8: f64 = -0x1.eeff2ee749a62p-5 // bits 0xbfaeeff2ee749a62
+const ERF_RB0: f64 = -0x1.4341239e86f4ap-7 // bits 0xbf84341239e86f4a
+const ERF_RB1: f64 = -0x1.993ba70c285dep-1 // bits 0xbfe993ba70c285de
+const ERF_RB2: f64 = -0x1.1c209555f995ap+4 // bits 0xc031c209555f995a
+const ERF_RB3: f64 = -0x1.4145d43c5ed98p+7 // bits 0xc064145d43c5ed98
+const ERF_RB4: f64 = -0x1.3ec881375f228p+9 // bits 0xc083ec881375f228
+const ERF_RB5: f64 = -0x1.004616a2e5992p+10 // bits 0xc09004616a2e5992
+const ERF_RB6: f64 = -0x1.e384e9bdc383fp+8 // bits 0xc07e384e9bdc383f
+const ERF_SB1: f64 = 0x1.e568b261d519p+4 // bits 0x403e568b261d5190
+const ERF_SB2: f64 = 0x1.45cae221b9f0ap+8 // bits 0x40745cae221b9f0a
+const ERF_SB3: f64 = 0x1.802eb189d5118p+10 // bits 0x409802eb189d5118
+const ERF_SB4: f64 = 0x1.8ffb7688c246ap+11 // bits 0x40a8ffb7688c246a
+const ERF_SB5: f64 = 0x1.3f219cedf3be6p+11 // bits 0x40a3f219cedf3be6
+const ERF_SB6: f64 = 0x1.da874e79fe763p+8 // bits 0x407da874e79fe763
+const ERF_SB7: f64 = -0x1.670e242712d62p+4 // bits 0xc03670e242712d62
+
+fn erfc1_64(x: f64): f64 {
+    const s = basic.fabs(x) - 1.0
+    const p = ERF_PA0 +
+        s * (ERF_PA1 + s * (ERF_PA2 + s * (ERF_PA3 + s * (ERF_PA4 + s * (ERF_PA5 + s * ERF_PA6)))))
+    const q = 1.0 +
+        s * (ERF_QA1 + s * (ERF_QA2 + s * (ERF_QA3 + s * (ERF_QA4 + s * (ERF_QA5 + s * ERF_QA6)))))
+    return 1.0 - ERF_ERX - p / q
+}
+
+fn erfc2_64(ix: u32, x_in: f64): f64 {
+    if ix < 0x3ff40000 {
+        // |x| < 1.25
+        return erfc1_64(x_in)
+    }
+    const x = basic.fabs(x_in)
+    const s = 1.0 / (x * x)
+    var r: f64 = 0.0
+    var big_s: f64 = 0.0
+    if ix < 0x4006db6d {
+        // |x| < 1/.35 ~ 2.85714
+        r = ERF_RA0 +
+            s *
+                (ERF_RA1 +
+                    s *
+                        (ERF_RA2 +
+                            s *
+                                (ERF_RA3 +
+                                    s * (ERF_RA4 + s * (ERF_RA5 + s * (ERF_RA6 + s * ERF_RA7))))))
+        big_s = 1.0 +
+            s *
+                (ERF_SA1 +
+                    s *
+                        (ERF_SA2 +
+                            s *
+                                (ERF_SA3 +
+                                    s *
+                                        (ERF_SA4 +
+                                            s *
+                                                (ERF_SA5 +
+                                                    s * (ERF_SA6 + s * (ERF_SA7 + s * ERF_SA8)))))))
+    } else {
+        // |x| > 1/.35
+        r = ERF_RB0 +
+            s *
+                (ERF_RB1 +
+                    s * (ERF_RB2 + s * (ERF_RB3 + s * (ERF_RB4 + s * (ERF_RB5 + s * ERF_RB6)))))
+        big_s = 1.0 +
+            s *
+                (ERF_SB1 +
+                    s *
+                        (ERF_SB2 +
+                            s *
+                                (ERF_SB3 +
+                                    s * (ERF_SB4 + s * (ERF_SB5 + s * (ERF_SB6 + s * ERF_SB7))))))
+    }
+    // z is x with the low word zeroed, so -x*x splits exactly as
+    // -z*z + (z-x)*(z+x) (upstream with_set_low_word).
+    const z = from_bits64(bits64(x) & 0xffffffff00000000)
+    return exp_mod.exp(-z * z - 0.5625) * exp_mod.exp((z - x) * (z + x) + r / big_s) / x
+}
+
+/// Error function: erf(x) = (2/sqrt(pi)) * integral of
+/// exp(-t*t) from 0 to x. erf(0) = 0, erf(+-inf) = +-1,
+/// erf(NaN) = NaN, and erf(-x) = -erf(x).
+pub fn erf(x: f64): f64 {
+    var ix: u32 = u32(bits64(x) >> 32)
+    const sign = ix >> 31
+    ix = ix & 0x7fffffff
+    if ix >= 0x7ff00000 {
+        // erf(nan)=nan, erf(+-inf)=+-1
+        return 1.0 - 2.0 * f64(sign) + 1.0 / x
+    }
+    if ix < 0x3feb0000 {
+        // |x| < 0.84375
+        if ix < 0x3e300000 {
+            // |x| < 2**-28, avoid underflow
+            return 0.125 * (8.0 * x + ERF_EFX8 * x)
+        }
+        const z = x * x
+        const r = ERF_PP0 + z * (ERF_PP1 + z * (ERF_PP2 + z * (ERF_PP3 + z * ERF_PP4)))
+        const s = 1.0 + z * (ERF_QQ1 + z * (ERF_QQ2 + z * (ERF_QQ3 + z * (ERF_QQ4 + z * ERF_QQ5))))
+        const y = r / s
+        return x + x * y
+    }
+    var y: f64 = 0.0
+    if ix < 0x40180000 {
+        // 0.84375 <= |x| < 6
+        y = 1.0 - erfc2_64(ix, x)
+    } else { y = 1.0 - from_bits64(0x0010000000000000) }
+    if sign != 0 { return -y }
+    return y
+}
+
+/// Complementary error function, 1 - erf(x), computed directly
+/// so large x keeps precision. erfc(0) = 1, erfc(inf) = 0,
+/// erfc(-inf) = 2, erfc(NaN) = NaN.
+pub fn erfc(x: f64): f64 {
+    var ix: u32 = u32(bits64(x) >> 32)
+    const sign = ix >> 31
+    ix = ix & 0x7fffffff
+    if ix >= 0x7ff00000 {
+        // erfc(nan)=nan, erfc(+-inf)=0,2
+        return 2.0 * f64(sign) + 1.0 / x
+    }
+    if ix < 0x3feb0000 {
+        // |x| < 0.84375
+        if ix < 0x3c700000 {
+            // |x| < 2**-56
+            return 1.0 - x
+        }
+        const z = x * x
+        const r = ERF_PP0 + z * (ERF_PP1 + z * (ERF_PP2 + z * (ERF_PP3 + z * ERF_PP4)))
+        const s = 1.0 + z * (ERF_QQ1 + z * (ERF_QQ2 + z * (ERF_QQ3 + z * (ERF_QQ4 + z * ERF_QQ5))))
+        const y = r / s
+        if sign != 0 || ix < 0x3fd00000 {
+            // x < 1/4
+            return 1.0 - (x + x * y)
+        }
+        return 0.5 - (x - 0.5 + x * y)
+    }
+    if ix < 0x403c0000 {
+        // 0.84375 <= |x| < 28
+        if sign != 0 { return 2.0 - erfc2_64(ix, x) }
+        return erfc2_64(ix, x)
+    }
+    const tiny = from_bits64(0x0010000000000000)
+    if sign != 0 { return 2.0 - tiny }
+    return tiny * tiny
+}
+
+// ----------------------------------------------------------------
+// erf / erfc (f32), upstream math/erff.rs: same method, f32
+// coefficients and thresholds.
+// ----------------------------------------------------------------
+
+const ERFF_ERX: f32 = f32(0x1.b0ac16p-1) // bits 0x3f58560b
+const ERFF_EFX8: f32 = f32(0x1.06eba8p+0) // bits 0x3f8375d4
+const ERFF_PP0: f32 = f32(0x1.06eba8p-3) // bits 0x3e0375d4
+const ERFF_PP1: f32 = f32(-0x1.4cd7d6p-2) // bits 0xbea66beb
+const ERFF_PP2: f32 = f32(-0x1.d2a51ep-6) // bits 0xbce9528f
+const ERFF_PP3: f32 = f32(-0x1.7a2912p-8) // bits 0xbbbd1489
+const ERFF_PP4: f32 = f32(-0x1.8ead62p-16) // bits 0xb7c756b1
+const ERFF_QQ1: f32 = f32(0x1.97779cp-2) // bits 0x3ecbbbce
+const ERFF_QQ2: f32 = f32(0x1.0a54c6p-4) // bits 0x3d852a63
+const ERFF_QQ3: f32 = f32(0x1.4d022cp-8) // bits 0x3ba68116
+const ERFF_QQ4: f32 = f32(0x1.15dc92p-13) // bits 0x390aee49
+const ERFF_QQ5: f32 = f32(-0x1.09c434p-18) // bits 0xb684e21a
+const ERFF_PA0: f32 = f32(-0x1.359b8cp-9) // bits 0xbb1acdc6
+const ERFF_PA1: f32 = f32(0x1.a8d00ap-2) // bits 0x3ed46805
+const ERFF_PA2: f32 = f32(-0x1.7d241p-2) // bits 0xbebe9208
+const ERFF_PA3: f32 = f32(0x1.45fca8p-2) // bits 0x3ea2fe54
+const ERFF_PA4: f32 = f32(-0x1.c63984p-4) // bits 0xbde31cc2
+const ERFF_PA5: f32 = f32(0x1.22a366p-5) // bits 0x3d1151b3
+const ERFF_PA6: f32 = f32(-0x1.1bf38p-9) // bits 0xbb0df9c0
+const ERFF_QA1: f32 = f32(0x1.b3e662p-4) // bits 0x3dd9f331
+const ERFF_QA2: f32 = f32(0x1.14af0ap-1) // bits 0x3f0a5785
+const ERFF_QA3: f32 = f32(0x1.2635cep-4) // bits 0x3d931ae7
+const ERFF_QA4: f32 = f32(0x1.02660ep-3) // bits 0x3e013307
+const ERFF_QA5: f32 = f32(0x1.bedc26p-7) // bits 0x3c5f6e13
+const ERFF_QA6: f32 = f32(0x1.88b546p-7) // bits 0x3c445aa3
+const ERFF_RA0: f32 = f32(-0x1.434126p-7) // bits 0xbc21a093
+const ERFF_RA1: f32 = f32(-0x1.63416ep-1) // bits 0xbf31a0b7
+const ERFF_RA2: f32 = f32(-0x1.51e044p+3) // bits 0xc128f022
+const ERFF_RA3: f32 = f32(-0x1.f300aep+5) // bits 0xc2798057
+const ERFF_RA4: f32 = f32(-0x1.44cb18p+7) // bits 0xc322658c
+const ERFF_RA5: f32 = f32(-0x1.7135cep+7) // bits 0xc3389ae7
+const ERFF_RA6: f32 = f32(-0x1.452656p+6) // bits 0xc2a2932b
+const ERFF_RA7: f32 = f32(-0x1.3a0efcp+3) // bits 0xc11d077e
+const ERFF_SA1: f32 = f32(0x1.3a6b9cp+4) // bits 0x419d35ce
+const ERFF_SA2: f32 = f32(0x1.1350c6p+7) // bits 0x4309a863
+const ERFF_SA3: f32 = f32(0x1.b290dep+8) // bits 0x43d9486f
+const ERFF_SA4: f32 = f32(0x1.42b192p+9) // bits 0x442158c9
+const ERFF_SA5: f32 = f32(0x1.ad0216p+8) // bits 0x43d6810b
+const ERFF_SA6: f32 = f32(0x1.b28a3ep+6) // bits 0x42d9451f
+const ERFF_SA7: f32 = f32(0x1.a47ef8p+2) // bits 0x40d23f7c
+const ERFF_SA8: f32 = f32(-0x1.eeff2ep-5) // bits 0xbd777f97
+const ERFF_RB0: f32 = f32(-0x1.434124p-7) // bits 0xbc21a092
+const ERFF_RB1: f32 = f32(-0x1.993ba8p-1) // bits 0xbf4c9dd4
+const ERFF_RB2: f32 = f32(-0x1.1c2096p+4) // bits 0xc18e104b
+const ERFF_RB3: f32 = f32(-0x1.4145d4p+7) // bits 0xc320a2ea
+const ERFF_RB4: f32 = f32(-0x1.3ec882p+9) // bits 0xc41f6441
+const ERFF_RB5: f32 = f32(-0x1.004616p+10) // bits 0xc480230b
+const ERFF_RB6: f32 = f32(-0x1.e384eap+8) // bits 0xc3f1c275
+const ERFF_SB1: f32 = f32(0x1.e568b2p+4) // bits 0x41f2b459
+const ERFF_SB2: f32 = f32(0x1.45cae2p+8) // bits 0x43a2e571
+const ERFF_SB3: f32 = f32(0x1.802eb2p+10) // bits 0x44c01759
+const ERFF_SB4: f32 = f32(0x1.8ffb76p+11) // bits 0x4547fdbb
+const ERFF_SB5: f32 = f32(0x1.3f219cp+11) // bits 0x451f90ce
+const ERFF_SB6: f32 = f32(0x1.da874ep+8) // bits 0x43ed43a7
+const ERFF_SB7: f32 = f32(-0x1.670e24p+4) // bits 0xc1b38712
+
+fn erfc1_32(x: f32): f32 {
+    const s = basic.fabs_f32(x) - f32(1.0)
+    const p = ERFF_PA0 +
+        s *
+            (ERFF_PA1 +
+                s * (ERFF_PA2 + s * (ERFF_PA3 + s * (ERFF_PA4 + s * (ERFF_PA5 + s * ERFF_PA6)))))
+    const q = f32(1.0) +
+        s *
+            (ERFF_QA1 +
+                s * (ERFF_QA2 + s * (ERFF_QA3 + s * (ERFF_QA4 + s * (ERFF_QA5 + s * ERFF_QA6)))))
+    return f32(1.0) - ERFF_ERX - p / q
+}
+
+fn erfc2_32(ix: u32, x_in: f32): f32 {
+    if ix < 0x3fa00000 {
+        // |x| < 1.25
+        return erfc1_32(x_in)
+    }
+    const x = basic.fabs_f32(x_in)
+    const s = f32(1.0) / (x * x)
+    var r: f32 = f32(0.0)
+    var big_s: f32 = f32(0.0)
+    if ix < 0x4036db6d {
+        // |x| < 1/0.35
+        r = ERFF_RA0 +
+            s *
+                (ERFF_RA1 +
+                    s *
+                        (ERFF_RA2 +
+                            s *
+                                (ERFF_RA3 +
+                                    s *
+                                        (ERFF_RA4 +
+                                            s * (ERFF_RA5 + s * (ERFF_RA6 + s * ERFF_RA7))))))
+        big_s = f32(1.0) +
+            s *
+                (ERFF_SA1 +
+                    s *
+                        (ERFF_SA2 +
+                            s *
+                                (ERFF_SA3 +
+                                    s *
+                                        (ERFF_SA4 +
+                                            s *
+                                                (ERFF_SA5 +
+                                                    s *
+                                                        (ERFF_SA6 +
+                                                            s * (ERFF_SA7 + s * ERFF_SA8)))))))
+    } else {
+        // |x| >= 1/0.35
+        r = ERFF_RB0 +
+            s *
+                (ERFF_RB1 +
+                    s *
+                        (ERFF_RB2 +
+                            s * (ERFF_RB3 + s * (ERFF_RB4 + s * (ERFF_RB5 + s * ERFF_RB6)))))
+        big_s = f32(1.0) +
+            s *
+                (ERFF_SB1 +
+                    s *
+                        (ERFF_SB2 +
+                            s *
+                                (ERFF_SB3 +
+                                    s *
+                                        (ERFF_SB4 +
+                                            s * (ERFF_SB5 + s * (ERFF_SB6 + s * ERFF_SB7))))))
+    }
+    const z = from_bits32(bits32(x) & 0xffffe000)
+    return exp_mod.exp_f32(-z * z - f32(0.5625)) * exp_mod.exp_f32((z - x) * (z + x) + r / big_s) /
+        x
+}
+
+/// Error function (f32).
+pub fn erf_f32(x: f32): f32 {
+    var ix: u32 = bits32(x)
+    const sign = ix >> 31
+    ix = ix & 0x7fffffff
+    if ix >= 0x7f800000 {
+        // erf(nan)=nan, erf(+-inf)=+-1
+        return f32(1.0) - f32(2.0) * f32(sign) + f32(1.0) / x
+    }
+    if ix < 0x3f580000 {
+        // |x| < 0.84375
+        if ix < 0x31800000 {
+            // |x| < 2**-28, avoid underflow
+            return f32(0.125) * (f32(8.0) * x + ERFF_EFX8 * x)
+        }
+        const z = x * x
+        const r = ERFF_PP0 + z * (ERFF_PP1 + z * (ERFF_PP2 + z * (ERFF_PP3 + z * ERFF_PP4)))
+        const s = f32(1.0) +
+            z * (ERFF_QQ1 + z * (ERFF_QQ2 + z * (ERFF_QQ3 + z * (ERFF_QQ4 + z * ERFF_QQ5))))
+        const y = r / s
+        return x + x * y
+    }
+    var y: f32 = f32(0.0)
+    if ix < 0x40c00000 {
+        // |x| < 6
+        y = f32(1.0) - erfc2_32(ix, x)
+    } else { y = f32(1.0) - from_bits32(0x03800000) }
+    if sign != 0 { return -y }
+    return y
+}
+
+/// Complementary error function (f32).
+pub fn erfc_f32(x: f32): f32 {
+    var ix: u32 = bits32(x)
+    const sign = ix >> 31
+    ix = ix & 0x7fffffff
+    if ix >= 0x7f800000 {
+        // erfc(nan)=nan, erfc(+-inf)=0,2
+        return f32(2.0) * f32(sign) + f32(1.0) / x
+    }
+    if ix < 0x3f580000 {
+        // |x| < 0.84375
+        if ix < 0x23800000 {
+            // |x| < 2**-56
+            return f32(1.0) - x
+        }
+        const z = x * x
+        const r = ERFF_PP0 + z * (ERFF_PP1 + z * (ERFF_PP2 + z * (ERFF_PP3 + z * ERFF_PP4)))
+        const s = f32(1.0) +
+            z * (ERFF_QQ1 + z * (ERFF_QQ2 + z * (ERFF_QQ3 + z * (ERFF_QQ4 + z * ERFF_QQ5))))
+        const y = r / s
+        if sign != 0 || ix < 0x3e800000 {
+            // x < 1/4
+            return f32(1.0) - (x + x * y)
+        }
+        return f32(0.5) - (x - f32(0.5) + x * y)
+    }
+    if ix < 0x41e00000 {
+        // |x| < 28
+        if sign != 0 { return f32(2.0) - erfc2_32(ix, x) }
+        return erfc2_32(ix, x)
+    }
+    const tiny = from_bits32(0x03800000)
+    if sign != 0 { return f32(2.0) - tiny }
+    return tiny * tiny
+}
+
+// ----------------------------------------------------------------
+// tgamma, upstream math/tgamma.rs (Lanczos approximation,
+// g = 6.024680040776729583740234375, N = 12; reflection
+// formula for negative x). tgamma_f32 is upstream
+// math/tgammaf.rs: compute in f64, round to f32.
+// ----------------------------------------------------------------
+
+const TG_SNUM: [13]f64 = [
+    0x1.5ea5143c1a49ep+34, // 23531376880.410759688572007674451636754734846804940
+    0x1.3fc7075f54c57p+35, // 42919803642.649098768957899047001988850926355848959
+    0x1.0a132818ab61ap+35, // 35711959237.355668049440185451547166705960488635843
+    0x1.0b0b522e8261ap+34, // 17921034426.037209699919755754458931112671403265390
+    0x1.67fc1b3a5a1e8p+32, // 6039542586.3520280050642916443072979210699388420708
+    0x1.57418f5d3f33fp+30, // 1439720407.3117216736632230727949123939715485786772
+    0x1.dab0c7bb95f2ap+27, // 248874557.86205415651146038641322942321632125127801
+    0x1.df876f95dcc98p+24, // 31426415.585400194380614231628318205362874684987640
+    0x1.5f1e95080f44cp+21, // 2876370.6289353724412254090516208496135991145378768
+    0x1.6b6421f8787ebp+17, // 186056.26539522349504029498971604569928220784236328
+    0x1.f87ac0858d804p+12, // 8071.6720023658162106380029022722506138218516325024
+    0x1.a5a607bbc3b52p+7, // 210.82427775157934587250973392071336271166969580291
+    0x1.40d931ff62705p+1, // 2.5066282746310002701649081771338373386264310793408
+]
+const TG_SDEN: [13]f64 = [
+    0x0p+0, // 0.0
+    0x1.308a8p+25, // 39916800.0
+    0x1.cbd698p+26, // 120543840.0
+    0x1.1fda6bp+27, // 150917976.0
+    0x1.918717p+26, // 105258076.0
+    0x1.5eeb69p+25, // 45995730.0
+    0x1.97171ep+23, // 13339535.0
+    0x1.41f7bp+21, // 2637558.0
+    0x1.5d0bcp+18, // 357423.0
+    0x1.fe78p+14, // 32670.0
+    0x1.e14p+10, // 1925.0
+    0x1.08p+6, // 66.0
+    0x1p+0, // 1.0
+]
+const TG_FACT: [23]f64 = [
+    0x1p+0, // 1.0
+    0x1p+0, // 1.0
+    0x1p+1, // 2.0
+    0x1.8p+2, // 6.0
+    0x1.8p+4, // 24.0
+    0x1.ep+6, // 120.0
+    0x1.68p+9, // 720.0
+    0x1.3bp+12, // 5040.0
+    0x1.3bp+15, // 40320.0
+    0x1.626p+18, // 362880.0
+    0x1.baf8p+21, // 3628800.0
+    0x1.308a8p+25, // 39916800.0
+    0x1.c8cfcp+28, // 479001600.0
+    0x1.7328ccp+32, // 6227020800.0
+    0x1.44c3b28p+36, // 87178291200.0
+    0x1.30777758p+40, // 1307674368000.0
+    0x1.30777758p+44, // 20922789888000.0
+    0x1.437eeecd8p+48, // 355687428096000.0
+    0x1.6beecca73p+52, // 6402373705728000.0
+    0x1.b02b930689p+56, // 121645100408832000.0
+    0x1.0e1b3be415ap+61, // 2432902008176640000.0
+    0x1.6283be9b5c62p+65, // 51090942171709440000.0
+    0x1.e77526159f06cp+69, // 1124000727777607680000.0
+]
+const TG_PI: f64 = 0x1.921fb54442d18p+1 // 3.141592653589793238462643383279502884
+const TG_GMHALF: f64 = 0x1.61945b98p+2 // 5.524680040776729583740234375
+
+// sin(pi x) with x > 2^-100; if sin(pi*x) == 0 the sign is
+// arbitrary (upstream sinpi). The cast truncates: after the
+// reduction x is in [0, 2), so 4.0 * x is in [0, 8) and the
+// cast cannot overflow or see a NaN.
+fn sinpi(x_in: f64): f64 {
+    // Argument reduction: x = |x| mod 2 (x is positive here).
+    var x = x_in * 0.5
+    x = 2.0 * (x - rounding.floor(x))
+    // Reduce x into [-.25, .25].
+    var n = i32(4.0 * x)
+    n = (n + 1) / 2
+    x = x - f64(n) * 0.5
+    x = x * TG_PI
+    if n == 1 { return kernels.k_cos(x, 0.0) }
+    if n == 2 { return kernels.k_sin(-x, 0.0, 0) }
+    if n == 3 { return -kernels.k_cos(x, 0.0) }
+    return kernels.k_sin(x, 0.0, 0)
+}
+
+// S(x) rational function for positive x (upstream s).
+fn tgamma_s(x: f64): f64 {
+    var num: f64 = 0.0
+    var den: f64 = 0.0
+    // To avoid overflow handle large x differently.
+    if x < 8.0 {
+        var i: usize = 12
+        while true {
+            num = num * x + TG_SNUM[i]
+            den = den * x + TG_SDEN[i]
+            if i == 0 { break }
+            i = i - 1
+        }
+    } else {
+        var i: usize = 0
+        while i <= 12 {
+            num = num / x + TG_SNUM[i]
+            den = den / x + TG_SDEN[i]
+            i = i + 1
+        }
+    }
+    return num / den
+}
+
+/// Gamma function. Poles at 0 and the negative integers return
+/// NaN (tgamma(0) itself is +inf, tgamma(-0) is -inf, through
+/// the 1/x tiny-argument path, as upstream). Overflow above
+/// about 171.63 returns +inf; large negative x underflows to
+/// a signed zero. tgamma(inf) = inf, tgamma(-inf) = NaN.
+pub fn tgamma(x_in: f64): f64 {
+    var x = x_in
+    const u = bits64(x)
+    const ix: u32 = u32(u >> 32) & 0x7fffffff
+    const sign = u >> 63 != 0
+    if ix >= 0x7ff00000 {
+        // tgamma(nan)=nan, tgamma(inf)=inf, tgamma(-inf)=nan
+        return x + 1.0 / 0.0
+    }
+    if ix < 0x3ff - 54 << 20 {
+        // |x| < 2^-54: tgamma(x) ~ 1/x
+        return 1.0 / x
+    }
+    // Integer arguments.
+    if x == rounding.floor(x) {
+        if sign { return 0.0 / 0.0 }
+        if x <= 23.0 {
+            // Upstream FACT.len() == 23; x is a positive
+            // integer here, so the cast is exact.
+            return TG_FACT[usize(i32(x) - 1)]
+        }
+    }
+    if ix >= 0x40670000 {
+        // |x| >= 184: positive overflows, negative underflows
+        // to a signed zero. Upstream also force_evals a tiny
+        // quotient to raise underflow; dropped, no flags in VA.
+        if sign {
+            if rounding.floor(x) * 0.5 == rounding.floor(x * 0.5) { return 0.0 }
+            return -0.0
+        }
+        x = x * from_bits64(0x7fe0000000000000)
+        return x
+    }
+    var absx = x
+    if sign { absx = -x }
+    // Handle the error of x + g - 0.5.
+    const y = absx + TG_GMHALF
+    var dy: f64 = 0.0
+    if absx > TG_GMHALF {
+        dy = y - absx
+        dy = dy - TG_GMHALF
+    } else {
+        dy = y - TG_GMHALF
+        dy = dy - absx
+    }
+    var z = absx - 0.5
+    var r = tgamma_s(absx) * exp_mod.exp(-y)
+    if x < 0.0 {
+        // Reflection formula for negative x. sinpi(absx) is
+        // not 0: integers are already handled.
+        r = -TG_PI / (sinpi(absx) * absx * r)
+        dy = -dy
+        z = -z
+    }
+    r = r + dy * (TG_GMHALF + 0.5) * r / y
+    const pz = pow_mod.pow(y, 0.5 * z)
+    return r * pz * pz
+}
+
+/// Gamma function (f32). Upstream computes in f64 and rounds
+/// the result to f32, so overflow returns +inf.
+pub fn tgamma_f32(x: f32): f32 {
+    return f32(tgamma(f64(x)))
+}
+
+// ----------------------------------------------------------------
+// lgamma_r (f64), upstream math/lgamma_r.rs. Method: argument
+// reduction to [1.5, 2.5] for x in (0, 8], polynomial around
+// the minimum at 1.461632144968362245, rational approximation
+// on [2, 3], Stirling series for x >= 8, reflection for
+// negative x. Accuracy about 2^-58.74 or better per interval
+// (upstream header).
+// ----------------------------------------------------------------
+
+const LG_PI: f64 = 0x1.921fb54442d18p+1 // bits 0x400921fb54442d18
+const LG_A0: f64 = 0x1.3c467e37db0c8p-4 // bits 0x3fb3c467e37db0c8
+const LG_A1: f64 = 0x1.4a34cc4a60fadp-2 // bits 0x3fd4a34cc4a60fad
+const LG_A2: f64 = 0x1.13e001a5562a7p-4 // bits 0x3fb13e001a5562a7
+const LG_A3: f64 = 0x1.51322ac92547bp-6 // bits 0x3f951322ac92547b
+const LG_A4: f64 = 0x1.e404fb68fefe8p-8 // bits 0x3f7e404fb68fefe8
+const LG_A5: f64 = 0x1.7add8ccb7926bp-9 // bits 0x3f67add8ccb7926b
+const LG_A6: f64 = 0x1.38a94116f3f5dp-10 // bits 0x3f538a94116f3f5d
+const LG_A7: f64 = 0x1.0b6c689b99cp-11 // bits 0x3f40b6c689b99c00
+const LG_A8: f64 = 0x1.cf2eced10e54dp-13 // bits 0x3f2cf2eced10e54d
+const LG_A9: f64 = 0x1.c5088987dfb07p-14 // bits 0x3f1c5088987dfb07
+const LG_A10: f64 = 0x1.a7074428cfa52p-16 // bits 0x3efa7074428cfa52
+const LG_A11: f64 = 0x1.7858e90a45837p-15 // bits 0x3f07858e90a45837
+const LG_TC: f64 = 0x1.762d86356be3fp+0 // bits 0x3ff762d86356be3f
+const LG_TF: f64 = -0x1.f19b9bcc38a42p-4 // bits 0xbfbf19b9bcc38a42
+const LG_TT: f64 = -0x1.0c7caa48a971fp-58 // bits 0xbc50c7caa48a971f
+const LG_T0: f64 = 0x1.ef72bc8ee38a2p-2 // bits 0x3fdef72bc8ee38a2
+const LG_T1: f64 = -0x1.2e4278dc6c509p-3 // bits 0xbfc2e4278dc6c509
+const LG_T2: f64 = 0x1.08b4294d5419bp-4 // bits 0x3fb08b4294d5419b
+const LG_T3: f64 = -0x1.0c9a8df35b713p-5 // bits 0xbfa0c9a8df35b713
+const LG_T4: f64 = 0x1.266e7970af9ecp-6 // bits 0x3f9266e7970af9ec
+const LG_T5: f64 = -0x1.51f9fba91ec6ap-7 // bits 0xbf851f9fba91ec6a
+const LG_T6: f64 = 0x1.8fce0e370e344p-8 // bits 0x3f78fce0e370e344
+const LG_T7: f64 = -0x1.e2effb3e914d7p-9 // bits 0xbf6e2effb3e914d7
+const LG_T8: f64 = 0x1.282d32e15c915p-9 // bits 0x3f6282d32e15c915
+const LG_T9: f64 = -0x1.6fe8ebf2d1af1p-10 // bits 0xbf56fe8ebf2d1af1
+const LG_T10: f64 = 0x1.cdf0cef61a8e9p-11 // bits 0x3f4cdf0cef61a8e9
+const LG_T11: f64 = -0x1.1a6109c73e0ecp-11 // bits 0xbf41a6109c73e0ec
+const LG_T12: f64 = 0x1.4af6d6c0ebbf7p-12 // bits 0x3f34af6d6c0ebbf7
+const LG_T13: f64 = -0x1.47f24ecc38c38p-12 // bits 0xbf347f24ecc38c38
+const LG_T14: f64 = 0x1.5fd3ee8c2d3f4p-12 // bits 0x3f35fd3ee8c2d3f4
+const LG_U0: f64 = -0x1.3c467e37db0c8p-4 // bits 0xbfb3c467e37db0c8
+const LG_U1: f64 = 0x1.4401e8b005dffp-1 // bits 0x3fe4401e8b005dff
+const LG_U2: f64 = 0x1.7475cd119bd6fp+0 // bits 0x3ff7475cd119bd6f
+const LG_U3: f64 = 0x1.f497644ea845p-1 // bits 0x3fef497644ea8450
+const LG_U4: f64 = 0x1.d4eaef6010924p-3 // bits 0x3fcd4eaef6010924
+const LG_U5: f64 = 0x1.b678bbf2bab09p-7 // bits 0x3f8b678bbf2bab09
+const LG_V1: f64 = 0x1.3a5d7c2bd619cp+1 // bits 0x4003a5d7c2bd619c
+const LG_V2: f64 = 0x1.10725a42b18f5p+1 // bits 0x40010725a42b18f5
+const LG_V3: f64 = 0x1.89dfbe45050afp-1 // bits 0x3fe89dfbe45050af
+const LG_V4: f64 = 0x1.aae55d6537c88p-4 // bits 0x3fbaae55d6537c88
+const LG_V5: f64 = 0x1.a5abb57d0cf61p-9 // bits 0x3f6a5abb57d0cf61
+const LG_S0: f64 = -0x1.3c467e37db0c8p-4 // bits 0xbfb3c467e37db0c8
+const LG_S1: f64 = 0x1.b848b36e20878p-3 // bits 0x3fcb848b36e20878
+const LG_S2: f64 = 0x1.4d98f4f139f59p-2 // bits 0x3fd4d98f4f139f59
+const LG_S3: f64 = 0x1.2bb9cbee5f2f7p-3 // bits 0x3fc2bb9cbee5f2f7
+const LG_S4: f64 = 0x1.b481c7e939961p-6 // bits 0x3f9b481c7e939961
+const LG_S5: f64 = 0x1.e26b67368f239p-10 // bits 0x3f5e26b67368f239
+const LG_S6: f64 = 0x1.0bfecdd17e945p-15 // bits 0x3f00bfecdd17e945
+const LG_R1: f64 = 0x1.645a762c4ab74p+0 // bits 0x3ff645a762c4ab74
+const LG_R2: f64 = 0x1.71a1893d3dcdcp-1 // bits 0x3fe71a1893d3dcdc
+const LG_R3: f64 = 0x1.601edccfbdf27p-3 // bits 0x3fc601edccfbdf27
+const LG_R4: f64 = 0x1.317ea742ed475p-6 // bits 0x3f9317ea742ed475
+const LG_R5: f64 = 0x1.97ddaca41a95bp-11 // bits 0x3f497ddaca41a95b
+const LG_R6: f64 = 0x1.ebaf7a5b3814p-18 // bits 0x3edebaf7a5b38140
+const LG_W0: f64 = 0x1.acfe390c97d69p-2 // bits 0x3fdacfe390c97d69
+const LG_W1: f64 = 0x1.555555555553bp-4 // bits 0x3fb555555555553b
+const LG_W2: f64 = -0x1.6c16c16b02e5cp-9 // bits 0xbf66c16c16b02e5c
+const LG_W3: f64 = 0x1.a019f98cf38b6p-11 // bits 0x3f4a019f98cf38b6
+const LG_W4: f64 = -0x1.380cb8c0fe741p-11 // bits 0xbf4380cb8c0fe741
+const LG_W5: f64 = 0x1.b67ba4cdad5d1p-11 // bits 0x3f4b67ba4cdad5d1
+const LG_W6: f64 = -0x1.ab89d0b9e43e4p-10 // bits 0xbf5ab89d0b9e43e4
+
+// sin(PI*x) assuming x > 2^-100; if sin(PI*x) == 0 the sign is
+// arbitrary (upstream sin_pi). After the reduction x is in
+// [0, 2), so the truncating cast sees [0, 8).
+fn sin_pi(x_in: f64): f64 {
+    var x = 2.0 * (x_in * 0.5 - rounding.floor(x_in * 0.5))
+    var n = i32(x * 4.0)
+    n = (n + 1) / 2
+    x = x - f64(n) * 0.5
+    x = x * LG_PI
+    if n == 1 { return kernels.k_cos(x, 0.0) }
+    if n == 2 { return kernels.k_sin(-x, 0.0, 0) }
+    if n == 3 { return -kernels.k_cos(x, 0.0) }
+    return kernels.k_sin(x, 0.0, 0)
+}
+
+/// Natural log of |gamma(x)| and the sign of gamma(x), as
+/// `[value, sign]` with sign +1 or -1. There is no signgam
+/// global. lgamma_r(1) = lgamma_r(2) = [0, 1]; poles at 0 and
+/// the negative integers give +inf; lgamma_r(+-inf) = +inf
+/// (upstream keeps the C99 behaviour for -inf); NaN gives NaN.
+pub fn lgamma_r(x_in: f64): [f64, i32] {
+    var x = x_in
+    const u = bits64(x)
+    var signgam: i32 = 1
+    const sign = u >> 63 != 0
+    const ix: u32 = u32(u >> 32) & 0x7fffffff
+    if ix >= 0x7ff00000 { return [x * x, signgam] }
+    if ix < 0x3ff - 70 << 20 {
+        // |x| < 2**-70, return -log(|x|)
+        if sign {
+            x = -x
+            signgam = -1
+        }
+        return [-log_mod.log(x), signgam]
+    }
+    var nadj: f64 = 0.0
+    if sign {
+        x = -x
+        var t = sin_pi(x)
+        if t == 0.0 {
+            // Negative integer pole.
+            return [1.0 / (x - x), signgam]
+        }
+        if t > 0.0 { signgam = -1 } else { t = -t }
+        nadj = log_mod.log(LG_PI / (t * x))
+    }
+    var r: f64 = 0.0
+    if (ix == 0x3ff00000 || ix == 0x40000000) && u & 0xffffffff == 0 {
+        // Purge off 1 and 2.
+        r = 0.0
+    } else if ix < 0x40000000 {
+        // x < 2.0
+        var y: f64 = 0.0
+        var i: i32 = 0
+        if ix <= 0x3feccccc {
+            // lgamma(x) = lgamma(x+1) - log(x)
+            r = -log_mod.log(x)
+            if ix >= 0x3fe76944 {
+                y = 1.0 - x
+                i = 0
+            } else if ix >= 0x3fcda661 {
+                y = x - (LG_TC - 1.0)
+                i = 1
+            } else {
+                y = x
+                i = 2
+            }
+        } else {
+            r = 0.0
+            if ix >= 0x3ffbb4c3 {
+                // [1.7316, 2]
+                y = 2.0 - x
+                i = 0
+            } else if ix >= 0x3ff3b4c4 {
+                // [1.23, 1.73]
+                y = x - LG_TC
+                i = 1
+            } else {
+                y = x - 1.0
+                i = 2
+            }
+        }
+        if i == 0 {
+            const z = y * y
+            const p1 = LG_A0 + z * (LG_A2 + z * (LG_A4 + z * (LG_A6 + z * (LG_A8 + z * LG_A10))))
+            const p2 = z *
+                (LG_A1 + z * (LG_A3 + z * (LG_A5 + z * (LG_A7 + z * (LG_A9 + z * LG_A11)))))
+            const p = y * p1 + p2
+            r = r + (p - 0.5 * y)
+        } else if i == 1 {
+            const z = y * y
+            const w = z * y
+            const p1 = LG_T0 + w * (LG_T3 + w * (LG_T6 + w * (LG_T9 + w * LG_T12)))
+            const p2 = LG_T1 + w * (LG_T4 + w * (LG_T7 + w * (LG_T10 + w * LG_T13)))
+            const p3 = LG_T2 + w * (LG_T5 + w * (LG_T8 + w * (LG_T11 + w * LG_T14)))
+            const p = z * p1 - (LG_TT - w * (p2 + y * p3))
+            r = r + (LG_TF + p)
+        } else {
+            const p1 = y *
+                (LG_U0 + y * (LG_U1 + y * (LG_U2 + y * (LG_U3 + y * (LG_U4 + y * LG_U5)))))
+            const p2 = 1.0 + y * (LG_V1 + y * (LG_V2 + y * (LG_V3 + y * (LG_V4 + y * LG_V5))))
+            r = r + (-0.5 * y + p1 / p2)
+        }
+    } else if ix < 0x40200000 {
+        // x < 8.0; x is in [2, 8) so the cast truncates safely.
+        const i = i32(x)
+        const y = x - f64(i)
+        const p = y *
+            (LG_S0 +
+                y * (LG_S1 + y * (LG_S2 + y * (LG_S3 + y * (LG_S4 + y * (LG_S5 + y * LG_S6))))))
+        const q = 1.0 +
+            y * (LG_R1 + y * (LG_R2 + y * (LG_R3 + y * (LG_R4 + y * (LG_R5 + y * LG_R6)))))
+        r = 0.5 * y + p / q
+        var z: f64 = 1.0
+        // lgamma(1+s) = log(s) + lgamma(s)
+        if i >= 7 { z = z * (y + 6.0) }
+        if i >= 6 { z = z * (y + 5.0) }
+        if i >= 5 { z = z * (y + 4.0) }
+        if i >= 4 { z = z * (y + 3.0) }
+        if i >= 3 {
+            z = z * (y + 2.0)
+            r = r + log_mod.log(z)
+        }
+    } else if ix < 0x43900000 {
+        // 8.0 <= x < 2**58
+        const t = log_mod.log(x)
+        const z = 1.0 / x
+        const y = z * z
+        const w = LG_W0 +
+            z * (LG_W1 + y * (LG_W2 + y * (LG_W3 + y * (LG_W4 + y * (LG_W5 + y * LG_W6)))))
+        r = (x - 0.5) * (t - 1.0) + w
+    } else {
+        // 2**58 <= x
+        r = x * (log_mod.log(x) - 1.0)
+    }
+    if sign { r = nadj - r }
+    return [r, signgam]
+}
+
+/// Natural log of |gamma(x)| (upstream math/lgamma.rs, the
+/// first element of lgamma_r).
+pub fn lgamma(x: f64): f64 {
+    return lgamma_r(x).0
+}
+
+// ----------------------------------------------------------------
+// lgamma_r (f32), upstream math/lgammaf_r.rs: same method,
+// f32 coefficients and thresholds. The sin_pi helper works in
+// f64 and returns f32, as upstream.
+// ----------------------------------------------------------------
+
+const LGF_PI: f32 = f32(0x1.921fb6p+1) // bits 0x40490fdb
+const LGF_A0: f32 = f32(0x1.3c467ep-4) // bits 0x3d9e233f
+const LGF_A1: f32 = f32(0x1.4a34ccp-2) // bits 0x3ea51a66
+const LGF_A2: f32 = f32(0x1.13e002p-4) // bits 0x3d89f001
+const LGF_A3: f32 = f32(0x1.51322ap-6) // bits 0x3ca89915
+const LGF_A4: f32 = f32(0x1.e404fcp-8) // bits 0x3bf2027e
+const LGF_A5: f32 = f32(0x1.7add8cp-9) // bits 0x3b3d6ec6
+const LGF_A6: f32 = f32(0x1.38a942p-10) // bits 0x3a9c54a1
+const LGF_A7: f32 = f32(0x1.0b6c68p-11) // bits 0x3a05b634
+const LGF_A8: f32 = f32(0x1.cf2ecep-13) // bits 0x39679767
+const LGF_A9: f32 = f32(0x1.c5088ap-14) // bits 0x38e28445
+const LGF_A10: f32 = f32(0x1.a70744p-16) // bits 0x37d383a2
+const LGF_A11: f32 = f32(0x1.7858eap-15) // bits 0x383c2c75
+const LGF_TC: f32 = f32(0x1.762d86p+0) // bits 0x3fbb16c3
+const LGF_TF: f32 = f32(-0x1.f19b9ap-4) // bits 0xbdf8cdcd
+const LGF_TT: f32 = f32(0x1.cc38a4p-28) // bits 0x31e61c52
+const LGF_T0: f32 = f32(0x1.ef72bcp-2) // bits 0x3ef7b95e
+const LGF_T1: f32 = f32(-0x1.2e4278p-3) // bits 0xbe17213c
+const LGF_T2: f32 = f32(0x1.08b42ap-4) // bits 0x3d845a15
+const LGF_T3: f32 = f32(-0x1.0c9a8ep-5) // bits 0xbd064d47
+const LGF_T4: f32 = f32(0x1.266e7ap-6) // bits 0x3c93373d
+const LGF_T5: f32 = f32(-0x1.51f9fcp-7) // bits 0xbc28fcfe
+const LGF_T6: f32 = f32(0x1.8fce0ep-8) // bits 0x3bc7e707
+const LGF_T7: f32 = f32(-0x1.e2effcp-9) // bits 0xbb7177fe
+const LGF_T8: f32 = f32(0x1.282d32p-9) // bits 0x3b141699
+const LGF_T9: f32 = f32(-0x1.6fe8ecp-10) // bits 0xbab7f476
+const LGF_T10: f32 = f32(0x1.cdf0cep-11) // bits 0x3a66f867
+const LGF_T11: f32 = f32(-0x1.1a610ap-11) // bits 0xba0d3085
+const LGF_T12: f32 = f32(0x1.4af6d6p-12) // bits 0x39a57b6b
+const LGF_T13: f32 = f32(-0x1.47f24ep-12) // bits 0xb9a3f927
+const LGF_T14: f32 = f32(0x1.5fd3eep-12) // bits 0x39afe9f7
+const LGF_U0: f32 = f32(-0x1.3c467ep-4) // bits 0xbd9e233f
+const LGF_U1: f32 = f32(0x1.4401e8p-1) // bits 0x3f2200f4
+const LGF_U2: f32 = f32(0x1.7475cep+0) // bits 0x3fba3ae7
+const LGF_U3: f32 = f32(0x1.f49764p-1) // bits 0x3f7a4bb2
+const LGF_U4: f32 = f32(0x1.d4eafp-3) // bits 0x3e6a7578
+const LGF_U5: f32 = f32(0x1.b678bcp-7) // bits 0x3c5b3c5e
+const LGF_V1: f32 = f32(0x1.3a5d7cp+1) // bits 0x401d2ebe
+const LGF_V2: f32 = f32(0x1.10725ap+1) // bits 0x4008392d
+const LGF_V3: f32 = f32(0x1.89dfbep-1) // bits 0x3f44efdf
+const LGF_V4: f32 = f32(0x1.aae55ep-4) // bits 0x3dd572af
+const LGF_V5: f32 = f32(0x1.a5abb6p-9) // bits 0x3b52d5db
+const LGF_S0: f32 = f32(-0x1.3c467ep-4) // bits 0xbd9e233f
+const LGF_S1: f32 = f32(0x1.b848b4p-3) // bits 0x3e5c245a
+const LGF_S2: f32 = f32(0x1.4d98f4p-2) // bits 0x3ea6cc7a
+const LGF_S3: f32 = f32(0x1.2bb9ccp-3) // bits 0x3e15dce6
+const LGF_S4: f32 = f32(0x1.b481c8p-6) // bits 0x3cda40e4
+const LGF_S5: f32 = f32(0x1.e26b68p-10) // bits 0x3af135b4
+const LGF_S6: f32 = f32(0x1.0bfecep-15) // bits 0x3805ff67
+const LGF_R1: f32 = f32(0x1.645a76p+0) // bits 0x3fb22d3b
+const LGF_R2: f32 = f32(0x1.71a18ap-1) // bits 0x3f38d0c5
+const LGF_R3: f32 = f32(0x1.601edcp-3) // bits 0x3e300f6e
+const LGF_R4: f32 = f32(0x1.317ea8p-6) // bits 0x3c98bf54
+const LGF_R5: f32 = f32(0x1.97ddacp-11) // bits 0x3a4beed6
+const LGF_R6: f32 = f32(0x1.ebaf7ap-18) // bits 0x36f5d7bd
+const LGF_W0: f32 = f32(0x1.acfe3ap-2) // bits 0x3ed67f1d
+const LGF_W1: f32 = f32(0x1.555556p-4) // bits 0x3daaaaab
+const LGF_W2: f32 = f32(-0x1.6c16c2p-9) // bits 0xbb360b61
+const LGF_W3: f32 = f32(0x1.a019fap-11) // bits 0x3a500cfd
+const LGF_W4: f32 = f32(-0x1.380cb8p-11) // bits 0xba1c065c
+const LGF_W5: f32 = f32(0x1.b67ba4p-11) // bits 0x3a5b3dd2
+const LGF_W6: f32 = f32(-0x1.ab89dp-10) // bits 0xbad5c4e8
+
+fn sin_pi_f32(x_in: f32): f32 {
+    const x = f32(2.0) * (x_in * f32(0.5) - rounding.floor_f32(x_in * f32(0.5)))
+    var n = i32(x * f32(4.0))
+    n = (n + 1) / 2
+    var y = f64(x) - f64(n) * 0.5
+    y = y * 3.14159265358979323846
+    if n == 1 { return kernels.k_cosf(y) }
+    if n == 2 { return kernels.k_sinf(-y) }
+    if n == 3 { return -kernels.k_cosf(y) }
+    return kernels.k_sinf(y)
+}
+
+/// Natural log of |gamma(x)| and the sign of gamma(x) (f32),
+/// as `[value, sign]`.
+pub fn lgamma_r_f32(x_in: f32): [f32, i32] {
+    var x = x_in
+    const u = bits32(x)
+    var signgam: i32 = 1
+    const sign = u >> 31 != 0
+    const ix: u32 = u & 0x7fffffff
+    if ix >= 0x7f800000 { return [x * x, signgam] }
+    if ix < 0x35000000 {
+        // |x| < 2**-21, return -log(|x|)
+        if sign {
+            signgam = -1
+            x = -x
+        }
+        return [-log_mod.log_f32(x), signgam]
+    }
+    var nadj: f32 = f32(0.0)
+    if sign {
+        x = -x
+        var t = sin_pi_f32(x)
+        if t == f32(0.0) {
+            // Negative integer pole.
+            return [f32(1.0) / (x - x), signgam]
+        }
+        if t > f32(0.0) { signgam = -1 } else { t = -t }
+        nadj = log_mod.log_f32(LGF_PI / (t * x))
+    }
+    var r: f32 = f32(0.0)
+    if ix == 0x3f800000 || ix == 0x40000000 {
+        // Purge off 1 and 2.
+        r = f32(0.0)
+    } else if ix < 0x40000000 {
+        // x < 2.0
+        var y: f32 = f32(0.0)
+        var i: i32 = 0
+        if ix <= 0x3f666666 {
+            // lgamma(x) = lgamma(x+1) - log(x)
+            r = -log_mod.log_f32(x)
+            if ix >= 0x3f3b4a20 {
+                y = f32(1.0) - x
+                i = 0
+            } else if ix >= 0x3e6d3308 {
+                y = x - (LGF_TC - f32(1.0))
+                i = 1
+            } else {
+                y = x
+                i = 2
+            }
+        } else {
+            r = f32(0.0)
+            if ix >= 0x3fdda618 {
+                // [1.7316, 2]
+                y = f32(2.0) - x
+                i = 0
+            } else if ix >= 0x3f9da620 {
+                // [1.23, 1.73]
+                y = x - LGF_TC
+                i = 1
+            } else {
+                y = x - f32(1.0)
+                i = 2
+            }
+        }
+        if i == 0 {
+            const z = y * y
+            const p1 = LGF_A0 +
+                z * (LGF_A2 + z * (LGF_A4 + z * (LGF_A6 + z * (LGF_A8 + z * LGF_A10))))
+            const p2 = z *
+                (LGF_A1 + z * (LGF_A3 + z * (LGF_A5 + z * (LGF_A7 + z * (LGF_A9 + z * LGF_A11)))))
+            const p = y * p1 + p2
+            r = r + (p - f32(0.5) * y)
+        } else if i == 1 {
+            const z = y * y
+            const w = z * y
+            const p1 = LGF_T0 + w * (LGF_T3 + w * (LGF_T6 + w * (LGF_T9 + w * LGF_T12)))
+            const p2 = LGF_T1 + w * (LGF_T4 + w * (LGF_T7 + w * (LGF_T10 + w * LGF_T13)))
+            const p3 = LGF_T2 + w * (LGF_T5 + w * (LGF_T8 + w * (LGF_T11 + w * LGF_T14)))
+            const p = z * p1 - (LGF_TT - w * (p2 + y * p3))
+            r = r + (LGF_TF + p)
+        } else {
+            const p1 = y *
+                (LGF_U0 + y * (LGF_U1 + y * (LGF_U2 + y * (LGF_U3 + y * (LGF_U4 + y * LGF_U5)))))
+            const p2 = f32(1.0) +
+                y * (LGF_V1 + y * (LGF_V2 + y * (LGF_V3 + y * (LGF_V4 + y * LGF_V5))))
+            r = r + (-f32(0.5) * y + p1 / p2)
+        }
+    } else if ix < 0x41000000 {
+        // x < 8.0; x is in [2, 8) so the cast truncates safely.
+        const i = i32(x)
+        const y = x - f32(i)
+        const p = y *
+            (LGF_S0 +
+                y *
+                    (LGF_S1 +
+                        y * (LGF_S2 + y * (LGF_S3 + y * (LGF_S4 + y * (LGF_S5 + y * LGF_S6))))))
+        const q = f32(1.0) +
+            y * (LGF_R1 + y * (LGF_R2 + y * (LGF_R3 + y * (LGF_R4 + y * (LGF_R5 + y * LGF_R6)))))
+        r = f32(0.5) * y + p / q
+        var z: f32 = f32(1.0)
+        // lgamma(1+s) = log(s) + lgamma(s)
+        if i >= 7 { z = z * (y + f32(6.0)) }
+        if i >= 6 { z = z * (y + f32(5.0)) }
+        if i >= 5 { z = z * (y + f32(4.0)) }
+        if i >= 4 { z = z * (y + f32(3.0)) }
+        if i >= 3 {
+            z = z * (y + f32(2.0))
+            r = r + log_mod.log_f32(z)
+        }
+    } else if ix < 0x5c800000 {
+        // 8.0 <= x < 2**58
+        const t = log_mod.log_f32(x)
+        const z = f32(1.0) / x
+        const y = z * z
+        const w = LGF_W0 +
+            z * (LGF_W1 + y * (LGF_W2 + y * (LGF_W3 + y * (LGF_W4 + y * (LGF_W5 + y * LGF_W6)))))
+        r = (x - f32(0.5)) * (t - f32(1.0)) + w
+    } else {
+        // 2**58 <= x
+        r = x * (log_mod.log_f32(x) - f32(1.0))
+    }
+    if sign { r = nadj - r }
+    return [r, signgam]
+}
+
+/// Natural log of |gamma(x)| (f32; upstream math/lgammaf.rs).
+pub fn lgamma_f32(x: f32): f32 {
+    return lgamma_r_f32(x).0
+}
+
+test "erf erfc" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    // erf f64: exact bits, checked against a high-precision
+    // oracle (within 1 ulp everywhere here).
+    assert(bits64(erf(0.0)) == 0, "erf zero")
+    assert(bits64(erf(-0.0)) == 0x8000000000000000, "erf -0")
+    assert(bits64(erf(0.5)) == 0x3fe0a7ef5c18edd2, "erf 0.5")
+    assert(bits64(erf(1.0)) == 0x3feaf767a741088b, "erf 1")
+    assert(bits64(erf(-1.0)) == 0xbfeaf767a741088b, "erf -1")
+    assert(bits64(erf(2.0)) == 0x3fefd9ae142795e3, "erf 2")
+    assert(bits64(erf(0.84375)) == 0x3fe88d1cd474a2e0, "erf boundary 0.84375")
+    assert(bits64(erf(1.25)) == 0x3fed8865d98abe00, "erf boundary 1.25")
+    assert(bits64(erf(0.1)) == 0x3fbcca5ea24fb334, "erf 0.1")
+    assert(erf(6.0) == 1.0 && erf(-6.0) == -1.0, "erf saturates")
+    assert(erf(inf) == 1.0 && erf(-inf) == -1.0, "erf inf")
+    assert(erf(nan) != erf(nan), "erf nan")
+    assert(bits64(erf(1e-300)) == 0x1a82e6d98711d3a, "erf tiny")
+    assert(bits64(erf(from_bits64(1))) == 1, "erf min subnormal")
+    // erfc f64.
+    assert(erfc(0.0) == 1.0 && erfc(-0.0) == 1.0, "erfc zero")
+    assert(bits64(erfc(0.5)) == 0x3fdeb02147ce245c, "erfc 0.5")
+    assert(bits64(erfc(1.0)) == 0x3fc4226162fbddd5, "erfc 1")
+    assert(bits64(erfc(-1.0)) == 0x3ffd7bb3d3a08445, "erfc -1")
+    assert(bits64(erfc(2.0)) == 0x3f7328f5ec350e67, "erfc 2")
+    assert(bits64(erfc(3.5)) == 0x3ea8ef2a9a18d857, "erfc 3.5")
+    assert(bits64(erfc(10.0)) == 0x36a7d8a7f2a8a2d0, "erfc 10")
+    assert(bits64(erfc(27.0)) == 0x19e0f, "erfc 27 subnormal")
+    assert(erfc(28.0) == 0.0 && erfc(100.0) == 0.0, "erfc underflow")
+    assert(erfc(-10.0) == 2.0 && erfc(-28.0) == 2.0, "erfc negative large")
+    assert(erfc(inf) == 0.0 && erfc(-inf) == 2.0, "erfc inf")
+    assert(erfc(nan) != erfc(nan), "erfc nan")
+    assert(erfc(1e-300) == 1.0, "erfc tiny")
+    // f32 forms.
+    assert(bits32(erf_f32(f32(0.0))) == 0, "erf f32 zero")
+    assert(bits32(erf_f32(f32(-0.0))) == 0x80000000, "erf f32 -0")
+    assert(bits32(erf_f32(f32(0.5))) == 0x3f053f7b, "erf f32 0.5")
+    assert(bits32(erf_f32(f32(1.0))) == 0x3f57bb3d, "erf f32 1")
+    assert(bits32(erf_f32(f32(2.0))) == 0x3f7ecd71, "erf f32 2")
+    assert(erf_f32(f32(inf)) == f32(1.0) && erf_f32(f32(-inf)) == f32(-1.0), "erf f32 inf")
+    assert(erf_f32(f32(nan)) != erf_f32(f32(nan)), "erf f32 nan")
+    assert(bits32(erfc_f32(f32(0.5))) == 0x3ef5810a, "erfc f32 0.5")
+    assert(bits32(erfc_f32(f32(1.0))) == 0x3e21130b, "erfc f32 1")
+    assert(bits32(erfc_f32(f32(2.0))) == 0x3b9947b0, "erfc f32 2")
+    assert(bits32(erfc_f32(f32(10.0))) == 2, "erfc f32 10 subnormal")
+    assert(erfc_f32(f32(28.0)) == f32(0.0), "erfc f32 underflow")
+    assert(erfc_f32(f32(-10.0)) == f32(2.0), "erfc f32 negative large")
+    assert(erfc_f32(f32(inf)) == f32(0.0) && erfc_f32(f32(-inf)) == f32(2.0), "erfc f32 inf")
+    assert(erfc_f32(f32(nan)) != erfc_f32(f32(nan)), "erfc f32 nan")
+}
+
+test "tgamma lgamma" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    // tgamma f64: exact bits, checked against a high-precision
+    // oracle (within 2 ulp everywhere here).
+    assert(tgamma(0.0) == inf && tgamma(-0.0) == -inf, "tgamma zero pole")
+    assert(bits64(tgamma(0.5)) == 0x3ffc5bf891b4ef6a, "tgamma 0.5 sqrt pi")
+    assert(tgamma(1.0) == 1.0 && tgamma(2.0) == 1.0, "tgamma 1 2")
+    assert(bits64(tgamma(1.5)) == 0x3fec5bf891b4ef6d, "tgamma 1.5")
+    assert(tgamma(3.0) == 2.0 && tgamma(5.0) == 24.0, "tgamma factorials")
+    assert(tgamma(10.0) == 362880.0, "tgamma 10")
+    assert(bits64(tgamma(23.0)) == 0x444e77526159f06c, "tgamma 23 table end")
+    assert(bits64(tgamma(24.0)) == 0x4495e5c335f8a4cd, "tgamma 24")
+    assert(bits64(tgamma(100.0)) == 0x605166c698cf183b, "tgamma 100")
+    assert(bits64(tgamma(171.6)) == 0x7fec3adadc5107b0, "tgamma near overflow finite")
+    assert(tgamma(172.0) == inf && tgamma(1000.0) == inf, "tgamma overflow")
+    assert(bits64(tgamma(-0.5)) == 0xc00c5bf891b4ef6b, "tgamma -0.5")
+    assert(tgamma(-1.0) != tgamma(-1.0), "tgamma -1 pole nan")
+    assert(tgamma(-2.0) != tgamma(-2.0), "tgamma -2 pole nan")
+    assert(bits64(tgamma(-1.5)) == 0x4002e7fb0bcdf4f0, "tgamma -1.5")
+    assert(bits64(tgamma(-2.5)) == 0xbfee3ff812e32182, "tgamma -2.5")
+    assert(bits64(tgamma(-10.5)) == 0xbe91b7b1db2e47f2, "tgamma -10.5")
+    assert(bits64(tgamma(-183.5)) == 0, "tgamma underflow +0")
+    assert(bits64(tgamma(-184.5)) == 0x8000000000000000, "tgamma underflow -0")
+    assert(tgamma(inf) == inf, "tgamma inf")
+    assert(tgamma(-inf) != tgamma(-inf), "tgamma -inf nan")
+    assert(tgamma(nan) != tgamma(nan), "tgamma nan")
+    assert(bits64(tgamma(1e-300)) == 0x7e37e43c8800759b, "tgamma tiny 1/x")
+    // lgamma / lgamma_r f64.
+    assert(lgamma(0.0) == inf && lgamma(-0.0) == inf, "lgamma zero pole")
+    assert(lgamma(1.0) == 0.0 && lgamma(2.0) == 0.0, "lgamma 1 2")
+    assert(bits64(lgamma(0.5)) == 0x3fe250d048e7a1bd, "lgamma 0.5")
+    assert(bits64(lgamma(10.0)) == 0x40299a8921a7f7d0, "lgamma 10")
+    assert(bits64(lgamma(100.0)) == 0x40767225b4879463, "lgamma 100")
+    assert(lgamma(-1.0) == inf && lgamma(-2.0) == inf, "lgamma negative poles")
+    assert(lgamma(inf) == inf && lgamma(-inf) == inf, "lgamma inf")
+    assert(lgamma(nan) != lgamma(nan), "lgamma nan")
+    assert(lgamma_r(0.5).1 == 1 && lgamma_r(10.0).1 == 1, "lgamma_r sign positive")
+    assert(lgamma_r(-0.5).1 == -1, "lgamma_r sign -0.5")
+    assert(lgamma_r(-1.5).1 == 1, "lgamma_r sign -1.5")
+    assert(lgamma_r(-2.5).1 == -1, "lgamma_r sign -2.5")
+    assert(lgamma_r(-10.5).1 == -1, "lgamma_r sign -10.5")
+    assert(lgamma_r(-0.0).1 == -1 && lgamma_r(0.0).1 == 1, "lgamma_r sign zero")
+    assert(bits64(lgamma_r(-2.5).0) == 0xbfaccbf9f5ed0f20, "lgamma_r -2.5 value")
+    assert(lgamma_r(3.5).0 == lgamma(3.5), "lgamma is lgamma_r first")
+    // f32 forms.
+    assert(
+        tgamma_f32(f32(0.0)) == f32(inf) && tgamma_f32(f32(-0.0)) == f32(-inf),
+        "tgamma f32 zero",
+    )
+    assert(bits32(tgamma_f32(f32(0.5))) == 0x3fe2dfc5, "tgamma f32 0.5")
+    assert(tgamma_f32(f32(5.0)) == f32(24.0), "tgamma f32 5")
+    assert(tgamma_f32(f32(100.0)) == f32(inf), "tgamma f32 overflow")
+    assert(tgamma_f32(f32(-1.0)) != tgamma_f32(f32(-1.0)), "tgamma f32 pole")
+    assert(bits32(tgamma_f32(f32(-100.5))) == 0x80000000, "tgamma f32 underflow -0")
+    assert(tgamma_f32(f32(nan)) != tgamma_f32(f32(nan)), "tgamma f32 nan")
+    assert(lgamma_f32(f32(1.0)) == f32(0.0) && lgamma_f32(f32(2.0)) == f32(0.0), "lgamma f32 1 2")
+    assert(bits32(lgamma_f32(f32(0.5))) == 0x3f128682, "lgamma f32 0.5")
+    assert(bits32(lgamma_f32(f32(10.0))) == 0x414cd449, "lgamma f32 10")
+    assert(lgamma_f32(f32(-1.0)) == f32(inf), "lgamma f32 pole")
+    assert(lgamma_f32(f32(-inf)) == f32(inf), "lgamma f32 -inf")
+    assert(lgamma_r_f32(f32(-0.5)).1 == -1, "lgamma_r f32 sign -0.5")
+    assert(lgamma_r_f32(f32(-1.5)).1 == 1, "lgamma_r f32 sign -1.5")
+    assert(lgamma_r_f32(f32(-2.5)).1 == -1, "lgamma_r f32 sign -2.5")
+    assert(lgamma_r_f32(f32(3.5)).0 == lgamma_f32(f32(3.5)), "lgamma f32 is lgamma_r f32 first")
+}
+
+/// Upstream `get_high_word`: the top 32 bits of an f64.
+fn high_word(x: f64): u32 {
+    return u32(bits64(x) >> 32)
+}
+
+/// Upstream `get_low_word`: the bottom 32 bits of an f64.
+fn low_word(x: f64): u32 {
+    return u32(bits64(x) & 0xffffffff)
+}
+
+// ----------------------------------------------------------------
+// j0, y0 (f64): upstream math/j0.rs
+// ----------------------------------------------------------------
+
+const J0_PR8: [6]f64 = [
+    0x0.0p+0,
+    -0x1.1fffffffffd32p-4,
+    -0x1.029d0b44fa779p+3,
+    -0x1.011027b19e863p+8,
+    -0x1.36a6ecd4dcafcp+11,
+    -0x1.4850b36cc643dp+12,
+]
+const J0_PS8: [5]f64 = [
+    0x1.d223307a96751p+6,
+    0x1.df37d50596938p+11,
+    0x1.3d2bb6eb6b05fp+15,
+    0x1.c810f8f9fa9bdp+16,
+    0x1.741774f2c49dcp+15,
+]
+const J0_PR5: [6]f64 = [
+    -0x1.918b147e495ccp-37,
+    -0x1.1ffffe69afbc6p-4,
+    -0x1.0a370f90c6bbfp+2,
+    -0x1.0eb2f5a7d1783p+6,
+    -0x1.4b3b36742cc63p+8,
+    -0x1.5a6ef28a38bd7p+8,
+]
+const J0_PS5: [5]f64 = [
+    0x1.e60810c98c5dep+5,
+    0x1.06d025c7e2864p+10,
+    0x1.75af88fbe1d6p+12,
+    0x1.2ccb8fa76fa38p+13,
+    0x1.2cc1dc70be864p+11,
+]
+const J0_PR3: [6]f64 = [
+    -0x1.5e1036fe1aa86p-29,
+    -0x1.1fff6f7c0e24bp-4,
+    -0x1.345b2aea48074p+1,
+    -0x1.5f74a4cb94e14p+4,
+    -0x1.d0a22420a1a45p+5,
+    -0x1.f72aca892d80fp+4,
+]
+const J0_PS3: [5]f64 = [
+    0x1.1ed9284077dd3p+5,
+    0x1.69839464a7c0ep+8,
+    0x1.2a66e6d1061d6p+10,
+    0x1.19ffcb8c39b7ep+10,
+    0x1.5b296fc379081p+7,
+]
+const J0_PR2: [6]f64 = [
+    -0x1.7d316e927026dp-24,
+    -0x1.1ff62495e1e42p-4,
+    -0x1.736398a24a843p+0,
+    -0x1.e8af3edafa7f3p+2,
+    -0x1.662e6c5246303p+3,
+    -0x1.9de81af8fe70fp+1,
+]
+const J0_PS2: [5]f64 = [
+    0x1.63865908b5959p+4,
+    0x1.1069e0ee8878fp+7,
+    0x1.0e78642ea079bp+8,
+    0x1.33c033ab6faffp+7,
+    0x1.d50b344391809p+3,
+]
+const J0_QR8: [6]f64 = [
+    0x0.0p+0,
+    0x1.2bffffffffe2cp-4,
+    0x1.789525bb334d6p+3,
+    0x1.16d6315301825p+9,
+    0x1.14d993e18f46dp+13,
+    0x1.212d40e901566p+15,
+]
+const J0_QS8: [6]f64 = [
+    0x1.478d5365b39bcp+7,
+    0x1.fa2584e6b0563p+12,
+    0x1.1665254d38c3fp+17,
+    0x1.883da83a52b43p+19,
+    0x1.9a66b28de0b3dp+19,
+    -0x1.4fd6d2c9530c5p+18,
+]
+const J0_QR5: [6]f64 = [
+    0x1.43d8f29cc8cd9p-36,
+    0x1.2bfffd172b04cp-4,
+    0x1.757b0b9953dd3p+2,
+    0x1.0e3920a8788e9p+7,
+    0x1.00cf99dc8c481p+10,
+    0x1.f17e953c6e3a6p+10,
+]
+const J0_QS5: [6]f64 = [
+    0x1.4b1b3fb5e1543p+6,
+    0x1.03ba0da21c0cep+11,
+    0x1.267d27b591e6dp+14,
+    0x1.bb5e397e02372p+15,
+    0x1.191181f7a54ap+15,
+    -0x1.4ea57bedbc609p+12,
+]
+const J0_QR3: [6]f64 = [
+    0x1.2cd036adecb82p-28,
+    0x1.2bfee0e8d0842p-4,
+    0x1.ac0fc61149cf5p+1,
+    0x1.54f98962daeddp+5,
+    0x1.559dbe25efd1fp+7,
+    0x1.4d77c81fa21ep+7,
+]
+const J0_QS3: [6]f64 = [
+    0x1.86122bfe343a6p+5,
+    0x1.62d8386544eb3p+9,
+    0x1.cf04be44dfc63p+11,
+    0x1.93c6cd7c76a28p+12,
+    0x1.3a8aad94fb1cp+11,
+    -0x1.2a7eb201cf40fp+7,
+]
+const J0_QR2: [6]f64 = [
+    0x1.4313b54f76bdbp-23,
+    0x1.2bec53e883e34p-4,
+    0x1.ff897e727779cp+0,
+    0x1.cfdbfaaf96fe5p+3,
+    0x1.faa8e29fbdc4ap+4,
+    0x1.040b171814bb4p+4,
+]
+const J0_QS2: [6]f64 = [
+    0x1.e5d96f7c07aedp+4,
+    0x1.0d591e4d14b4p+8,
+    0x1.a664522b3bf22p+9,
+    0x1.b977c9c5cc214p+9,
+    0x1.a95530e001365p+7,
+    -0x1.53e6af8b32931p+2,
+]
+const J0_INVSQRTPI: f64 = 0x1.20dd750429b6dp-1
+const J0_TPI: f64 = 0x1.45f306dc9c883p-1
+const J0_R02: f64 = 0x1.ffffffffffffdp-7
+const J0_R03: f64 = -0x1.8e6a5b61ac6e9p-13
+const J0_R04: f64 = 0x1.eb1d10c503919p-20
+const J0_R05: f64 = -0x1.3d5e773d63fcep-28
+const J0_S01: f64 = 0x1.ffce882c8c2a4p-7
+const J0_S02: f64 = 0x1.ea6d2dd57dbf4p-14
+const J0_S03: f64 = 0x1.13b54ce84d5a9p-21
+const J0_S04: f64 = 0x1.408bcf4745d8fp-30
+const J0_U00: f64 = -0x1.2e4d699cbd01fp-4
+const J0_U01: f64 = 0x1.69d019de9e3fcp-3
+const J0_U02: f64 = -0x1.c4ce8b16cfa97p-7
+const J0_U03: f64 = 0x1.6c54d20b29b6bp-12
+const J0_U04: f64 = -0x1.ffea773d25cadp-19
+const J0_U05: f64 = 0x1.500573b4eabd4p-26
+const J0_U06: f64 = -0x1.5e43d693fb3c8p-35
+const J0_V01: f64 = 0x1.a127091c9c71ap-7
+const J0_V02: f64 = 0x1.3ecbbf578c6c1p-14
+const J0_V03: f64 = 0x1.1642d7ff202fdp-22
+const J0_V04: f64 = 0x1.e50183bd6d9efp-32
+
+/// Common |x| >= 2 path for j0 and y0, upstream `common`.
+/// j0(x) = sqrt(2/(pi*x)) * (p0(x)*cos(x-pi/4) - q0(x)*sin(x-pi/4))
+/// y0(x) = sqrt(2/(pi*x)) * (p0(x)*sin(x-pi/4) + q0(x)*cos(x-pi/4))
+/// with sin(x-pi/4) = (sin(x) - cos(x)) / sqrt(2) and
+/// cos(x-pi/4) = (sin(x) + cos(x)) / sqrt(2).
+fn j0_common(ix: u32, x: f64, is_y0: bool): f64 {
+    var s: f64
+    var c: f64
+    var ss: f64 = 0.0
+    var cc: f64 = 0.0
+    var z: f64 = 0.0
+    s = trig_mod.sin(x)
+    c = trig_mod.cos(x)
+    if is_y0 {
+        c = -c
+    }
+    cc = s + c
+    // Avoid overflow in 2*x; big ulp error when x >= 0x1p1023.
+    if ix < 0x7fe00000 {
+        ss = s - c
+        z = -trig_mod.cos(2.0 * x)
+        if s * c < 0.0 {
+            cc = z / ss
+        } else {
+            ss = z / cc
+        }
+        if ix < 0x48000000 {
+            if is_y0 {
+                ss = -ss
+            }
+            cc = pzero(x) * cc - qzero(x) * ss
+        }
+    }
+    return J0_INVSQRTPI * cc / roots.sqrt(x)
+}
+
+/// Zeroth order Bessel function of the first kind. j0(0) is 1,
+/// j0 of either infinity is +0, j0(NaN) is NaN, and j0 is even.
+pub fn j0(x_in: f64): f64 {
+    var x = x_in
+    var z: f64 = 0.0
+    var r: f64 = 0.0
+    var s: f64 = 0.0
+    var ix: u32 = high_word(x) & 0x7fffffff
+    // j0(+-inf) = 0, j0(nan) = nan.
+    if ix >= 0x7ff00000 {
+        return 1.0 / (x * x)
+    }
+    x = basic.fabs(x)
+    if ix >= 0x40000000 {
+        // |x| >= 2. Large ulp error near zeros: 2.4, 5.52, ...
+        return j0_common(ix, x, false)
+    }
+    // 1 - x*x/4 + x*x*R(x^2)/S(x^2).
+    if ix >= 0x3f200000 {
+        // |x| >= 2^-13. Up to 4 ulp error close to 2.
+        z = x * x
+        r = z * (J0_R02 + z * (J0_R03 + z * (J0_R04 + z * J0_R05)))
+        s = 1.0 + z * (J0_S01 + z * (J0_S02 + z * (J0_S03 + z * J0_S04)))
+        return (1.0 + x / 2.0) * (1.0 - x / 2.0) + z * (r / s)
+    }
+    // 1 - x*x/4, preventing underflow. Inexact should be raised
+    // when x != 0; upstream notes this is not done correctly,
+    // and VA has no FP flags in any case.
+    if ix >= 0x38000000 {
+        // |x| >= 2^-127.
+        x = 0.25 * x * x
+    }
+    return 1.0 - x
+}
+
+/// Zeroth order Bessel function of the second kind. y0(0) is
+/// -inf, y0 of a negative value is NaN, y0(inf) is +0.
+pub fn y0(x: f64): f64 {
+    var z: f64 = 0.0
+    var u: f64 = 0.0
+    var v: f64 = 0.0
+    const ix: u32 = high_word(x)
+    const lx: u32 = low_word(x)
+    // y0(nan) = nan, y0(<0) = nan, y0(0) = -inf, y0(inf) = 0.
+    if ((ix << 1) | lx) == 0 {
+        return -1.0 / 0.0
+    }
+    if ix >> 31 != 0 {
+        return 0.0 / 0.0
+    }
+    if ix >= 0x7ff00000 {
+        return 1.0 / x
+    }
+    if ix >= 0x40000000 {
+        // x >= 2. Large ulp errors near zeros: 3.958, 7.086, ...
+        return j0_common(ix, x, true)
+    }
+    // U(x^2)/V(x^2) + (2/pi)*j0(x)*log(x).
+    if ix >= 0x3e400000 {
+        // x >= 2^-27. Large ulp error near the first zero, x ~= 0.89.
+        z = x * x
+        u = J0_U00 + z * (J0_U01 + z * (J0_U02 + z * (J0_U03 + z * (J0_U04 + z * (J0_U05 + z * J0_U06)))))
+        v = 1.0 + z * (J0_V01 + z * (J0_V02 + z * (J0_V03 + z * J0_V04)))
+        return u / v + J0_TPI * (j0(x) * log_mod.log(x))
+    }
+    return J0_U00 + J0_TPI * log_mod.log(x)
+}
+
+/// p0(x) = 1 + R/S in s = 1/x, upstream `pzero`; the table is
+/// chosen by the range of x: [8, inf), [4.5454, 8), [2.8571,
+/// 4.547), [2, 2.8570]. |pzero(x) - 1 - R/S| <= 2^-60.26.
+fn pzero(x: f64): f64 {
+    var p: [6]f64 = J0_PR2
+    var q: [5]f64 = J0_PS2
+    const ix: u32 = high_word(x) & 0x7fffffff
+    if ix >= 0x40200000 {
+        p = J0_PR8
+        q = J0_PS8
+    } else if ix >= 0x40122e8b {
+        p = J0_PR5
+        q = J0_PS5
+    } else if ix >= 0x4006db6d {
+        p = J0_PR3
+        q = J0_PS3
+    }
+    const z = 1.0 / (x * x)
+    const r = p[0] + z * (p[1] + z * (p[2] + z * (p[3] + z * (p[4] + z * p[5]))))
+    const s = 1.0 + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * q[4]))))
+    return 1.0 + r / s
+}
+
+/// q0(x) = s * (-1/8 + R/S) with s = 1/x, upstream `qzero`;
+/// tables by the same ranges as `pzero`.
+/// |qzero(x)/s + 1/8 - R/S| <= 2^-61.22.
+fn qzero(x: f64): f64 {
+    var p: [6]f64 = J0_QR2
+    var q: [6]f64 = J0_QS2
+    const ix: u32 = high_word(x) & 0x7fffffff
+    if ix >= 0x40200000 {
+        p = J0_QR8
+        q = J0_QS8
+    } else if ix >= 0x40122e8b {
+        p = J0_QR5
+        q = J0_QS5
+    } else if ix >= 0x4006db6d {
+        p = J0_QR3
+        q = J0_QS3
+    }
+    const z = 1.0 / (x * x)
+    const r = p[0] + z * (p[1] + z * (p[2] + z * (p[3] + z * (p[4] + z * p[5]))))
+    const s = 1.0 + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * (q[4] + z * q[5])))))
+    return (-0.125 + r / s) / x
+}
+
+// ----------------------------------------------------------------
+// j1, y1 (f64): upstream math/j1.rs
+// ----------------------------------------------------------------
+
+const J1_U0: [5]f64 = [
+    -0x1.91866143cbc8ap-3,
+    0x1.9d3c776292cd1p-5,
+    -0x1.f55e54844f50fp-10,
+    0x1.8ab038fa6b88ep-16,
+    -0x1.8ac00569105b8p-24,
+]
+const J1_V0: [5]f64 = [
+    0x1.4650d3f4da9fp-6,
+    0x1.a8c896c257764p-13,
+    0x1.6c05a894e8ca6p-20,
+    0x1.abf1d5ba69a86p-28,
+    0x1.25039daca772ap-36,
+]
+const J1_PR8: [6]f64 = [
+    0x0.0p+0,
+    0x1.dfffffffffccep-4,
+    0x1.a7a9d357f7fcep+3,
+    0x1.9c0d4652ea59p+8,
+    0x1.e457da3a532ccp+11,
+    0x1.eea7ac32782ddp+12,
+]
+const J1_PS8: [5]f64 = [
+    0x1.c8d458e656cacp+6,
+    0x1.c85dc964d274fp+11,
+    0x1.20b8697c5bb7fp+15,
+    0x1.7d42cb28f17bbp+16,
+    0x1.e1511697a0b2dp+14,
+]
+const J1_PR5: [6]f64 = [
+    0x1.d0667dae1ca7dp-37,
+    0x1.dffffe2c10043p-4,
+    0x1.b36046e6315e3p+2,
+    0x1.b13b9452602edp+6,
+    0x1.02d16d052d649p+9,
+    0x1.085b8bb7e0cb7p+9,
+]
+const J1_PS5: [5]f64 = [
+    0x1.da3eaa8af633dp+5,
+    0x1.efb361b066701p+9,
+    0x1.4e9445706b6fbp+12,
+    0x1.ea4b0b8a5bb15p+12,
+    0x1.78030036f5e51p+10,
+]
+const J1_PR3: [6]f64 = [
+    0x1.9fc21a7ad9eddp-29,
+    0x1.dfff55b21d17bp-4,
+    0x1.f76bce85ead8ap+1,
+    0x1.18f489da6d129p+5,
+    0x1.6c3854d2c1837p+6,
+    0x1.8478f8ea83ee5p+5,
+]
+const J1_PS3: [5]f64 = [
+    0x1.16549a134069cp+5,
+    0x1.50c3307f1a75fp+8,
+    0x1.05b7c5037d523p+10,
+    0x1.bd67da32e31e9p+9,
+    0x1.9f26d7c2eed53p+6,
+]
+const J1_PR2: [6]f64 = [
+    0x1.ce9d4f65544f4p-24,
+    0x1.dff42be760d83p-4,
+    0x1.2f2b7f98faecp+1,
+    0x1.87c377f71a964p+3,
+    0x1.1b1a8177f8ee2p+4,
+    0x1.44b49a574c1fep+2,
+]
+const J1_PS2: [5]f64 = [
+    0x1.56fbd8ad5ecdcp+4,
+    0x1.f529314f92cd5p+6,
+    0x1.d08d8d5a2dbd9p+7,
+    0x1.d6b7ada1884a9p+6,
+    0x1.0bab1f44e5192p+3,
+]
+const J1_QR8: [6]f64 = [
+    0x0.0p+0,
+    -0x1.a3ffffffffdf3p-4,
+    -0x1.04591a26779f7p+4,
+    -0x1.7bcd053e4b576p+9,
+    -0x1.724e740f87415p+13,
+    -0x1.7a6d065d09c6ap+15,
+]
+const J1_QS8: [6]f64 = [
+    0x1.42ca6de5bcde5p+7,
+    0x1.e9162d0d88419p+12,
+    0x1.0579ab0b75e98p+17,
+    0x1.5f65372869c19p+19,
+    0x1.457d27719ad5cp+19,
+    -0x1.1f9690ea5aa18p+18,
+]
+const J1_QR5: [6]f64 = [
+    -0x1.6fa431aa1a098p-36,
+    -0x1.a3fffcb597fefp-4,
+    -0x1.01ce6ca03ad4bp+3,
+    -0x1.6f56d6ca7b9bp+7,
+    -0x1.574c66931734fp+10,
+    -0x1.468e388fda79dp+11,
+]
+const J1_QS5: [6]f64 = [
+    0x1.451b2ff5a11b2p+6,
+    0x1.f1f31e77bf839p+10,
+    0x1.10f1f0d64ce29p+14,
+    0x1.8576daabad197p+15,
+    0x1.b4b04cf7c364bp+14,
+    -0x1.26f2efcffa004p+12,
+]
+const J1_QR3: [6]f64 = [
+    -0x1.5cfa9d38fc84fp-28,
+    -0x1.a3feb51aeed54p-4,
+    -0x1.270c23302d9ffp+2,
+    -0x1.cec71c25d16dap+5,
+    -0x1.c87d34718d55fp+7,
+    -0x1.b66b95f5c1bf6p+7,
+]
+const J1_QS3: [6]f64 = [
+    0x1.7d523ccd367e4p+5,
+    0x1.50eebc031ee3ep+9,
+    0x1.a684e448e7c9ap+11,
+    0x1.5abbaa61d54a6p+12,
+    0x1.dbc7a0dd4df4bp+10,
+    -0x1.0e670290a311fp+7,
+]
+const J1_QR2: [6]f64 = [
+    -0x1.7f12644c626d2p-23,
+    -0x1.a3e8e9148b01p-4,
+    -0x1.6048469bb4edap+1,
+    -0x1.3a9e2c168907fp+4,
+    -0x1.529a3de104aaap+5,
+    -0x1.55f3639cf6e52p+4,
+]
+const J1_QS2: [6]f64 = [
+    0x1.d888a78ae64ffp+4,
+    0x1.f9f68db821cbap+7,
+    0x1.7ac05ce49a0f7p+9,
+    0x1.71b2548d4c029p+9,
+    0x1.37e5e3c3ed8d4p+7,
+    -0x1.3d686e71be86bp+2,
+]
+const J1_INVSQRTPI: f64 = 0x1.20dd750429b6dp-1
+const J1_TPI: f64 = 0x1.45f306dc9c883p-1
+const J1_R00: f64 = -0x1.0p-4
+const J1_R01: f64 = 0x1.70d9f98472c61p-10
+const J1_R02: f64 = -0x1.0c5c6ba169668p-16
+const J1_R03: f64 = 0x1.aaafa46ca0bd9p-25
+const J1_S01: f64 = 0x1.39d0b12637e53p-6
+const J1_S02: f64 = 0x1.85f56b9cdf664p-13
+const J1_S03: f64 = 0x1.3bff8333f8498p-20
+const J1_S04: f64 = 0x1.5ac88c97dff2cp-28
+const J1_S05: f64 = 0x1.b2acfcfb97ed8p-37
+
+/// Common |x| >= 2 path for j1 and y1, upstream `common`.
+/// j1(x) = sqrt(2/(pi*x)) * (p1(x)*cos(x-3pi/4) - q1(x)*sin(x-3pi/4))
+/// y1(x) = sqrt(2/(pi*x)) * (p1(x)*sin(x-3pi/4) + q1(x)*cos(x-3pi/4))
+/// with sin(x-3pi/4) = -(sin(x) + cos(x)) / sqrt(2) and
+/// cos(x-3pi/4) = (sin(x) - cos(x)) / sqrt(2). `sign` carries
+/// the sign of a negative j1 argument (j1 is odd).
+fn j1_common(ix: u32, x: f64, is_y1: bool, sign: bool): f64 {
+    var z: f64 = 0.0
+    var s: f64
+    var c: f64 = 0.0
+    var ss: f64 = 0.0
+    var cc: f64 = 0.0
+    s = trig_mod.sin(x)
+    if is_y1 {
+        s = -s
+    }
+    c = trig_mod.cos(x)
+    cc = s - c
+    if ix < 0x7fe00000 {
+        // Avoid overflow in 2*x.
+        ss = -s - c
+        z = trig_mod.cos(2.0 * x)
+        if s * c > 0.0 {
+            cc = z / ss
+        } else {
+            ss = z / cc
+        }
+        if ix < 0x48000000 {
+            if is_y1 {
+                ss = -ss
+            }
+            cc = pone(x) * cc - qone(x) * ss
+        }
+    }
+    if sign {
+        cc = -cc
+    }
+    return J1_INVSQRTPI * cc / roots.sqrt(x)
+}
+
+/// First order Bessel function of the first kind. j1(0) is 0
+/// with the sign of the argument, j1 of either infinity is +0,
+/// j1(NaN) is NaN, and j1 is odd.
+pub fn j1(x: f64): f64 {
+    var z: f64 = 0.0
+    var r: f64 = 0.0
+    var s: f64 = 0.0
+    var ix: u32 = high_word(x)
+    const sign: bool = ix >> 31 != 0
+    ix = ix & 0x7fffffff
+    if ix >= 0x7ff00000 {
+        return 1.0 / (x * x)
+    }
+    if ix >= 0x40000000 {
+        // |x| >= 2.
+        return j1_common(ix, basic.fabs(x), false, sign)
+    }
+    if ix >= 0x38000000 {
+        // |x| >= 2^-127.
+        z = x * x
+        r = z * (J1_R00 + z * (J1_R01 + z * (J1_R02 + z * J1_R03)))
+        s = 1.0 + z * (J1_S01 + z * (J1_S02 + z * (J1_S03 + z * (J1_S04 + z * J1_S05))))
+        z = r / s
+    } else {
+        // Avoid underflow; raise inexact if x != 0 (no FP flags).
+        z = x
+    }
+    return (0.5 + z) * x
+}
+
+/// First order Bessel function of the second kind. y1(0) is
+/// -inf, y1 of a negative value is NaN, y1(inf) is +0.
+pub fn y1(x: f64): f64 {
+    var z: f64 = 0.0
+    var u: f64 = 0.0
+    var v: f64 = 0.0
+    const ix: u32 = high_word(x)
+    const lx: u32 = low_word(x)
+    // y1(nan) = nan, y1(<0) = nan, y1(0) = -inf, y1(inf) = 0.
+    if ((ix << 1) | lx) == 0 {
+        return -1.0 / 0.0
+    }
+    if ix >> 31 != 0 {
+        return 0.0 / 0.0
+    }
+    if ix >= 0x7ff00000 {
+        return 1.0 / x
+    }
+    if ix >= 0x40000000 {
+        // x >= 2.
+        return j1_common(ix, x, true, false)
+    }
+    if ix < 0x3c900000 {
+        // x < 2^-54: -2/pi/x dominates.
+        return -J1_TPI / x
+    }
+    z = x * x
+    u = J1_U0[0] + z * (J1_U0[1] + z * (J1_U0[2] + z * (J1_U0[3] + z * J1_U0[4])))
+    v = 1.0 + z * (J1_V0[0] + z * (J1_V0[1] + z * (J1_V0[2] + z * (J1_V0[3] + z * J1_V0[4]))))
+    return x * (u / v) + J1_TPI * (j1(x) * log_mod.log(x) - 1.0 / x)
+}
+
+/// p1(x) = 1 + R/S in s = 1/x, upstream `pone`; tables by the
+/// same ranges as `pzero`. |pone(x) - 1 - R/S| <= 2^-60.06.
+fn pone(x: f64): f64 {
+    var p: [6]f64 = J1_PR2
+    var q: [5]f64 = J1_PS2
+    const ix: u32 = high_word(x) & 0x7fffffff
+    if ix >= 0x40200000 {
+        p = J1_PR8
+        q = J1_PS8
+    } else if ix >= 0x40122e8b {
+        p = J1_PR5
+        q = J1_PS5
+    } else if ix >= 0x4006db6d {
+        p = J1_PR3
+        q = J1_PS3
+    }
+    const z = 1.0 / (x * x)
+    const r = p[0] + z * (p[1] + z * (p[2] + z * (p[3] + z * (p[4] + z * p[5]))))
+    const s = 1.0 + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * q[4]))))
+    return 1.0 + r / s
+}
+
+/// q1(x) = s * (3/8 + R/S) with s = 1/x, upstream `qone`.
+/// |qone(x)/s - 3/8 - R/S| <= 2^-61.13.
+fn qone(x: f64): f64 {
+    var p: [6]f64 = J1_QR2
+    var q: [6]f64 = J1_QS2
+    const ix: u32 = high_word(x) & 0x7fffffff
+    if ix >= 0x40200000 {
+        p = J1_QR8
+        q = J1_QS8
+    } else if ix >= 0x40122e8b {
+        p = J1_QR5
+        q = J1_QS5
+    } else if ix >= 0x4006db6d {
+        p = J1_QR3
+        q = J1_QS3
+    }
+    const z = 1.0 / (x * x)
+    const r = p[0] + z * (p[1] + z * (p[2] + z * (p[3] + z * (p[4] + z * p[5]))))
+    const s = 1.0 + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * (q[4] + z * q[5])))))
+    return (0.375 + r / s) / x
+}
+
+// ----------------------------------------------------------------
+// jn, yn (f64): upstream math/jn.rs. Its INVSQRTPI constant is
+// the same value as j0.rs's, so J0_INVSQRTPI is reused.
+// ----------------------------------------------------------------
+
+/// Integer order Bessel function of the first kind. jn(0, x)
+/// is j0(x) and jn(1, x) is j1(x); negative orders and
+/// arguments follow J(-n, x) = J(n, -x) = (-1)^n J(n, x).
+/// jn(n, 0) and jn(n, inf) are 0 for n != 0, jn(n, NaN) is NaN.
+pub fn jn(n: i32, x_in: f64): f64 {
+    var x = x_in
+    var ix: u32 = high_word(x)
+    const lx: u32 = low_word(x)
+    var nm1: i32 = 0
+    var i: i32 = 0
+    var sign: bool = ix >> 31 != 0
+    var a: f64 = 0.0
+    var b: f64 = 0.0
+    var temp: f64 = 0.0
+    ix = ix & 0x7fffffff
+    // -lx == !lx + 1 (wrapping, as upstream).
+    if (ix | ((lx | ((~lx) +% 1)) >> 31)) > 0x7ff00000 {
+        // NaN.
+        return x
+    }
+    // nm1 = |n| - 1 is used instead of |n| to handle n == i32 min.
+    if n == 0 {
+        return j0(x)
+    }
+    if n < 0 {
+        nm1 = -(n + 1)
+        x = -x
+        sign = !sign
+    } else {
+        nm1 = n - 1
+    }
+    if nm1 == 0 {
+        return j1(x)
+    }
+    sign = sign && (n & 1) != 0
+    x = basic.fabs(x)
+    if (ix | lx) == 0 || ix == 0x7ff00000 {
+        // x is 0 or inf.
+        b = 0.0
+    } else if f64(nm1) < x {
+        // Safe to use J(n+1, x) = 2n/x * J(n, x) - J(n-1, x).
+        if ix >= 0x52d00000 {
+            // x > 2^302: Jn(x) = cos(x - (2n+1)*pi/4) *
+            // sqrt(2/(pi*x)); with s = sin(x), c = cos(x) the
+            // cos term times sqrt(2) cycles c+s, -c+s, -c-s,
+            // c-s for n mod 4 = 0, 1, 2, 3 (here nm1 = n - 1).
+            if (nm1 & 3) == 0 {
+                temp = -trig_mod.cos(x) + trig_mod.sin(x)
+            } else if (nm1 & 3) == 1 {
+                temp = -trig_mod.cos(x) - trig_mod.sin(x)
+            } else if (nm1 & 3) == 2 {
+                temp = trig_mod.cos(x) - trig_mod.sin(x)
+            } else {
+                temp = trig_mod.cos(x) + trig_mod.sin(x)
+            }
+            b = J0_INVSQRTPI * temp / roots.sqrt(x)
+        } else {
+            a = j0(x)
+            b = j1(x)
+            i = 0
+            while i < nm1 {
+                i = i + 1
+                temp = b
+                b = b * (2.0 * f64(i) / x) - a
+                a = temp
+            }
+        }
+    } else if ix < 0x3e100000 {
+        // x < 2^-29: first Taylor term J(n, x) = (x/2)^n / n!.
+        if nm1 > 32 {
+            // Underflow.
+            b = 0.0
+        } else {
+            temp = x * 0.5
+            b = temp
+            a = 1.0
+            i = 2
+            while i <= nm1 + 1 {
+                a = a * f64(i)
+                b = b * temp
+                i = i + 1
+            }
+            b = b / a
+        }
+    } else {
+        // Backward recurrence. J(n, x)/J(n-1, x) is the continued
+        // fraction 1/(w - 1/(w+h - 1/(w+2h - ...))) with
+        // w = 2n/x, h = 2/x. Q(0) = w, Q(1) = w(w+h) - 1,
+        // Q(k) = (w + k*h) Q(k-1) - Q(k-2); Q(k) > 1e9 is
+        // enough terms for f64.
+        var t: f64 = 0.0
+        var q0: f64
+        var q1: f64
+        var w: f64
+        var h: f64
+        var z: f64
+        var tmp: f64 = 0.0
+        var nf: f64
+        var k: i32
+        nf = f64(nm1) + 1.0
+        w = 2.0 * nf / x
+        h = 2.0 / x
+        z = w + h
+        q0 = w
+        q1 = w * z - 1.0
+        k = 1
+        while q1 < 1.0e9 {
+            k = k + 1
+            z = z + h
+            tmp = z * q1 - q0
+            q0 = q1
+            q1 = tmp
+        }
+        t = 0.0
+        i = k
+        while i >= 0 {
+            t = 1.0 / (2.0 * (f64(i) + nf) / x - t)
+            i = i - 1
+        }
+        a = t
+        b = 1.0
+        // Estimate log((2/x)^n * n!) = n*log(2n/x); past about
+        // 709.78 the recurrent value may overflow and the result
+        // is likely to underflow to zero, so scale b down.
+        tmp = nf * log_mod.log(basic.fabs(w))
+        if tmp < 0x1.62e42fefa39efp+9 {
+            i = nm1
+            while i > 0 {
+                temp = b
+                b = b * (2.0 * f64(i)) / x - a
+                a = temp
+                i = i - 1
+            }
+        } else {
+            i = nm1
+            while i > 0 {
+                temp = b
+                b = b * (2.0 * f64(i)) / x - a
+                a = temp
+                // Scale b to avoid spurious overflow (2^500).
+                const x1p500 = from_bits64(0x5f30000000000000)
+                if b > x1p500 {
+                    a = a / b
+                    t = t / b
+                    b = 1.0
+                }
+                i = i - 1
+            }
+        }
+        z = j0(x)
+        w = j1(x)
+        if basic.fabs(z) >= basic.fabs(w) {
+            b = t * z / b
+        } else {
+            b = t * w / a
+        }
+    }
+    if sign {
+        return -b
+    }
+    return b
+}
+
+/// Integer order Bessel function of the second kind. yn(0, x)
+/// is y0(x) and yn(1, x) is y1(x); yn(-n, x) is (-1)^n yn(n, x).
+/// yn(n, 0) is -inf for every n, yn(n, x) is NaN for x < 0,
+/// and yn(n, inf) is +0.
+pub fn yn(n: i32, x: f64): f64 {
+    var ix: u32 = high_word(x)
+    const lx: u32 = low_word(x)
+    var ib: u32 = 0
+    var nm1: i32 = 0
+    var sign: bool = ix >> 31 != 0
+    var i: i32 = 0
+    var a: f64 = 0.0
+    var b: f64 = 0.0
+    var temp: f64 = 0.0
+    ix = ix & 0x7fffffff
+    // -lx == !lx + 1 (wrapping, as upstream).
+    if (ix | ((lx | ((~lx) +% 1)) >> 31)) > 0x7ff00000 {
+        // NaN.
+        return x
+    }
+    if sign && (ix | lx) != 0 {
+        // x < 0.
+        return 0.0 / 0.0
+    }
+    if ix == 0x7ff00000 {
+        return 0.0
+    }
+    if n == 0 {
+        return y0(x)
+    }
+    if n < 0 {
+        nm1 = -(n + 1)
+        sign = (n & 1) != 0
+    } else {
+        nm1 = n - 1
+        sign = false
+    }
+    if nm1 == 0 {
+        if sign {
+            return -y1(x)
+        }
+        return y1(x)
+    }
+    if ix >= 0x52d00000 {
+        // x > 2^302: Yn(x) = sin(x - (2n+1)*pi/4) *
+        // sqrt(2/(pi*x)); the sin term times sqrt(2) cycles
+        // s-c, -s-c, -s+c, s+c for n mod 4 = 0, 1, 2, 3
+        // (here nm1 = n - 1).
+        if (nm1 & 3) == 0 {
+            temp = -trig_mod.sin(x) - trig_mod.cos(x)
+        } else if (nm1 & 3) == 1 {
+            temp = -trig_mod.sin(x) + trig_mod.cos(x)
+        } else if (nm1 & 3) == 2 {
+            temp = trig_mod.sin(x) + trig_mod.cos(x)
+        } else {
+            temp = trig_mod.sin(x) - trig_mod.cos(x)
+        }
+        b = J0_INVSQRTPI * temp / roots.sqrt(x)
+    } else {
+        a = y0(x)
+        b = y1(x)
+        // Quit if b is -inf.
+        ib = high_word(b)
+        i = 0
+        while i < nm1 && ib != 0xfff00000 {
+            i = i + 1
+            temp = b
+            b = (2.0 * f64(i) / x) * b - a
+            ib = high_word(b)
+            a = temp
+        }
+    }
+    if sign {
+        return -b
+    }
+    return b
+}
+
+// ----------------------------------------------------------------
+// j0, y0 (f32): upstream math/j0f.rs
+// ----------------------------------------------------------------
+
+const J0F_PR8: [6]f32 = [
+    f32(0x0.0p+0),
+    f32(-0x1.2p-4),
+    f32(-0x1.029d0cp+3),
+    f32(-0x1.011028p+8),
+    f32(-0x1.36a6ecp+11),
+    f32(-0x1.4850b4p+12),
+]
+const J0F_PS8: [5]f32 = [
+    f32(0x1.d2233p+6),
+    f32(0x1.df37d6p+11),
+    f32(0x1.3d2bb6p+15),
+    f32(0x1.c810f8p+16),
+    f32(0x1.741774p+15),
+]
+const J0F_PR5: [6]f32 = [
+    f32(-0x1.918b14p-37),
+    f32(-0x1.1ffffep-4),
+    f32(-0x1.0a371p+2),
+    f32(-0x1.0eb2f6p+6),
+    f32(-0x1.4b3b36p+8),
+    f32(-0x1.5a6ef2p+8),
+]
+const J0F_PS5: [5]f32 = [
+    f32(0x1.e6081p+5),
+    f32(0x1.06d026p+10),
+    f32(0x1.75af88p+12),
+    f32(0x1.2ccb9p+13),
+    f32(0x1.2cc1dcp+11),
+]
+const J0F_PR3: [6]f32 = [
+    f32(-0x1.5e1036p-29),
+    f32(-0x1.1fff7p-4),
+    f32(-0x1.345b2ap+1),
+    f32(-0x1.5f74a4p+4),
+    f32(-0x1.d0a224p+5),
+    f32(-0x1.f72acap+4),
+]
+const J0F_PS3: [5]f32 = [
+    f32(0x1.1ed928p+5),
+    f32(0x1.698394p+8),
+    f32(0x1.2a66e6p+10),
+    f32(0x1.19ffccp+10),
+    f32(0x1.5b297p+7),
+]
+const J0F_PR2: [6]f32 = [
+    f32(-0x1.7d316ep-24),
+    f32(-0x1.1ff624p-4),
+    f32(-0x1.736398p+0),
+    f32(-0x1.e8af3ep+2),
+    f32(-0x1.662e6cp+3),
+    f32(-0x1.9de81ap+1),
+]
+const J0F_PS2: [5]f32 = [
+    f32(0x1.63865ap+4),
+    f32(0x1.1069ep+7),
+    f32(0x1.0e7864p+8),
+    f32(0x1.33c034p+7),
+    f32(0x1.d50b34p+3),
+]
+const J0F_QR8: [6]f32 = [
+    f32(0x0.0p+0),
+    f32(0x1.2cp-4),
+    f32(0x1.789526p+3),
+    f32(0x1.16d632p+9),
+    f32(0x1.14d994p+13),
+    f32(0x1.212d4p+15),
+]
+const J0F_QS8: [6]f32 = [
+    f32(0x1.478d54p+7),
+    f32(0x1.fa2584p+12),
+    f32(0x1.166526p+17),
+    f32(0x1.883da8p+19),
+    f32(0x1.9a66b2p+19),
+    f32(-0x1.4fd6d2p+18),
+]
+const J0F_QR5: [6]f32 = [
+    f32(0x1.43d8f2p-36),
+    f32(0x1.2bfffep-4),
+    f32(0x1.757b0cp+2),
+    f32(0x1.0e392p+7),
+    f32(0x1.00cf9ap+10),
+    f32(0x1.f17e96p+10),
+]
+const J0F_QS5: [6]f32 = [
+    f32(0x1.4b1b4p+6),
+    f32(0x1.03ba0ep+11),
+    f32(0x1.267d28p+14),
+    f32(0x1.bb5e3ap+15),
+    f32(0x1.191182p+15),
+    f32(-0x1.4ea57cp+12),
+]
+const J0F_QR3: [6]f32 = [
+    f32(0x1.2cd036p-28),
+    f32(0x1.2bfeep-4),
+    f32(0x1.ac0fc6p+1),
+    f32(0x1.54f98ap+5),
+    f32(0x1.559dbep+7),
+    f32(0x1.4d77c8p+7),
+]
+const J0F_QS3: [6]f32 = [
+    f32(0x1.86122cp+5),
+    f32(0x1.62d838p+9),
+    f32(0x1.cf04bep+11),
+    f32(0x1.93c6cep+12),
+    f32(0x1.3a8aaep+11),
+    f32(-0x1.2a7eb2p+7),
+]
+const J0F_QR2: [6]f32 = [
+    f32(0x1.4313b6p-23),
+    f32(0x1.2bec54p-4),
+    f32(0x1.ff897ep+0),
+    f32(0x1.cfdbfap+3),
+    f32(0x1.faa8e2p+4),
+    f32(0x1.040b18p+4),
+]
+const J0F_QS2: [6]f32 = [
+    f32(0x1.e5d97p+4),
+    f32(0x1.0d591ep+8),
+    f32(0x1.a66452p+9),
+    f32(0x1.b977cap+9),
+    f32(0x1.a9553p+7),
+    f32(-0x1.53e6bp+2),
+]
+const J0F_INVSQRTPI: f32 = f32(0x1.20dd76p-1)
+const J0F_TPI: f32 = f32(0x1.45f306p-1)
+const J0F_R02: f32 = f32(0x1.0p-6)
+const J0F_R03: f32 = f32(-0x1.8e6a5cp-13)
+const J0F_R04: f32 = f32(0x1.eb1d1p-20)
+const J0F_R05: f32 = f32(-0x1.3d5e78p-28)
+const J0F_S01: f32 = f32(0x1.ffce88p-7)
+const J0F_S02: f32 = f32(0x1.ea6d2ep-14)
+const J0F_S03: f32 = f32(0x1.13b54cp-21)
+const J0F_S04: f32 = f32(0x1.408bdp-30)
+const J0F_U00: f32 = f32(-0x1.2e4d6ap-4)
+const J0F_U01: f32 = f32(0x1.69d01ap-3)
+const J0F_U02: f32 = f32(-0x1.c4ce8cp-7)
+const J0F_U03: f32 = f32(0x1.6c54d2p-12)
+const J0F_U04: f32 = f32(-0x1.ffea78p-19)
+const J0F_U05: f32 = f32(0x1.500574p-26)
+const J0F_U06: f32 = f32(-0x1.5e43d6p-35)
+const J0F_V01: f32 = f32(0x1.a1270ap-7)
+const J0F_V02: f32 = f32(0x1.3ecbcp-14)
+const J0F_V03: f32 = f32(0x1.1642d8p-22)
+const J0F_V04: f32 = f32(0x1.e50184p-32)
+
+/// Common |x| >= 2 path for j0_f32 and y0_f32, upstream
+/// `common`: j0(x) = (p0(x)*cc - q0(x)*ss) / (sqrt(pi*x)) and
+/// y0(x) = (p0(x)*ss + q0(x)*cc) / (sqrt(pi*x)) in the cc/ss
+/// combinations of the f64 path.
+fn j0_common_f32(ix: u32, x: f32, is_y0: bool): f32 {
+    var z: f32 = f32(0.0)
+    var s: f32
+    var c: f32
+    var ss: f32 = f32(0.0)
+    var cc: f32 = f32(0.0)
+    s = trig_mod.sin_f32(x)
+    c = trig_mod.cos_f32(x)
+    if is_y0 {
+        c = -c
+    }
+    cc = s + c
+    if ix < 0x7f000000 {
+        ss = s - c
+        z = -trig_mod.cos_f32(f32(2.0) * x)
+        if s * c < f32(0.0) {
+            cc = z / ss
+        } else {
+            ss = z / cc
+        }
+        if ix < 0x58800000 {
+            if is_y0 {
+                ss = -ss
+            }
+            cc = pzero_f32(x) * cc - qzero_f32(x) * ss
+        }
+    }
+    return J0F_INVSQRTPI * cc / roots.sqrt_f32(x)
+}
+
+/// Zeroth order Bessel function of the first kind (f32).
+pub fn j0_f32(x_in: f32): f32 {
+    var x = x_in
+    var z: f32 = f32(0.0)
+    var r: f32 = f32(0.0)
+    var s: f32 = f32(0.0)
+    const ix: u32 = bits32(x) & 0x7fffffff
+    if ix >= 0x7f800000 {
+        return f32(1.0) / (x * x)
+    }
+    x = basic.fabs_f32(x)
+    if ix >= 0x40000000 {
+        // |x| >= 2. Large ulp error near zeros.
+        return j0_common_f32(ix, x, false)
+    }
+    if ix >= 0x3a000000 {
+        // |x| >= 2^-11. Up to 4 ulp error near 2.
+        z = x * x
+        r = z * (J0F_R02 + z * (J0F_R03 + z * (J0F_R04 + z * J0F_R05)))
+        s = f32(1.0) + z * (J0F_S01 + z * (J0F_S02 + z * (J0F_S03 + z * J0F_S04)))
+        return (f32(1.0) + x / f32(2.0)) * (f32(1.0) - x / f32(2.0)) + z * (r / s)
+    }
+    if ix >= 0x21800000 {
+        // |x| >= 2^-60.
+        x = f32(0.25) * x * x
+    }
+    return f32(1.0) - x
+}
+
+/// Zeroth order Bessel function of the second kind (f32).
+/// y0_f32(0) is -inf, negative arguments give NaN.
+pub fn y0_f32(x: f32): f32 {
+    var z: f32 = f32(0.0)
+    var u: f32 = f32(0.0)
+    var v: f32 = f32(0.0)
+    const ix: u32 = bits32(x)
+    if (ix & 0x7fffffff) == 0 {
+        return f32(-1.0) / f32(0.0)
+    }
+    if ix >> 31 != 0 {
+        return f32(0.0) / f32(0.0)
+    }
+    if ix >= 0x7f800000 {
+        return f32(1.0) / x
+    }
+    if ix >= 0x40000000 {
+        // |x| >= 2. Large ulp error near zeros.
+        return j0_common_f32(ix, x, true)
+    }
+    if ix >= 0x39000000 {
+        // x >= 2^-13. Large ulp error at x ~= 0.89.
+        z = x * x
+        u = J0F_U00 + z * (J0F_U01 + z * (J0F_U02 + z * (J0F_U03 + z * (J0F_U04 + z * (J0F_U05 + z * J0F_U06)))))
+        v = f32(1.0) + z * (J0F_V01 + z * (J0F_V02 + z * (J0F_V03 + z * J0F_V04)))
+        return u / v + J0F_TPI * (j0_f32(x) * log_mod.log_f32(x))
+    }
+    return J0F_U00 + J0F_TPI * log_mod.log_f32(x)
+}
+
+/// f32 `pzero`; tables by the same ranges as the f64 path.
+fn pzero_f32(x: f32): f32 {
+    var p: [6]f32 = J0F_PR2
+    var q: [5]f32 = J0F_PS2
+    const ix: u32 = bits32(x) & 0x7fffffff
+    if ix >= 0x41000000 {
+        p = J0F_PR8
+        q = J0F_PS8
+    } else if ix >= 0x409173eb {
+        p = J0F_PR5
+        q = J0F_PS5
+    } else if ix >= 0x4036d917 {
+        p = J0F_PR3
+        q = J0F_PS3
+    }
+    const z = f32(1.0) / (x * x)
+    const r = p[0] + z * (p[1] + z * (p[2] + z * (p[3] + z * (p[4] + z * p[5]))))
+    const s = f32(1.0) + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * q[4]))))
+    return f32(1.0) + r / s
+}
+
+/// f32 `qzero`; tables by the same ranges as the f64 path.
+fn qzero_f32(x: f32): f32 {
+    var p: [6]f32 = J0F_QR2
+    var q: [6]f32 = J0F_QS2
+    const ix: u32 = bits32(x) & 0x7fffffff
+    if ix >= 0x41000000 {
+        p = J0F_QR8
+        q = J0F_QS8
+    } else if ix >= 0x409173eb {
+        p = J0F_QR5
+        q = J0F_QS5
+    } else if ix >= 0x4036d917 {
+        p = J0F_QR3
+        q = J0F_QS3
+    }
+    const z = f32(1.0) / (x * x)
+    const r = p[0] + z * (p[1] + z * (p[2] + z * (p[3] + z * (p[4] + z * p[5]))))
+    const s = f32(1.0) + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * (q[4] + z * q[5])))))
+    return (f32(-0.125) + r / s) / x
+}
+
+// ----------------------------------------------------------------
+// j1, y1 (f32): upstream math/j1f.rs. The common path computes
+// in f64 from f32 sin/cos values, as upstream does.
+// ----------------------------------------------------------------
+
+const J1F_U0: [5]f32 = [
+    f32(-0x1.918662p-3),
+    f32(0x1.9d3c78p-5),
+    f32(-0x1.f55e54p-10),
+    f32(0x1.8ab038p-16),
+    f32(-0x1.8ac006p-24),
+]
+const J1F_V0: [5]f32 = [
+    f32(0x1.4650d4p-6),
+    f32(0x1.a8c896p-13),
+    f32(0x1.6c05a8p-20),
+    f32(0x1.abf1d6p-28),
+    f32(0x1.25039ep-36),
+]
+const J1F_PR8: [6]f32 = [
+    f32(0x0.0p+0),
+    f32(0x1.ep-4),
+    f32(0x1.a7a9d4p+3),
+    f32(0x1.9c0d46p+8),
+    f32(0x1.e457dap+11),
+    f32(0x1.eea7acp+12),
+]
+const J1F_PS8: [5]f32 = [
+    f32(0x1.c8d458p+6),
+    f32(0x1.c85dcap+11),
+    f32(0x1.20b86ap+15),
+    f32(0x1.7d42ccp+16),
+    f32(0x1.e15116p+14),
+]
+const J1F_PR5: [6]f32 = [
+    f32(0x1.d0667ep-37),
+    f32(0x1.dffffep-4),
+    f32(0x1.b36046p+2),
+    f32(0x1.b13b94p+6),
+    f32(0x1.02d16ep+9),
+    f32(0x1.085b8cp+9),
+]
+const J1F_PS5: [5]f32 = [
+    f32(0x1.da3eaap+5),
+    f32(0x1.efb362p+9),
+    f32(0x1.4e9446p+12),
+    f32(0x1.ea4b0cp+12),
+    f32(0x1.7803p+10),
+]
+const J1F_PR3: [6]f32 = [
+    f32(0x1.9fc21ap-29),
+    f32(0x1.dfff56p-4),
+    f32(0x1.f76bcep+1),
+    f32(0x1.18f48ap+5),
+    f32(0x1.6c3854p+6),
+    f32(0x1.8478f8p+5),
+]
+const J1F_PS3: [5]f32 = [
+    f32(0x1.16549ap+5),
+    f32(0x1.50c33p+8),
+    f32(0x1.05b7c6p+10),
+    f32(0x1.bd67dap+9),
+    f32(0x1.9f26d8p+6),
+]
+const J1F_PR2: [6]f32 = [
+    f32(0x1.ce9d5p-24),
+    f32(0x1.dff42cp-4),
+    f32(0x1.2f2b8p+1),
+    f32(0x1.87c378p+3),
+    f32(0x1.1b1a82p+4),
+    f32(0x1.44b49ap+2),
+]
+const J1F_PS2: [5]f32 = [
+    f32(0x1.56fbd8p+4),
+    f32(0x1.f52932p+6),
+    f32(0x1.d08d8ep+7),
+    f32(0x1.d6b7aep+6),
+    f32(0x1.0bab2p+3),
+]
+const J1F_QR8: [6]f32 = [
+    f32(0x0.0p+0),
+    f32(-0x1.a4p-4),
+    f32(-0x1.04591ap+4),
+    f32(-0x1.7bcd06p+9),
+    f32(-0x1.724e74p+13),
+    f32(-0x1.7a6d06p+15),
+]
+const J1F_QS8: [6]f32 = [
+    f32(0x1.42ca6ep+7),
+    f32(0x1.e9162ep+12),
+    f32(0x1.0579acp+17),
+    f32(0x1.5f6538p+19),
+    f32(0x1.457d28p+19),
+    f32(-0x1.1f969p+18),
+]
+const J1F_QR5: [6]f32 = [
+    f32(-0x1.6fa432p-36),
+    f32(-0x1.a3fffcp-4),
+    f32(-0x1.01ce6cp+3),
+    f32(-0x1.6f56d6p+7),
+    f32(-0x1.574c66p+10),
+    f32(-0x1.468e38p+11),
+]
+const J1F_QS5: [6]f32 = [
+    f32(0x1.451b3p+6),
+    f32(0x1.f1f31ep+10),
+    f32(0x1.10f1fp+14),
+    f32(0x1.8576dap+15),
+    f32(0x1.b4b04cp+14),
+    f32(-0x1.26f2fp+12),
+]
+const J1F_QR3: [6]f32 = [
+    f32(-0x1.5cfa9ep-28),
+    f32(-0x1.a3feb6p-4),
+    f32(-0x1.270c24p+2),
+    f32(-0x1.cec71cp+5),
+    f32(-0x1.c87d34p+7),
+    f32(-0x1.b66b96p+7),
+]
+const J1F_QS3: [6]f32 = [
+    f32(0x1.7d523cp+5),
+    f32(0x1.50eebcp+9),
+    f32(0x1.a684e4p+11),
+    f32(0x1.5abbaap+12),
+    f32(0x1.dbc7ap+10),
+    f32(-0x1.0e6702p+7),
+]
+const J1F_QR2: [6]f32 = [
+    f32(-0x1.7f1264p-23),
+    f32(-0x1.a3e8eap-4),
+    f32(-0x1.604846p+1),
+    f32(-0x1.3a9e2cp+4),
+    f32(-0x1.529a3ep+5),
+    f32(-0x1.55f364p+4),
+]
+const J1F_QS2: [6]f32 = [
+    f32(0x1.d888a8p+4),
+    f32(0x1.f9f68ep+7),
+    f32(0x1.7ac05cp+9),
+    f32(0x1.71b254p+9),
+    f32(0x1.37e5e4p+7),
+    f32(-0x1.3d686ep+2),
+]
+const J1F_INVSQRTPI: f32 = f32(0x1.20dd76p-1)
+const J1F_TPI: f32 = f32(0x1.45f306p-1)
+const J1F_R00: f32 = f32(-0x1.0p-4)
+const J1F_R01: f32 = f32(0x1.70d9fap-10)
+const J1F_R02: f32 = f32(-0x1.0c5c6cp-16)
+const J1F_R03: f32 = f32(0x1.aaafa4p-25)
+const J1F_S01: f32 = f32(0x1.39d0b2p-6)
+const J1F_S02: f32 = f32(0x1.85f56cp-13)
+const J1F_S03: f32 = f32(0x1.3bff84p-20)
+const J1F_S04: f32 = f32(0x1.5ac88cp-28)
+const J1F_S05: f32 = f32(0x1.b2acfcp-37)
+
+/// Common |x| >= 2 path for j1_f32 and y1_f32, upstream
+/// `common`, in f64 as upstream.
+fn j1_common_f32(ix: u32, x: f32, is_y1: bool, sign: bool): f32 {
+    var z: f64 = 0.0
+    var s: f64
+    var c: f64 = 0.0
+    var ss: f64 = 0.0
+    var cc: f64 = 0.0
+    s = f64(trig_mod.sin_f32(x))
+    if is_y1 {
+        s = -s
+    }
+    c = f64(trig_mod.cos_f32(x))
+    cc = s - c
+    if ix < 0x7f000000 {
+        ss = -s - c
+        z = f64(trig_mod.cos_f32(f32(2.0) * x))
+        if s * c > 0.0 {
+            cc = z / ss
+        } else {
+            ss = z / cc
+        }
+        if ix < 0x58800000 {
+            if is_y1 {
+                ss = -ss
+            }
+            cc = f64(pone_f32(x)) * cc - f64(qone_f32(x)) * ss
+        }
+    }
+    if sign {
+        cc = -cc
+    }
+    return f32(f64(J1F_INVSQRTPI) * cc / f64(roots.sqrt_f32(x)))
+}
+
+/// First order Bessel function of the first kind (f32).
+pub fn j1_f32(x: f32): f32 {
+    var z: f32 = f32(0.0)
+    var r: f32 = f32(0.0)
+    var s: f32 = f32(0.0)
+    var ix: u32 = bits32(x)
+    const sign: bool = ix >> 31 != 0
+    ix = ix & 0x7fffffff
+    if ix >= 0x7f800000 {
+        return f32(1.0) / (x * x)
+    }
+    if ix >= 0x40000000 {
+        // |x| >= 2.
+        return j1_common_f32(ix, basic.fabs_f32(x), false, sign)
+    }
+    if ix >= 0x39000000 {
+        // |x| >= 2^-13.
+        z = x * x
+        r = z * (J1F_R00 + z * (J1F_R01 + z * (J1F_R02 + z * J1F_R03)))
+        s = f32(1.0) + z * (J1F_S01 + z * (J1F_S02 + z * (J1F_S03 + z * (J1F_S04 + z * J1F_S05))))
+        z = f32(0.5) + r / s
+    } else {
+        z = f32(0.5)
+    }
+    return z * x
+}
+
+/// First order Bessel function of the second kind (f32).
+/// y1_f32(0) is -inf, negative arguments give NaN.
+pub fn y1_f32(x: f32): f32 {
+    var z: f32 = f32(0.0)
+    var u: f32 = f32(0.0)
+    var v: f32 = f32(0.0)
+    const ix: u32 = bits32(x)
+    if (ix & 0x7fffffff) == 0 {
+        return f32(-1.0) / f32(0.0)
+    }
+    if ix >> 31 != 0 {
+        return f32(0.0) / f32(0.0)
+    }
+    if ix >= 0x7f800000 {
+        return f32(1.0) / x
+    }
+    if ix >= 0x40000000 {
+        // |x| >= 2.
+        return j1_common_f32(ix, x, true, false)
+    }
+    if ix < 0x33000000 {
+        // x < 2^-25: -2/pi/x dominates.
+        return -J1F_TPI / x
+    }
+    z = x * x
+    u = J1F_U0[0] + z * (J1F_U0[1] + z * (J1F_U0[2] + z * (J1F_U0[3] + z * J1F_U0[4])))
+    v = f32(1.0) + z * (J1F_V0[0] + z * (J1F_V0[1] + z * (J1F_V0[2] + z * (J1F_V0[3] + z * J1F_V0[4]))))
+    return x * (u / v) + J1F_TPI * (j1_f32(x) * log_mod.log_f32(x) - f32(1.0) / x)
+}
+
+/// f32 `pone`; tables by the same ranges as the f64 path.
+fn pone_f32(x: f32): f32 {
+    var p: [6]f32 = J1F_PR2
+    var q: [5]f32 = J1F_PS2
+    const ix: u32 = bits32(x) & 0x7fffffff
+    if ix >= 0x41000000 {
+        p = J1F_PR8
+        q = J1F_PS8
+    } else if ix >= 0x409173eb {
+        p = J1F_PR5
+        q = J1F_PS5
+    } else if ix >= 0x4036d917 {
+        p = J1F_PR3
+        q = J1F_PS3
+    }
+    const z = f32(1.0) / (x * x)
+    const r = p[0] + z * (p[1] + z * (p[2] + z * (p[3] + z * (p[4] + z * p[5]))))
+    const s = f32(1.0) + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * q[4]))))
+    return f32(1.0) + r / s
+}
+
+/// f32 `qone`; tables by the same ranges as the f64 path.
+fn qone_f32(x: f32): f32 {
+    var p: [6]f32 = J1F_QR2
+    var q: [6]f32 = J1F_QS2
+    const ix: u32 = bits32(x) & 0x7fffffff
+    if ix >= 0x41000000 {
+        p = J1F_QR8
+        q = J1F_QS8
+    } else if ix >= 0x409173eb {
+        p = J1F_QR5
+        q = J1F_QS5
+    } else if ix >= 0x4036d917 {
+        p = J1F_QR3
+        q = J1F_QS3
+    }
+    const z = f32(1.0) / (x * x)
+    const r = p[0] + z * (p[1] + z * (p[2] + z * (p[3] + z * (p[4] + z * p[5]))))
+    const s = f32(1.0) + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * (q[4] + z * q[5])))))
+    return (f32(0.375) + r / s) / x
+}
+
+// ----------------------------------------------------------------
+// jn, yn (f32): upstream math/jnf.rs. No asymptotic large-x
+// branch at this width; forward recurrence covers n <= x at
+// every magnitude.
+// ----------------------------------------------------------------
+
+/// Integer order Bessel function of the first kind (f32).
+pub fn jn_f32(n: i32, x_in: f32): f32 {
+    var x = x_in
+    var ix: u32 = bits32(x)
+    var nm1: i32 = 0
+    var sign: bool = ix >> 31 != 0
+    var i: i32 = 0
+    var a: f32 = f32(0.0)
+    var b: f32 = f32(0.0)
+    var temp: f32 = f32(0.0)
+    ix = ix & 0x7fffffff
+    if ix > 0x7f800000 {
+        // NaN.
+        return x
+    }
+    // J(-n, x) = J(n, -x); |n| - 1 avoids overflow in -n.
+    if n == 0 {
+        return j0_f32(x)
+    }
+    if n < 0 {
+        nm1 = -(n + 1)
+        x = -x
+        sign = !sign
+    } else {
+        nm1 = n - 1
+    }
+    if nm1 == 0 {
+        return j1_f32(x)
+    }
+    sign = sign && (n & 1) != 0
+    x = basic.fabs_f32(x)
+    if ix == 0 || ix == 0x7f800000 {
+        // x is 0 or inf.
+        b = f32(0.0)
+    } else if f32(nm1) < x {
+        // Safe to use J(n+1, x) = 2n/x * J(n, x) - J(n-1, x).
+        a = j0_f32(x)
+        b = j1_f32(x)
+        i = 0
+        while i < nm1 {
+            i = i + 1
+            temp = b
+            b = b * (f32(2.0) * f32(i) / x) - a
+            a = temp
+        }
+    } else if ix < 0x35800000 {
+        // x < 2^-20: first Taylor term J(n, x) = (x/2)^n / n!.
+        // Upstream clamps nm1 to 8 here (underflow) rather than
+        // returning zero, so large orders at tiny x return the
+        // order-9 term; kept as upstream.
+        if nm1 > 8 {
+            nm1 = 8
+        }
+        temp = f32(0.5) * x
+        b = temp
+        a = f32(1.0)
+        i = 2
+        while i <= nm1 + 1 {
+            a = a * f32(i)
+            b = b * temp
+            i = i + 1
+        }
+        b = b / a
+    } else {
+        // Backward recurrence, as in the f64 path; Q(k) > 1e4
+        // is enough terms for f32.
+        var t: f32 = f32(0.0)
+        var q0: f32
+        var q1: f32
+        var w: f32
+        var h: f32
+        var z: f32
+        var tmp: f32 = f32(0.0)
+        var nf: f32
+        var k: i32
+        nf = f32(nm1) + f32(1.0)
+        w = f32(2.0) * nf / x
+        h = f32(2.0) / x
+        z = w + h
+        q0 = w
+        q1 = w * z - f32(1.0)
+        k = 1
+        while q1 < f32(1.0e4) {
+            k = k + 1
+            z = z + h
+            tmp = z * q1 - q0
+            q0 = q1
+            q1 = tmp
+        }
+        t = f32(0.0)
+        i = k
+        while i >= 0 {
+            t = f32(1.0) / (f32(2.0) * (f32(i) + nf) / x - t)
+            i = i - 1
+        }
+        a = t
+        b = f32(1.0)
+        // Past n*log(2n/x) ~= 88.72 the recurrent value may
+        // overflow; scale b down (see the f64 path).
+        tmp = nf * log_mod.log_f32(basic.fabs_f32(w))
+        if tmp < f32(0x1.62e3p+6) {
+            i = nm1
+            while i > 0 {
+                temp = b
+                b = f32(2.0) * f32(i) * b / x - a
+                a = temp
+                i = i - 1
+            }
+        } else {
+            i = nm1
+            while i > 0 {
+                temp = b
+                b = f32(2.0) * f32(i) * b / x - a
+                a = temp
+                // Scale b to avoid spurious overflow (2^60).
+                const x1p60 = from_bits32(0x5d800000)
+                if b > x1p60 {
+                    a = a / b
+                    t = t / b
+                    b = f32(1.0)
+                }
+                i = i - 1
+            }
+        }
+        z = j0_f32(x)
+        w = j1_f32(x)
+        if basic.fabs_f32(z) >= basic.fabs_f32(w) {
+            b = t * z / b
+        } else {
+            b = t * w / a
+        }
+    }
+    if sign {
+        return -b
+    }
+    return b
+}
+
+/// Integer order Bessel function of the second kind (f32).
+/// yn_f32(n, 0) is -inf, negative x gives NaN.
+pub fn yn_f32(n: i32, x: f32): f32 {
+    var ix: u32 = bits32(x)
+    var ib: u32 = 0
+    var nm1: i32 = 0
+    var sign: bool = ix >> 31 != 0
+    var i: i32 = 0
+    var a: f32 = f32(0.0)
+    var b: f32 = f32(0.0)
+    var temp: f32 = f32(0.0)
+    ix = ix & 0x7fffffff
+    if ix > 0x7f800000 {
+        // NaN.
+        return x
+    }
+    if sign && ix != 0 {
+        // x < 0.
+        return f32(0.0) / f32(0.0)
+    }
+    if ix == 0x7f800000 {
+        return f32(0.0)
+    }
+    if n == 0 {
+        return y0_f32(x)
+    }
+    if n < 0 {
+        nm1 = -(n + 1)
+        sign = (n & 1) != 0
+    } else {
+        nm1 = n - 1
+        sign = false
+    }
+    if nm1 == 0 {
+        if sign {
+            return -y1_f32(x)
+        }
+        return y1_f32(x)
+    }
+    a = y0_f32(x)
+    b = y1_f32(x)
+    // Quit if b is -inf.
+    ib = bits32(b)
+    i = 0
+    while i < nm1 && ib != 0xff800000 {
+        i = i + 1
+        temp = b
+        b = (f32(2.0) * f32(i) / x) * b - a
+        ib = bits32(b)
+        a = temp
+    }
+    if sign {
+        return -b
+    }
+    return b
+}
+
+fn near64(a: f64, b: f64, tol: f64): bool {
+    return basic.fabs(a - b) <= tol
+}
+
+fn near32(a: f32, b: f32, tol: f32): bool {
+    return basic.fabs_f32(a - b) <= tol
+}
+
+// Spot values below are the correctly rounded results (mpmath,
+// 40 digits); tolerances cover upstream's documented few-ulp
+// error, wider on the |x| >= 2 branches.
+test "bessel j0 y0" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    assert(j0(0.0) == 1.0 && j0(-0.0) == 1.0, "j0 zero")
+    assert(bits64(j0(inf)) == 0 && bits64(j0(-inf)) == 0, "j0 inf is +0")
+    assert(j0(nan) != j0(nan), "j0 nan")
+    assert(j0(-1.5) == j0(1.5) && j0(-5.0) == j0(5.0), "j0 even")
+    assert(j0(1.0e-200) == 1.0, "j0 tiny")
+    assert(near64(j0(0.5), 0.9384698072408129, 2.0e-15), "j0 0.5")
+    assert(near64(j0(1.0), 0.7651976865579666, 2.0e-15), "j0 1")
+    assert(near64(j0(1.5), 0.5118276717359181, 2.0e-15), "j0 1.5")
+    assert(near64(j0(5.0), -0.1775967713143383, 5.0e-13), "j0 5")
+    assert(near64(j0(10.0), -0.24593576445134834, 5.0e-13), "j0 10")
+    assert(y0(0.0) == -inf && y0(-0.0) == -inf, "y0 zero is -inf")
+    assert(y0(-1.0) != y0(-1.0), "y0 negative nan")
+    assert(y0(-inf) != y0(-inf), "y0 -inf nan")
+    assert(bits64(y0(inf)) == 0, "y0 inf is +0")
+    assert(y0(nan) != y0(nan), "y0 nan")
+    assert(near64(y0(0.5), -0.4445187335067066, 2.0e-15), "y0 0.5")
+    assert(near64(y0(1.0), 0.088256964215677, 2.0e-15), "y0 1")
+    assert(near64(y0(1.5), 0.38244892379775884, 2.0e-15), "y0 1.5")
+    assert(near64(y0(5.0), -0.3085176252490338, 5.0e-13), "y0 5")
+    assert(near64(y0(10.0), 0.05567116728359939, 5.0e-13), "y0 10")
+}
+
+test "bessel j1 y1" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    assert(bits64(j1(0.0)) == 0, "j1 +0")
+    assert(bits64(j1(-0.0)) == 0x8000000000000000, "j1 -0")
+    assert(bits64(j1(inf)) == 0 && bits64(j1(-inf)) == 0, "j1 inf is +0")
+    assert(j1(nan) != j1(nan), "j1 nan")
+    assert(j1(-1.5) == -j1(1.5) && j1(-5.0) == -j1(5.0), "j1 odd")
+    assert(near64(j1(0.5), 0.2422684576748739, 2.0e-15), "j1 0.5")
+    assert(near64(j1(1.0), 0.4400505857449335, 2.0e-15), "j1 1")
+    assert(near64(j1(1.5), 0.5579365079100996, 2.0e-15), "j1 1.5")
+    assert(near64(j1(5.0), -0.3275791375914652, 5.0e-13), "j1 5")
+    assert(near64(j1(10.0), 0.04347274616886144, 5.0e-13), "j1 10")
+    assert(y1(0.0) == -inf && y1(-0.0) == -inf, "y1 zero is -inf")
+    assert(y1(-1.0) != y1(-1.0), "y1 negative nan")
+    assert(y1(-inf) != y1(-inf), "y1 -inf nan")
+    assert(bits64(y1(inf)) == 0, "y1 inf is +0")
+    assert(y1(nan) != y1(nan), "y1 nan")
+    assert(near64(y1(0.5), -1.471472392670243, 2.0e-15), "y1 0.5")
+    assert(near64(y1(1.0), -0.7812128213002887, 2.0e-15), "y1 1")
+    assert(near64(y1(1.5), -0.4123086269739113, 2.0e-15), "y1 1.5")
+    assert(near64(y1(5.0), 0.14786314339122684, 5.0e-13), "y1 5")
+    assert(near64(y1(10.0), 0.24901542420695388, 5.0e-13), "y1 10")
+}
+
+test "bessel jn yn" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    assert(jn(0, 1.5) == j0(1.5) && jn(1, 1.5) == j1(1.5), "jn delegates")
+    assert(yn(0, 1.5) == y0(1.5) && yn(1, 1.5) == y1(1.5), "yn delegates")
+    assert(jn(-1, 1.5) == -j1(1.5), "jn -1")
+    assert(jn(-2, 1.5) == jn(2, 1.5), "jn -2 even")
+    assert(jn(-3, 1.5) == -jn(3, 1.5), "jn -3 odd")
+    assert(yn(-1, 1.5) == -y1(1.5), "yn -1")
+    assert(yn(-2, 1.5) == yn(2, 1.5), "yn -2 even")
+    assert(yn(-3, 1.5) == -yn(3, 1.5), "yn -3 odd")
+    assert(bits64(jn(2, 0.0)) == 0, "jn n>0 at +0")
+    assert(bits64(jn(3, -0.0)) == 0x8000000000000000, "jn odd n at -0")
+    assert(bits64(jn(2, inf)) == 0 && bits64(jn(3, -inf)) == 0x8000000000000000, "jn inf")
+    assert(jn(2, nan) != jn(2, nan), "jn nan")
+    assert(yn(5, 0.0) == -inf && yn(3, -0.0) == -inf, "yn zero is -inf")
+    assert(yn(-3, 0.0) == inf, "yn negative odd order at 0 is +inf")
+    assert(yn(5, -1.0) != yn(5, -1.0), "yn negative x nan")
+    assert(bits64(yn(5, inf)) == 0, "yn inf is +0")
+    assert(yn(2, nan) != yn(2, nan), "yn nan")
+    assert(near64(jn(2, 1.0), 0.11490348493190048, 2.0e-15), "jn 2 1")
+    assert(near64(jn(2, 5.0), 0.046565116277752216, 5.0e-13), "jn 2 5 forward")
+    assert(near64(jn(5, 10.0), -0.23406152818679364, 5.0e-13), "jn 5 10 forward")
+    assert(near64(jn(3, 2.0), 0.12894324947440205, 2.0e-15), "jn 3 2 backward")
+    assert(near64(jn(10, 1.0), 2.6306151236874532e-10, 1.0e-24), "jn 10 1 backward")
+    assert(near64(jn(20, 5.0), 2.7703300521289417e-11, 1.0e-25), "jn 20 5 backward")
+    assert(near64(jn(50, 10.0), 1.7845136078715953e-30, 1.0e-44), "jn 50 10 scaled")
+    assert(jn(100, 1.0) > 0.0 && near64(jn(100, 1.0) / 8.431828789626709e-189, 1.0, 1.0e-12), "jn 100 1")
+    assert(jn(1000, 1.0) == 0.0, "jn 1000 1 underflows to 0")
+    assert(jn(40, 1.0e-30) == 0.0, "jn tiny x large n underflow")
+    assert(near64(yn(2, 1.0), -1.6506826068162544, 2.0e-15), "yn 2 1")
+    assert(near64(yn(2, 5.0), 0.3676628826055245, 5.0e-13), "yn 2 5")
+    assert(near64(yn(5, 5.0), -0.4536948224911019, 5.0e-13), "yn 5 5")
+    assert(near64(yn(3, 2.0), -1.1277837768404278, 2.0e-15), "yn 3 2")
+    assert(near64(yn(10, 5.0), -25.129110095610097, 5.0e-12), "yn 10 5")
+    assert(near64(yn(20, 5.0) / -5.93396529691432e8, 1.0, 1.0e-12), "yn 20 5")
+}
+
+test "bessel j0 y0 f32" {
+    const nan32 = f32(0.0 / 0.0)
+    const inf32 = f32(1.0 / 0.0)
+    assert(j0_f32(f32(0.0)) == f32(1.0) && j0_f32(f32(-0.0)) == f32(1.0), "j0_f32 zero")
+    assert(bits32(j0_f32(inf32)) == 0 && bits32(j0_f32(-inf32)) == 0, "j0_f32 inf is +0")
+    assert(j0_f32(nan32) != j0_f32(nan32), "j0_f32 nan")
+    assert(j0_f32(f32(-1.5)) == j0_f32(f32(1.5)), "j0_f32 even")
+    assert(near32(j0_f32(f32(1.0)), f32(0.7651977), f32(1.0e-6)), "j0_f32 1")
+    assert(near32(j0_f32(f32(5.0)), f32(-0.17759677), f32(1.0e-6)), "j0_f32 5")
+    assert(y0_f32(f32(0.0)) == -inf32 && y0_f32(f32(-0.0)) == -inf32, "y0_f32 zero")
+    assert(y0_f32(f32(-1.0)) != y0_f32(f32(-1.0)), "y0_f32 negative nan")
+    assert(bits32(y0_f32(inf32)) == 0, "y0_f32 inf is +0")
+    assert(y0_f32(nan32) != y0_f32(nan32), "y0_f32 nan")
+    assert(near32(y0_f32(f32(1.0)), f32(0.08825696), f32(1.0e-6)), "y0_f32 1")
+    assert(near32(y0_f32(f32(5.0)), f32(-0.30851763), f32(1.0e-6)), "y0_f32 5")
+}
+
+test "bessel j1 y1 f32" {
+    const nan32 = f32(0.0 / 0.0)
+    const inf32 = f32(1.0 / 0.0)
+    assert(bits32(j1_f32(f32(0.0))) == 0, "j1_f32 +0")
+    assert(bits32(j1_f32(f32(-0.0))) == 0x80000000, "j1_f32 -0")
+    assert(bits32(j1_f32(inf32)) == 0 && bits32(j1_f32(-inf32)) == 0, "j1_f32 inf is +0")
+    assert(j1_f32(nan32) != j1_f32(nan32), "j1_f32 nan")
+    assert(j1_f32(f32(-1.5)) == -j1_f32(f32(1.5)), "j1_f32 odd")
+    assert(near32(j1_f32(f32(1.0)), f32(0.4400506), f32(1.0e-6)), "j1_f32 1")
+    assert(near32(j1_f32(f32(5.0)), f32(-0.32757914), f32(1.0e-6)), "j1_f32 5")
+    // The two upstream test vectors in math/j1f.rs, exact bits.
+    assert(bits32(j1_f32(from_bits32(0x401f3e49))) == 0x3effff50, "j1_f32 upstream vector")
+    assert(bits32(y1_f32(from_bits32(0x40000001))) == 0xbddb33bf, "y1_f32 upstream vector")
+    assert(y1_f32(f32(0.0)) == -inf32 && y1_f32(f32(-0.0)) == -inf32, "y1_f32 zero")
+    assert(y1_f32(f32(-1.0)) != y1_f32(f32(-1.0)), "y1_f32 negative nan")
+    assert(bits32(y1_f32(inf32)) == 0, "y1_f32 inf is +0")
+    assert(y1_f32(nan32) != y1_f32(nan32), "y1_f32 nan")
+    assert(near32(y1_f32(f32(1.0)), f32(-0.7812128), f32(1.0e-6)), "y1_f32 1")
+    assert(near32(y1_f32(f32(5.0)), f32(0.14786314), f32(1.0e-6)), "y1_f32 5")
+}
+
+test "bessel jn yn f32" {
+    const nan32 = f32(0.0 / 0.0)
+    const inf32 = f32(1.0 / 0.0)
+    assert(jn_f32(0, f32(1.5)) == j0_f32(f32(1.5)), "jn_f32 delegates 0")
+    assert(jn_f32(1, f32(1.5)) == j1_f32(f32(1.5)), "jn_f32 delegates 1")
+    assert(yn_f32(0, f32(1.5)) == y0_f32(f32(1.5)), "yn_f32 delegates 0")
+    assert(yn_f32(1, f32(1.5)) == y1_f32(f32(1.5)), "yn_f32 delegates 1")
+    assert(jn_f32(-2, f32(1.5)) == jn_f32(2, f32(1.5)), "jn_f32 -2 even")
+    assert(jn_f32(-3, f32(1.5)) == -jn_f32(3, f32(1.5)), "jn_f32 -3 odd")
+    assert(yn_f32(-1, f32(1.5)) == -y1_f32(f32(1.5)), "yn_f32 -1")
+    assert(yn_f32(-3, f32(1.5)) == -yn_f32(3, f32(1.5)), "yn_f32 -3 odd")
+    assert(bits32(jn_f32(2, f32(0.0))) == 0, "jn_f32 n>0 at +0")
+    assert(bits32(jn_f32(3, f32(-0.0))) == 0x80000000, "jn_f32 odd n at -0")
+    assert(bits32(jn_f32(2, inf32)) == 0, "jn_f32 inf")
+    assert(jn_f32(2, nan32) != jn_f32(2, nan32), "jn_f32 nan")
+    assert(yn_f32(5, f32(0.0)) == -inf32, "yn_f32 zero is -inf")
+    assert(yn_f32(-3, f32(0.0)) == inf32, "yn_f32 negative odd order at 0")
+    assert(yn_f32(5, f32(-1.0)) != yn_f32(5, f32(-1.0)), "yn_f32 negative x nan")
+    assert(bits32(yn_f32(5, inf32)) == 0, "yn_f32 inf is +0")
+    assert(yn_f32(2, nan32) != yn_f32(2, nan32), "yn_f32 nan")
+    assert(near32(jn_f32(2, f32(1.0)), f32(0.11490348), f32(1.0e-6)), "jn_f32 2 1")
+    assert(near32(jn_f32(5, f32(10.0)), f32(-0.23406153), f32(1.0e-6)), "jn_f32 5 10 forward")
+    assert(near32(jn_f32(10, f32(1.0)), f32(2.6306151e-10), f32(1.0e-16)), "jn_f32 10 1 backward")
+    assert(near32(yn_f32(2, f32(1.0)), f32(-1.6506826), f32(1.0e-6)), "yn_f32 2 1")
+    assert(near32(yn_f32(5, f32(5.0)), f32(-0.45369482), f32(1.0e-6)), "yn_f32 5 5")
+    assert(near32(yn_f32(10, f32(5.0)), f32(-25.12911), f32(1.0e-5)), "yn_f32 10 5")
+}
