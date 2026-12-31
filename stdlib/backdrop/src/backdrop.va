@@ -87,7 +87,7 @@ pub fn OwnedBackdrop.clone(self: OwnedBackdrop): OwnedBackdrop {
 /// allocator until that allocator is torn down.
 pub fn OwnedBackdrop.close(self: OwnedBackdrop): void {
     unsafe { __va_backdrop_release(self.node) }
-    return
+
 }
 
 pub fn Backdrop.child(self: Backdrop): Backdrop {
@@ -129,20 +129,20 @@ pub fn Backdrop.check(self: Backdrop): void | BackdropError {
     const kind = unsafe { __va_backdrop_done_kind(self.node) }
     if kind == 1 { return BackdropError.Canceled }
     if kind == 2 { return BackdropError.DeadlineExceeded }
-    return
+
 }
 
 /// Fire the signal without consuming the source. Idempotent.
 pub fn CancelSource.cancel(self: CancelSource): void {
     unsafe { __va_backdrop_cancel(self.node) }
-    return
+
 }
 
 /// Consume the source and cancel immediately, even while owned
 /// clones of the node are still live.
 pub fn CancelSource.close(self: CancelSource): void {
     unsafe { __va_backdrop_close(self.node) }
-    return
+
 }
 
 // Test support: this package cannot import `heap` without making
@@ -165,7 +165,7 @@ fn test_bump_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
         return mem.AllocError.OutOfMemory
     }
     state.offset = start + len
-    var out: [*]u8 = unsafe { @ptr_cast(aligned.?) }
+    const out: [*]u8 = unsafe { @ptr_cast(aligned.?) }
     return out
 }
 
@@ -192,7 +192,7 @@ fn test_bump_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     _ = buf
     _ = len
     _ = align
-    return
+
 }
 
 fn test_allocator(state: *TestBump): mem.Allocator {
