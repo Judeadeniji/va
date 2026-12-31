@@ -445,7 +445,19 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
       | _ -> expected
     in
     let ha : Hir.expr = check_expr ctx env ~expected:operand_expected a in
-    let hb : Hir.expr = check_expr ctx env ~expected:(Some ha.ety) b in
+    let ctx_b =
+      match op with
+      | Ast.And ->
+          Typeck_narrow.apply ctx
+            (Typeck_narrow.facts_of ctx env a)
+            ~then_side:true
+      | Ast.Or ->
+          Typeck_narrow.apply ctx
+            (Typeck_narrow.facts_of ctx env a)
+            ~then_side:false
+      | _ -> ctx
+    in
+    let hb : Hir.expr = check_expr ctx_b env ~expected:(Some ha.ety) b in
     let ha = adapt_literal ctx ha hb.ety in
     let hb = adapt_literal ctx hb ha.ety in
     (* Type comparison: [T == i32] and [T != str] fold to a

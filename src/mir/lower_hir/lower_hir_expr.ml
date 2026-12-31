@@ -93,17 +93,24 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
             (Mir.Load_ptr addr) span)
   | Hir.Expr_slice (base, lo, hi, inclusive) ->
       lower_slice ops st e base lo hi inclusive
-  | Hir.Expr_propagate inner -> (
-      match inner.Hir.ety with
-      | Hir.Ty_error_union _ -> lower_propagate ops st e inner
-      | _ -> lower_expr ops st inner)
+  | Hir.Expr_propagate inner -> lower_propagate ops st e inner
   | Hir.Expr_unwrap_optional inner -> (
       let v = lower_expr ops st inner in
-      match inner.Hir.ety with
-      | Hir.Ty_optional _ ->
-          B.emit_value st "unwrap" e.Hir.ety v.Mir.vprov (Mir.Unwrap_optional v)
-            span
-      | _ -> v)
+      (* Flow narrowing may already have extracted the payload: after
+         [if r == null { return }], [r] reads as the inner type and
+         lowering it unwraps the optional slot, so [r.?] is the
+         identity. Typeck marks that case by giving the operand the
+         result type itself; a real unwrap has operand [?result].
+         Comparing types (not just checking the lowered value is
+         optional) keeps a narrowed [??T] from unwrapping the inner
+         [?T] a second time. *)
+      if inner.Hir.ety = e.Hir.ety then v
+      else
+        match v.Mir.vty with
+        | Hir.Ty_optional _ ->
+            B.emit_value st "unwrap" e.Hir.ety v.Mir.vprov
+              (Mir.Unwrap_optional v) span
+        | _ -> v)
   | Hir.Expr_list elems ->
       let values = List.map (lower_expr ops st) elems in
       let kind =
@@ -781,8 +788,19 @@ and lower_slice ops st e base lo hi inclusive =
     span
 
 and lower_propagate ops st e inner =
-  let span = e.Hir.espan in
   let v = lower_expr ops st inner in
+  (* As with [.?]: flow narrowing may already have extracted the
+     success payload, making [v?] the identity, which typeck marks
+     by giving the operand the result type itself. Only an
+     error-union operand gets the error test and unwrap. *)
+  if inner.Hir.ety = e.Hir.ety then v
+  else
+    match v.Mir.vty with
+    | Hir.Ty_error_union _ -> lower_propagate_union ops st e v
+    | _ -> v
+
+and lower_propagate_union ops st e v =
+  let span = e.Hir.espan in
   let is_err =
     B.emit_value st "is_error" Hir.Ty_bool Mir.Prov_unknown (Mir.Is_error v)
       span

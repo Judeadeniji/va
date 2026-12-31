@@ -8,6 +8,27 @@ let invalid = Typeck_expr_common.invalid
 let literal_kind = Typeck_expr_common.literal_kind
 let check_assignable = Typeck_expr_common.check_assignable
 
+(* A narrowed place whose declared type wraps the narrowed type in
+   exactly the layer [.?] / [?] would remove: [??T] narrowed to [?T],
+   or [(T | E) | F] narrowed to [T | E]. The check already removed
+   that layer, so the postfix operator is the identity even though
+   the narrowed type still looks optional / an error union. A place
+   narrowed to [?T] from a plain union keeps the real unwrap. *)
+let narrowed_past_layer ctx env (x : Ast.expr) (hx_ty : Hir.ty) ~optional =
+  match Typeck_narrow.place_of ctx env x with
+  | Some (key, declared, _) -> (
+      narrowing_active ctx env key
+      &&
+      (* The layer the check removed must be the operator's own: a
+         [?T | E] narrowed past the error to [?T] still unwraps with
+         [.?], and an optional of [T | E] narrowed to [T | E] still
+         propagates with [?]. *)
+      match (optional, declared) with
+      | true, Hir.Ty_optional inner -> inner = hx_ty
+      | false, Hir.Ty_error_union (success, _) -> success = hx_ty
+      | _ -> false)
+  | None -> false
+
 let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
   let span = e.espan in
   match e.edesc with
@@ -194,6 +215,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
       let hx = check checker ctx env ~expected:None x in
       let ty =
         match hx.ety with
+        | t when narrowed_past_layer ctx env x t ~optional:false -> t
         | Hir.Ty_error_union (success, set) ->
             if ctx.in_defer then
               error ctx "E0311" span "postfix `?` is not allowed inside defer";
@@ -248,6 +270,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
       let hx = check checker ctx env ~expected:None x in
       let ty =
         match hx.ety with
+        | t when narrowed_past_layer ctx env x t ~optional:true -> t
         | Hir.Ty_optional inner -> inner
         | Hir.Ty_invalid -> Hir.Ty_invalid
         | t

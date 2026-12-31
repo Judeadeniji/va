@@ -64,3 +64,34 @@ A field only some union members have is not readable on the union.
   > EOF
   $ ../../src/main.exe check not_common.va 2>&1 | head -1
   error[E0203]: type (A | B) has no field `x`. A field is readable on a union only when every member has it; narrow first with `is`, a discriminant check, or `switch`
+
+Unwrap and propagate on an already-narrowed place are the identity:
+the check extracted the payload, so `.?` and `?` must not unwrap the
+scalar a second time.
+
+  $ cat > narrow_unwrap.va <<'EOF'
+  > enum(error) E { Bad }
+  > fn f(n: i32): i32 | E { if n == 0 { return E.Bad } return n }
+  > fn checked(a: i64): ?i64 { if a < 0 { return null } return a }
+  > struct H { pub u: ?i64 }
+  > fn g(): i32 | E {
+  >     const v = f(10)
+  >     if @is_error(v) { return E.Bad }
+  >     return v?
+  > }
+  > fn main(): i32 {
+  >     const r = checked(20)
+  >     if r == null { return 1 }
+  >     const h = H { u: 2 }
+  >     if h.u == null { return 2 }
+  >     const total = r.? + h.u.?
+  >     if total != 22 { return 3 }
+  >     const s = g()
+  >     if @is_error(s) { return 4 }
+  >     const nested: ??i64 = checked(-1)
+  >     if nested == null || nested.? != null { return 5 }
+  >     return i32(total) + s + i32(checked(10).?)
+  > }
+  > EOF
+  $ ../../src/main.exe run narrow_unwrap.va; echo "exit=$?"
+  exit=42
