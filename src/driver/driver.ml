@@ -49,10 +49,10 @@ let demand_union a b =
   | Driver_reach.Names a, Driver_reach.Names b ->
       Driver_reach.Names (List.sort_uniq compare (a @ b))
 
-let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
-    ?load_cache ?(roots = Driver_reach.Check) ?(demand = Driver_reach.All)
-    ?root_package ?(check_deps = false) ?(extra = []) ~(target : Target.t)
-    ~visited ~file source =
+let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?linted_sink
+    ?group ?profile ?load_cache ?(roots = Driver_reach.Check)
+    ?(demand = Driver_reach.All) ?root_package ?(check_deps = false)
+    ?(extra = []) ~(target : Target.t) ~visited ~file source =
   (* Identity is canonical: the entry file spelled relative and the
      same file reached through an import spelled absolute are one
      module, so a cycle is caught at the import that closes it. *)
@@ -147,9 +147,12 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
                   ~total:plan.Driver_reach.total_bodies
             | _ -> ());
             (* Lint is independently usable: syntax, correctness, and
-               guideline findings for the root file are reported even
-               when imports, parsing, typechecking, or MIR lowering
-               fail, because most families need only syntax and scope.
+               guideline findings for every own-package file in the
+               graph are reported even when imports, parsing,
+               typechecking, or MIR lowering fail, because most
+               families need only syntax and scope. Dependency and
+               stdlib files are not linted here; they answer to their
+               own package's check.
                Mandatory diagnostics keep precedence: a lint finding
                with the same code and span as an external diagnostic
                is dropped, never duplicated. On a failure path,
@@ -159,7 +162,6 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
                do not depend on broken types or a recovered AST; the
                stripped findings stay in the report and are named as
                unfixable by the fix pass. *)
-            let is_root = visited = [] in
             let report_lint ~strip_external_fixes ~strip_all_fixes
                 external_diags =
               let cli_warn =
@@ -170,7 +172,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
                    since its own manifest was already honored when it
                    was the root of its own build. *)
               let levels, manifest_error =
-                if not is_root then (Driver_lint_config.cli_only cli_warn, [])
+                if not own then (Driver_lint_config.cli_only cli_warn, [])
                 else
                   match Driver_lint_config.for_file_with_cli file cli_warn with
                   | Ok levels -> (levels, [])
@@ -184,7 +186,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
                         [ Va_base.Diagnostic.error ~code:"E0202" msg ] )
               in
               let lint, kept_external =
-                if is_root then
+                if own then
                   Driver_lint.lint_source_with levels target source
                     external_diags
                 else ([], external_diags)
@@ -242,7 +244,11 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
                 | _ -> kept
               in
               (match diag_sink with
-              | Some sink when is_root -> sink := !sink @ kept
+              | Some sink when own ->
+                  sink := !sink @ List.map (fun d -> (file, d)) kept
+              | _ -> ());
+              (match linted_sink with
+              | Some sink when own -> sink := file :: !sink
               | _ -> ());
               let promoted =
                 promoted
@@ -416,7 +422,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
                                 | Ok dep_source -> (
                                     match
                                       load_hir ?config ?source_cache
-                                        ?warning_sink ?diag_sink
+                                        ?warning_sink ?diag_sink ?linted_sink
                                         ?group:dep_group ?profile ?load_cache
                                         ~roots ~demand:dep_demand ~root_package
                                         ~check_deps
@@ -1048,6 +1054,7 @@ let check config =
   validate_sanitize config;
   let stdin_source = ref None in
   let selection_errors = ref [] in
+  let selected_files = ref [] in
   let batch = ref false in
   let roots =
     if List.mem "-" config.Cli.paths then (
@@ -1082,6 +1089,7 @@ let check config =
           exit 2
       | Ok selection ->
           selection_errors := selection.Driver_select.errors;
+          selected_files := selection.Driver_select.files;
           batch := selection.batch;
           List.iter prerr_endline selection.errors;
           if selection.batch && not config.Cli.quiet then
@@ -1141,6 +1149,19 @@ let check config =
       let dependencies = ref [] in
       let fixes_applied = ref 0 in
       let fixes_unfixable = ref 0 in
+      let selected_lint_errors = ref 0 in
+      let linted_files = ref [] in
+      let noted_unfixable = ref [] in
+      let note_unfixable file (d : Diagnostic.t) =
+        let key = (canonical_path file, d.code, d.message) in
+        if not (List.mem key !noted_unfixable) then (
+          noted_unfixable := key :: !noted_unfixable;
+          fixes_unfixable := !fixes_unfixable + 1;
+          if not config.Cli.quiet then
+            Printf.eprintf
+              "note: no machine fix applied for %s in %s (%s); fix it by hand\n"
+              d.code file d.message)
+      in
       let run_root config path source =
         let source_cache = Hashtbl.create 64 in
         Hashtbl.replace source_cache path source;
@@ -1169,8 +1190,8 @@ let check config =
               | Ok _ -> (
                   match
                     load_hir ~config ~source_cache ~warning_sink ~diag_sink
-                      ?profile ~load_cache:(Hashtbl.create 64)
-                      ~roots:Driver_reach.Check
+                      ~linted_sink:linted_files ?profile
+                      ~load_cache:(Hashtbl.create 64) ~roots:Driver_reach.Check
                       ~check_deps:config.Cli.check_deps ~target ~visited:[]
                       ~file:path source
                   with
@@ -1283,38 +1304,65 @@ let check config =
                   let failures_before = List.length !failures in
                   let sink_before = List.length !warning_sink in
                   let diags = run_root config path source in
-                  let fixable =
-                    List.filter (fun (d : Diagnostic.t) -> d.fix <> None) diags
+                  (* Fixes group by the file each diagnostic belongs
+                     to: the root and every own-package import. *)
+                  let by_file =
+                    List.fold_left
+                      (fun acc (file, (d : Diagnostic.t)) ->
+                        if d.fix = None then acc
+                        else
+                          match List.assoc_opt file acc with
+                          | Some ds ->
+                              (file, d :: ds) :: List.remove_assoc file acc
+                          | None -> acc @ [ (file, [ d ]) ])
+                      [] diags
                   in
-                  let fixed, applied =
-                    Driver_tooling.apply_fixes source fixable
+                  let results =
+                    List.filter_map
+                      (fun (file, ds) ->
+                        let text =
+                          if canonical_path file = canonical_path path then
+                            Some source
+                          else
+                            match read_source file with
+                            | Ok text -> Some text
+                            | Error _ -> None
+                        in
+                        match text with
+                        | None -> None
+                        | Some text ->
+                            let fixed, applied =
+                              Driver_tooling.apply_fixes text ds
+                            in
+                            if applied > 0 && fixed <> text then
+                              Some (file, fixed, applied)
+                            else None)
+                      by_file
                   in
-                  if applied > 0 && fixed <> source && config.Cli.dry_run then (
+                  let applied =
+                    List.fold_left (fun acc (_, _, n) -> acc + n) 0 results
+                  in
+                  let unfixable =
+                    List.filter
+                      (fun (_, (d : Diagnostic.t)) ->
+                        d.fix = None
+                        && Va_base.Lint_family.of_code d.code <> None)
+                      diags
+                  in
+                  if applied > 0 && config.Cli.dry_run then (
                     (* Dry run previews one pass: the fixed source is
                        not written, so re-checking it would read the
                        old file back through module-group expansion. *)
                     fixes_applied := !fixes_applied + applied;
-                    if not config.Cli.quiet then
-                      Printf.eprintf "would apply %d fix%s in %s\n" applied
-                        (if applied = 1 then "" else "es")
-                        path;
-                    let unfixable =
-                      List.filter
-                        (fun (d : Diagnostic.t) ->
-                          d.fix = None
-                          && Va_base.Lint_family.of_code d.code <> None)
-                        diags
-                    in
-                    fixes_unfixable := !fixes_unfixable + List.length unfixable;
                     List.iter
-                      (fun (d : Diagnostic.t) ->
+                      (fun (file, _, n) ->
                         if not config.Cli.quiet then
-                          Printf.eprintf
-                            "note: no machine fix applied for %s in %s (%s); fix it by \
-                             hand\n"
-                            d.code path d.message)
-                      unfixable)
-                  else if applied > 0 && fixed <> source && remaining > 0 then (
+                          Printf.eprintf "would apply %d fix%s in %s\n" n
+                            (if n = 1 then "" else "es")
+                            file)
+                      results;
+                    List.iter (fun (file, d) -> note_unfixable file d) unfixable)
+                  else if applied > 0 && remaining > 0 then (
                     fixes_applied := !fixes_applied + applied;
                     failures :=
                       List.filteri
@@ -1323,37 +1371,154 @@ let check config =
                         !failures;
                     warning_sink :=
                       List.filteri (fun i _ -> i < sink_before) !warning_sink;
-                    if !stdin_source = None && not config.Cli.dry_run then
-                      Out_channel.with_open_bin path (fun oc ->
-                          Out_channel.output_string oc fixed);
-                    if not config.Cli.quiet then
-                      Printf.eprintf "%s %d fix%s in %s\n"
-                        (if config.Cli.dry_run then "would apply" else "applied")
-                        applied
-                        (if applied = 1 then "" else "es")
-                        path;
-                    pass (remaining - 1) fixed)
-                  else
-                    let unfixable =
-                      List.filter
-                        (fun (d : Diagnostic.t) ->
-                          d.fix = None
-                          && Va_base.Lint_family.of_code d.code <> None)
-                        diags
-                    in
-                    fixes_unfixable := !fixes_unfixable + List.length unfixable;
                     List.iter
-                      (fun (d : Diagnostic.t) ->
+                      (fun (file, fixed, n) ->
+                        if !stdin_source = None then
+                          Out_channel.with_open_bin file (fun oc ->
+                              Out_channel.output_string oc fixed);
                         if not config.Cli.quiet then
-                          Printf.eprintf
-                            "note: no machine fix applied for %s in %s (%s); fix it by \
-                             hand\n"
-                            d.code path d.message)
-                      unfixable
+                          Printf.eprintf "applied %d fix%s in %s\n" n
+                            (if n = 1 then "" else "es")
+                            file)
+                      results;
+                    let source =
+                      match
+                        List.find_opt
+                          (fun (file, _, _) ->
+                            canonical_path file = canonical_path path)
+                          results
+                      with
+                      | Some (_, fixed, _) -> fixed
+                      | None -> source
+                    in
+                    pass (remaining - 1) source)
+                  else
+                    List.iter (fun (file, d) -> note_unfixable file d) unfixable
                 in
                 pass 4 source)
               else ignore (run_root config path source))
         roots;
+      (* [--lint]/[--fix] cover every selected package or folder
+         file, not only the entry root and its import graph: a
+         scratch or helper file nobody imports yet still lints.
+         Plain check keeps its graph-only surface. Files already
+         linted as roots are skipped; imported own-package files
+         were linted in the graph and their text dedupes in the
+         warning sink, while fixes below see the post-fix source. *)
+      if (config.Cli.lint || config.Cli.lint_fix) && !stdin_source = None then
+        List.iter
+          (fun file ->
+            if
+              Filename.check_suffix file ".va"
+              && (not
+                    (List.exists
+                       (fun root -> canonical_path root = canonical_path file)
+                       roots))
+              && not
+                   (List.exists
+                      (fun seen -> canonical_path seen = canonical_path file)
+                      !linted_files)
+            then
+              match read_source file with
+              | Error _ -> ()
+              | Ok initial ->
+                  let target = List.hd plan.plan_targets in
+                  let levels =
+                    match
+                      Driver_lint_config.for_file_with_cli file config.Cli.warn
+                    with
+                    | Ok levels -> levels
+                    | Error _ -> Driver_lint_config.cli_only config.Cli.warn
+                  in
+                  let rec lint_pass remaining source =
+                    let parse_broken =
+                      snd (Va_syntax.Parser.parse_file_recover target source)
+                      <> []
+                    in
+                    let lint = Driver_lint.lint_source levels target source in
+                    let lint =
+                      if parse_broken then
+                        List.map
+                          (fun (d : Diagnostic.t) -> { d with fix = None })
+                          lint
+                      else lint
+                    in
+                    let kept, promoted =
+                      Driver_diag.apply_warning_policy ~levels (Some config)
+                        lint
+                    in
+                    let fixable =
+                      List.filter (fun (d : Diagnostic.t) -> d.fix <> None) kept
+                    in
+                    let fixed, applied =
+                      if config.Cli.lint_fix then
+                        Driver_tooling.apply_fixes source fixable
+                      else (source, 0)
+                    in
+                    if applied > 0 && fixed <> source && config.Cli.dry_run then (
+                      fixes_applied := !fixes_applied + applied;
+                      if not config.Cli.quiet then
+                        Printf.eprintf "would apply %d fix%s in %s\n" applied
+                          (if applied = 1 then "" else "es")
+                          file;
+                      List.iter
+                        (fun (d : Diagnostic.t) ->
+                          if
+                            d.fix = None
+                            && Va_base.Lint_family.of_code d.code <> None
+                          then note_unfixable file d)
+                        kept;
+                      if kept <> [] && not config.Cli.quiet then (
+                        let text =
+                          Driver_diag.format_diagnostics ~config ~file ~source
+                            ~segments:[] kept
+                        in
+                        if not (List.mem text !warning_sink) then
+                          warning_sink := !warning_sink @ [ text ];
+                        selected_lint_errors :=
+                          !selected_lint_errors
+                          + List.length
+                              (List.filter
+                                 (fun (d : Diagnostic.t) ->
+                                   d.severity = Diagnostic.Error)
+                                 kept)
+                          + if promoted then 1 else 0))
+                    else if applied > 0 && fixed <> source && remaining > 0 then (
+                      fixes_applied := !fixes_applied + applied;
+                      Out_channel.with_open_bin file (fun oc ->
+                          Out_channel.output_string oc fixed);
+                      if not config.Cli.quiet then
+                        Printf.eprintf "applied %d fix%s in %s\n" applied
+                          (if applied = 1 then "" else "es")
+                          file;
+                      lint_pass (remaining - 1) fixed)
+                    else (
+                      if config.Cli.lint_fix then
+                        List.iter
+                          (fun (d : Diagnostic.t) ->
+                            if
+                              d.fix = None
+                              && Va_base.Lint_family.of_code d.code <> None
+                            then note_unfixable file d)
+                          kept;
+                      if kept <> [] && not config.Cli.quiet then (
+                        let text =
+                          Driver_diag.format_diagnostics ~config ~file ~source
+                            ~segments:[] kept
+                        in
+                        if not (List.mem text !warning_sink) then
+                          warning_sink := !warning_sink @ [ text ];
+                        selected_lint_errors :=
+                          !selected_lint_errors
+                          + List.length
+                              (List.filter
+                                 (fun (d : Diagnostic.t) ->
+                                   d.severity = Diagnostic.Error)
+                                 kept)
+                          + if promoted then 1 else 0))
+                  in
+                  lint_pass 4 initial)
+          !selected_files;
       List.iter
         (fun text ->
           match config.Cli.message_format with
@@ -1406,7 +1571,7 @@ let check config =
             + max 1
                 (count_occurrences "error[" msg
                 + count_occurrences "\"severity\":\"error\"" msg))
-          0 failures
+          !selected_lint_errors failures
       in
       if !batch && not config.Cli.quiet then
         Printf.eprintf
@@ -1423,7 +1588,8 @@ let check config =
              "; diagnostics truncated by --error-limit (pass --error-limit=0 \
               to show all)"
            else "");
-      if !selection_errors <> [] then exit 2 else if failures <> [] then exit 1
+      if !selection_errors <> [] then exit 2
+      else if failures <> [] || !selected_lint_errors > 0 then exit 1
 
 let explain config =
   match config.Cli.source with

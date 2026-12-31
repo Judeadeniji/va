@@ -368,6 +368,13 @@ it can prove, alongside the mandatory error, and plain `va check` still reports 
 the fixes it withholds because they depend on types that did not check, such as removing a
 redundant cast, so you can fix the type error first and run `--fix` again.
 
+Lint coverage is your own package, not just the entry file. `--lint` and `--fix` report findings in
+every selected package or folder file and in own-package files reached through imports, including a
+helper nobody imports yet, and `--fix` writes each fix to the file it belongs to. Dependency and
+standard library files are not linted by your check; they answer to their own package's check.
+Plain `va check` keeps its narrower surface: the entry, its import graph, mandatory errors, and
+enforced families.
+
 There are no `va lint` or `va fix` commands. Typing either is an unknown-command error that points
 at `va check --lint`, `va check --fix`, and `va fmt`.
 

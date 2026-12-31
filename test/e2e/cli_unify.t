@@ -191,3 +191,27 @@ type-dependent fix it withholds:
   1
   $ ../../src/main.exe check --fix brokenfix.va >/dev/null 2>&1; echo exit=$?
   exit=1
+
+Lint covers own-package files beyond the entry: an imported helper
+with a type error still lints, and an unimported selected file lints
+under --lint while plain check stays graph-only. --fix writes the
+file each finding belongs to:
+
+  $ mkdir -p pkg2
+  $ printf 'name = "app2"\nversion = "0.1.0"\n' > pkg2/va.toml
+  $ printf 'const helper = @import("helper")\nfn main(): i32 { return helper.value() }\n' > pkg2/main.va
+  $ printf 'pub fn value(): i32 {\n    var unused_value = 1\n    var y = 2\n    y = y\n    var bad: i32 = "no"\n    return y + bad\n}\n' > pkg2/helper.va
+  $ printf 'fn scratch(): i32 {\n    var unused_scratch = 1\n    var z = 3\n    z = z\n    return z\n}\n' > pkg2/scratch.va
+  $ (cd pkg2 && ../../../src/main.exe check --lint 2>&1 | grep -oE '\[(W0001|W0009|E0300)\]' | sort | uniq -c)
+        1 [E0300]
+        3 [W0001]
+        2 [W0009]
+  $ (cd pkg2 && ../../../src/main.exe check 2>&1 | grep -oE '\[(W0001|W0009|E0300)\]' | sort | uniq -c)
+        1 [E0300]
+        1 [W0001]
+        1 [W0009]
+  $ (cd pkg2 && ../../../src/main.exe check --fix 2>&1 | grep -c 'applied .* fix.* in .*helper.va'); grep -c 'y = y' pkg2/helper.va; grep -c 'z = z' pkg2/scratch.va
+  2
+  0
+  0
+  [1]
