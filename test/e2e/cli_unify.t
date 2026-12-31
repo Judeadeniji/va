@@ -144,8 +144,8 @@ named, --dry-run writes nothing:
   $ printf 'fn BadName(): i32 { var x = 5\n    return x }\nfn main(): i32 { return BadName() }\n' > fixme.va
   $ ../../src/main.exe check --fix -Wnaming fixme.va; echo exit=$?; grep -c 'const x' fixme.va
   applied 1 fix in fixme.va
-  note: no machine fix for W0027 in fixme.va (function `BadName` should be snake_case); fix it by hand
-  note: no machine fix for W0027 in fixme.va (constant `x` should be SCREAMING_SNAKE_CASE); fix it by hand
+  note: no machine fix applied for W0027 in fixme.va (function `BadName` should be snake_case); fix it by hand
+  note: no machine fix applied for W0027 in fixme.va (constant `x` should be SCREAMING_SNAKE_CASE); fix it by hand
   warning[W0027]: function `BadName` should be snake_case
     --> fixme.va:1:4
     |
@@ -168,3 +168,26 @@ named, --dry-run writes nothing:
     |                      ^
   exit=0
   1
+
+Lint is independently usable: a type error does not hide lint
+findings, and --fix applies syntax-safe fixes while naming the
+type-dependent fix it withholds:
+
+  $ printf 'fn main(): i32 {\n    var unused_value = 1\n    var bad: i32 = "no"\n    var y = 2\n    y = y\n    return i32(y) + bad\n}\n' > broken.va
+  $ ../../src/main.exe check --lint broken.va 2>&1 | grep -oE '\[(W0001|W0009|W0012|E0300)\]' | sort | uniq -c
+        1 [E0300]
+        1 [W0001]
+        1 [W0009]
+        1 [W0012]
+  $ ../../src/main.exe check --lint broken.va >/dev/null 2>&1; echo exit=$?
+  exit=1
+  $ cp broken.va brokenfix.va
+  $ ../../src/main.exe check --fix brokenfix.va 2>&1 | grep -E 'applied|no machine fix'; grep -c 'y = y' brokenfix.va; grep -c 'i32(y)' brokenfix.va
+  applied 2 fixes in brokenfix.va
+  applied 1 fix in brokenfix.va
+  note: no machine fix applied for W0012 in brokenfix.va (redundant cast: this value already has type `i32`, so the cast does nothing; remove it); fix it by hand
+  note: no machine fix applied for W0001 in brokenfix.va (unused variable `unused_value`); fix it by hand
+  0
+  1
+  $ ../../src/main.exe check --fix brokenfix.va >/dev/null 2>&1; echo exit=$?
+  exit=1

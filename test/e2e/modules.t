@@ -88,6 +88,11 @@ uniform return inference (private and pub, mutual recursion).
   > fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check badimport.va 2>&1; true
+  error[W0001]: unused import `nope`
+    --> badimport.va:1:7
+    |
+  1 | const nope = @import("does/not/exist")
+    |       ^^^^
   error[E0202]: unknown import "does/not/exist" from badimport.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
     --> badimport.va:1:22
     |

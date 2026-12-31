@@ -357,9 +357,16 @@ source under that file identity, so package context, imports, and diagnostic nam
 `va check --fix` applies the verified machine fixes some diagnostics carry, such as removing a
 redundant cast, an identity operation, a needless `return`, an unnecessary `unsafe`, or an unused
 `#[allow(...)]`, and changing a never-changed `var` to `const`. It implies `--lint`, re-checks the
-fixed source, and reports what remains; findings with no machine fix are named as unfixable, never
+fixed source, and reports what remains; findings with no machine fix applied are named, never
 skipped silently. `--dry-run` previews and writes nothing. Formatting whole files stays `va fmt`'s
 job: `--fix` does not reformat. `va check --fix va.toml` runs the manifest migration.
+
+Lint does not wait for a clean typecheck. When a file has a type error, an unknown import, or a
+broken dependency, `va check --lint` still reports the syntax, correctness, and guideline findings
+it can prove, alongside the mandatory error, and plain `va check` still reports enforced families.
+`va check --fix` in that state applies the fixes that only depend on syntax and scope, and names
+the fixes it withholds because they depend on types that did not check, such as removing a
+redundant cast, so you can fix the type error first and run `--fix` again.
 
 There are no `va lint` or `va fix` commands. Typing either is an unknown-command error that points
 at `va check --lint`, `va check --fix`, and `va fmt`.

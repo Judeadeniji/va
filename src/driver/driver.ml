@@ -146,6 +146,156 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
                   ~kept:plan.Driver_reach.kept_bodies
                   ~total:plan.Driver_reach.total_bodies
             | _ -> ());
+            (* Lint is independently usable: syntax, correctness, and
+               guideline findings for the root file are reported even
+               when imports, parsing, typechecking, or MIR lowering
+               fail, because most families need only syntax and scope.
+               Mandatory diagnostics keep precedence: a lint finding
+               with the same code and span as an external diagnostic
+               is dropped, never duplicated. On a failure path,
+               fixes carried by external (type-dependent) diagnostics
+               are stripped, and on parse-broken source every fix is
+               stripped, so [va check --fix] only applies fixes that
+               do not depend on broken types or a recovered AST; the
+               stripped findings stay in the report and are named as
+               unfixable by the fix pass. *)
+            let is_root = visited = [] in
+            let report_lint ~strip_external_fixes ~strip_all_fixes
+                external_diags =
+              let cli_warn =
+                match config with Some c -> c.Cli.warn | None -> []
+              in
+              (* The root package's manifest sets levels for its own
+                   files; a dependency answers to CLI flags only here,
+                   since its own manifest was already honored when it
+                   was the root of its own build. *)
+              let levels, manifest_error =
+                if not is_root then (Driver_lint_config.cli_only cli_warn, [])
+                else
+                  match Driver_lint_config.for_file_with_cli file cli_warn with
+                  | Ok levels -> (levels, [])
+                  | Error msg ->
+                      let msg =
+                        if String.starts_with ~prefix:"error[E0202]: " msg then
+                          String.sub msg 15 (String.length msg - 15)
+                        else msg
+                      in
+                      ( Driver_lint_config.cli_only cli_warn,
+                        [ Va_base.Diagnostic.error ~code:"E0202" msg ] )
+              in
+              let lint, kept_external =
+                if is_root then
+                  Driver_lint.lint_source_with levels target source
+                    external_diags
+                else ([], external_diags)
+              in
+              let strip_fix (d : Diagnostic.t) = { d with fix = None } in
+              let kept_external =
+                if strip_external_fixes || strip_all_fixes then
+                  List.map strip_fix kept_external
+                else kept_external
+              in
+              let lint =
+                if strip_all_fixes then List.map strip_fix lint else lint
+              in
+              let all_warnings = kept_external @ manifest_error @ lint in
+              let seen = ref [] in
+              let all_warnings =
+                List.filter
+                  (fun (d : Diagnostic.t) ->
+                    let key =
+                      (d.code, d.span.Span.start_off, d.span.Span.end_off)
+                    in
+                    if List.mem key !seen then false
+                    else (
+                      seen := key :: !seen;
+                      true))
+                  all_warnings
+              in
+              let kept, promoted =
+                Driver_diag.apply_warning_policy ~levels config all_warnings
+              in
+              (* Plain [va check] reports mandatory errors and
+                   enforced lint families; guideline warnings belong
+                   to [va check --lint] (or an explicit -W<family> /
+                   -Werror). Other commands keep reporting compiler
+                   warnings as before. *)
+              let kept =
+                match config with
+                | Some c
+                  when c.Cli.command = Cli.Check && (not c.Cli.lint)
+                       && (not c.Cli.lint_fix)
+                       && not (List.mem "error" c.Cli.warn) ->
+                    List.filter
+                      (fun (d : Diagnostic.t) ->
+                        d.severity = Diagnostic.Error
+                        ||
+                        match Lint_family.of_code d.code with
+                        | None -> true
+                        | Some family ->
+                            List.exists
+                              (fun w ->
+                                w = family.Lint_family.fname
+                                || w = Lint_family.group_name)
+                              c.Cli.warn)
+                      kept
+                | _ -> kept
+              in
+              (match diag_sink with
+              | Some sink when is_root -> sink := !sink @ kept
+              | _ -> ());
+              let promoted =
+                promoted
+                || List.exists
+                     (fun d ->
+                       d.Va_base.Diagnostic.severity = Va_base.Diagnostic.Error)
+                     kept
+              in
+              let quiet =
+                match config with Some c -> c.Cli.quiet | None -> false
+              in
+              (if kept <> [] && not quiet then
+                 let text =
+                   Driver_diag.format_diagnostics ?config ~file ~source
+                     ~segments kept
+                 in
+                 match warning_sink with
+                 | Some sink ->
+                     if not (List.mem text !sink) then sink := !sink @ [ text ]
+                 | None -> prerr_endline text);
+              (kept, promoted)
+            in
+            (* On a failure path only [va check] gains the lint
+               report; build, run, and test keep their old error
+               surface. *)
+            let report_lint_on_failure ~parse_broken external_diags =
+              match config with
+              | Some c when c.Cli.command = Cli.Check ->
+                  ignore
+                    (report_lint ~strip_external_fixes:true
+                       ~strip_all_fixes:parse_broken external_diags)
+              | _ -> ()
+            in
+            (* A failed pass still reports lint: lint-family
+               diagnostics the pass produced join the syntax lint
+               report, mandatory diagnostics stay the error. *)
+            let failure_with_lint ~parse_broken diags =
+              let mandatory, external_lint =
+                List.partition
+                  (fun (d : Diagnostic.t) -> Lint_family.of_code d.code = None)
+                  diags
+              in
+              report_lint_on_failure ~parse_broken external_lint;
+              match mandatory with
+              | [] ->
+                  Error
+                    "error: lint diagnostics at deny or forbid level, or \
+                     warnings promoted by -Werror"
+              | _ ->
+                  Error
+                    (Driver_diag.format_diagnostics ?config ~file ~source
+                       ~segments mandatory)
+            in
             let demand_for literal =
               match reach_plan with
               | None -> Driver_reach.All
@@ -292,7 +442,9 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
               load_imports []
                 (List.map (fun (l, span) -> (l, l, span)) literals)
             with
-            | Error _ as e -> e
+            | Error _ as e ->
+                report_lint_on_failure ~parse_broken:(snd parsed <> []) [];
+                e
             | Ok deps -> (
                 (* A module loaded again under a wider demand replaces
                    its cache entry; snapshots embedded by earlier
@@ -345,9 +497,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
                             file_ast)
                 with
                 | Error diags ->
-                    Error
-                      (Driver_diag.format_diagnostics ?config ~file ~source
-                         ~segments diags)
+                    failure_with_lint ~parse_broken:(snd parsed <> []) diags
                 | Ok hir -> (
                     let canonical = canonical_path in
                     (* Imported type declarations join the root module so MIR
@@ -405,105 +555,13 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
                       timed profile Driver_timing.Mir ~stdlib (fun () ->
                           Va_mir.lower_module_with_warnings ~target hir)
                     with
-                    | Error diags ->
-                        Error
-                          (Driver_diag.format_diagnostics ?config ~file ~source
-                             ~segments diags)
+                    | Error diags -> failure_with_lint ~parse_broken:false diags
                     | Ok (mir, warnings) ->
-                        let is_root = visited = [] in
-                        let cli_warn =
-                          match config with Some c -> c.Cli.warn | None -> []
+                        let _kept, promoted =
+                          report_lint ~strip_external_fixes:false
+                            ~strip_all_fixes:false
+                            (hir.Va_hir.Hir.mwarnings @ warnings)
                         in
-                        (* The root package's manifest sets levels for
-                           its own files; a dependency answers to CLI
-                           flags only here, since its own manifest was
-                           already honored when it was the root of its
-                           own build. *)
-                        let levels, manifest_error =
-                          if is_root then
-                            match
-                              Driver_lint_config.for_file_with_cli file cli_warn
-                            with
-                            | Ok levels -> (levels, [])
-                            | Error msg ->
-                                let msg =
-                                  if
-                                    String.starts_with ~prefix:"error[E0202]: "
-                                      msg
-                                  then String.sub msg 15 (String.length msg - 15)
-                                  else msg
-                                in
-                                ( Driver_lint_config.cli_only cli_warn,
-                                  [ Va_base.Diagnostic.error ~code:"E0202" msg ]
-                                )
-                          else (Driver_lint_config.cli_only cli_warn, [])
-                        in
-                        let all_warnings =
-                          if is_root then
-                            let lint, kept_external =
-                              Driver_lint.lint_source_with levels target source
-                                (hir.Va_hir.Hir.mwarnings @ warnings)
-                            in
-                            kept_external @ manifest_error @ lint
-                          else
-                            hir.Va_hir.Hir.mwarnings @ warnings @ manifest_error
-                        in
-                        let kept, promoted =
-                          Driver_diag.apply_warning_policy ~levels config
-                            all_warnings
-                        in
-                        (* Plain [va check] reports mandatory errors and
-                           enforced lint families; guideline warnings
-                           belong to [va check --lint] (or an explicit
-                           -W<family> / -Werror). Other commands keep
-                           reporting compiler warnings as before. *)
-                        let kept =
-                          match config with
-                          | Some c
-                            when c.Cli.command = Cli.Check && (not c.Cli.lint)
-                                 && (not c.Cli.lint_fix)
-                                 && not (List.mem "error" c.Cli.warn) ->
-                              List.filter
-                                (fun (d : Diagnostic.t) ->
-                                  d.severity = Diagnostic.Error
-                                  ||
-                                  match Lint_family.of_code d.code with
-                                  | None -> true
-                                  | Some family ->
-                                      List.exists
-                                        (fun w ->
-                                          w = family.Lint_family.fname
-                                          || w = Lint_family.group_name)
-                                        c.Cli.warn)
-                                kept
-                          | _ -> kept
-                        in
-                        (match diag_sink with
-                        | Some sink when is_root -> sink := !sink @ kept
-                        | _ -> ());
-                        let promoted =
-                          promoted
-                          || List.exists
-                               (fun d ->
-                                 d.Va_base.Diagnostic.severity
-                                 = Va_base.Diagnostic.Error)
-                               kept
-                        in
-                        let quiet =
-                          match config with
-                          | Some c -> c.Cli.quiet
-                          | None -> false
-                        in
-                        (if kept <> [] && not quiet then
-                           let text =
-                             Driver_diag.format_diagnostics ?config ~file
-                               ~source ~segments kept
-                           in
-                           match warning_sink with
-                           | Some sink ->
-                               if not (List.mem text !sink) then
-                                 sink := !sink @ [ text ]
-                           | None -> prerr_endline text);
                         if promoted then
                           Error
                             "error: lint diagnostics at deny or forbid level, \
@@ -1252,7 +1310,7 @@ let check config =
                       (fun (d : Diagnostic.t) ->
                         if not config.Cli.quiet then
                           Printf.eprintf
-                            "note: no machine fix for %s in %s (%s); fix it by \
+                            "note: no machine fix applied for %s in %s (%s); fix it by \
                              hand\n"
                             d.code path d.message)
                       unfixable)
@@ -1288,7 +1346,7 @@ let check config =
                       (fun (d : Diagnostic.t) ->
                         if not config.Cli.quiet then
                           Printf.eprintf
-                            "note: no machine fix for %s in %s (%s); fix it by \
+                            "note: no machine fix applied for %s in %s (%s); fix it by \
                              hand\n"
                             d.code path d.message)
                       unfixable
