@@ -26,7 +26,11 @@ type state = {
   offset : Ast.ty -> string -> int option;
   type_pred : string -> Ast.ty -> bool option;
   mem_gate :
-    string -> Ast.ty list -> Va_base.Span.t -> Va_base.Diagnostic.t list;
+    (string * Ast.field list) list ->
+    string ->
+    Ast.ty list ->
+    Va_base.Span.t ->
+    Va_base.Diagnostic.t list;
   mutable diags : Va_base.Diagnostic.t list;
   mutable generated : Ast.item list;
   mutable cache : (string * string) list;

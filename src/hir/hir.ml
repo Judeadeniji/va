@@ -149,7 +149,7 @@ and stmt_desc =
 
 and assign_target = Target_expr of expr | Target_pattern of pattern
 and binding_kind = Bind_const | Bind_comptime_const | Bind_var
-and visibility = Private | Pub | Pub_package
+and visibility = Private | Pub
 
 and param = {
   pname : string option;
@@ -194,6 +194,7 @@ and item_desc =
       finline : string option;
       fcold : bool;
       fdeprecated : string option;
+      fguard : (int * ty) option;
       fbody : block option;
     }
   | Item_struct of {
@@ -270,6 +271,8 @@ type member = {
   mem_vis : visibility;
   mem_kind : member_kind;
   mem_unsafe : bool;
+  mem_guard : (int * ty) option;
+      (** #[narrows(param, Type)]: parameter index and narrowed type. *)
 }
 
 type module_ = {

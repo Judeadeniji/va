@@ -70,7 +70,7 @@ a closed, documented set: `@size_of(T)`, `@align_of(T)`,
 `@volatile_load(ptr)`, `@volatile_store(ptr, value)`, `@type_info(T)`,
 `@type_eq(A, B)`, `@is_error(x)`, `@name_of(decl)`, and
 `@variant_of(x)`. `@type_eq(A, B)` is the explicit form of the type
-comparison `A == B` (decision 0100): a compile-time bool, nominal
+comparison `A == B` (decision 0101): a compile-time bool, nominal
 identity, aliases expanded, re-exports naming the original
 declaration. `@type_eq(value, T)` is the reflection form: whether
 the type of `value` is `T`, with `value` typechecked but not
@@ -117,7 +117,7 @@ type checker, and unreachable branches are still parsed (so they cannot rot
 silently into syntax errors).
 
 Type comparison extends conditional compilation to generic code
-(decision 0100). An `if` whose condition depends on a type
+(decision 0101). An `if` whose condition depends on a type
 (`T == i32`, `@type_eq(T, i32)`, `@size_of(T) == 4`), a `comptime if`
 whose condition is known at compile time, and a `switch` over a type
 typecheck only the taken side or selected arm. Case types in a type
@@ -126,7 +126,7 @@ required. A plain `if` with an ordinary runtime condition checks
 both branches.
 
 **Open sub-questions.** Resolved for type-dependent and
-compile-time-known conditionals by decision 0100: parsed always,
+compile-time-known conditionals by decision 0101: parsed always,
 type-checked only if reachable, so platform-specific and
 type-specific code can reference symbols that only exist on the side
 that takes it.

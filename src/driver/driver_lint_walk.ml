@@ -269,9 +269,13 @@ and walk_if st (ife : Ast.if_expr) =
   (match ife.if_else with
   | Some (Ast.Else_block blk) ->
       warn_empty st blk "else";
+      (* A branch on a builtin target fact or a compile-time
+         condition keeps its [else]: another target or instantiation
+         takes it. *)
       if
         as_stmt && (not comptime_cond)
         && Driver_lint_expr.block_diverges ife.if_then
+        && not (List.mem "builtin" (Driver_lint_scan.expr_reads ife.if_cond))
       then
         warn st "W0020" blk.bspan
           "the branch above always leaves, so this `else` is not needed; move \
@@ -445,15 +449,6 @@ and walk_item st (item : Ast.item) =
       in
       match item.idesc with
       | Ast.Item_fn f ->
-          if
-            f.fowner = None && f.fvis = Ast.Pub_package
-            && List.exists
-                 (fun (param : Ast.param) ->
-                   match param.pdesc with
-                   | Ast.Param_name id -> id.name = "self"
-                   | Ast.Param_pattern _ | Ast.Param_variadic -> false)
-                 f.fsig.params
-          then note_site st "legacy_method";
           check_pub f.fvis f.fname.nspan;
           walk_sig st f.fsig;
           Option.iter
@@ -560,8 +555,7 @@ and walk_item st (item : Ast.item) =
                         },
                         match b.bvis with
                         | Ast.Private -> "const "
-                        | Ast.Pub -> "pub const "
-                        | Ast.Pub_package -> "pub(package) const " )
+                        | Ast.Pub -> "pub const " )
             | _ -> declare_pattern st "variable" b.bpattern)
       | Ast.Item_test t ->
           if t.test_vis <> Ast.Private then

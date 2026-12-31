@@ -9,6 +9,7 @@ open Escape_check_prov
 let diag code span message = Diagnostic.error ~code ~span message
 
 type ctx = {
+  fn : Mir.fn;
   fn_refs : string list IntMap.t;
   closure_captures : Mir.value list IntMap.t;
   synchronized : string list list;
@@ -191,7 +192,25 @@ let transfer_instr ctx st (instr : Mir.instr) =
                 report_sink ctx span "passed to an extern function"
                   (Some arg.Mir.vid))
             args;
-        if path = Some [ "thread"; "spawn" ] then
+        if path = Some [ "thread"; "spawn" ] then (
+          (* Spawn failure cleanup is generated per spawn site from
+             the capture layout. A function value whose captures are
+             not visible here could carry a must-consume handle that
+             nobody would finish if starting the child fails, so it
+             cannot be spawned, including inside [unsafe]: [unsafe]
+             asserts synchronization and cannot assert an obligation
+             away. Safe code already rejects this shape in the race
+             checker; this is the backstop for [unsafe]. *)
+          (match args with
+          | f :: _ when Mir.closure_capture_tys ctx.fn f = None ->
+              report ctx
+                (diag "E0518" span
+                   "this function value cannot be spawned, because its \
+                    captures are not visible here, so if starting the child \
+                    fails the compiler cannot finish any must-consume handle \
+                    it captured. Spawn a named function or a closure literal, \
+                    whose captures the compiler can see")
+          | _ :: _ | [] -> ());
           List.iter
             (fun arg ->
               if st.scope_depth = 0 && contains_view ctx arg.Mir.vty then
@@ -204,13 +223,12 @@ let transfer_instr ctx st (instr : Mir.instr) =
               | Mir.Prov_backdrop_stack _ when st.scope_depth > 0 -> ()
               | Mir.Prov_frame ("closure", _) when st.scope_depth > 0 -> ()
               | Mir.Prov_frame ("closure", _)
-                when match IntMap.find_opt arg.Mir.vid ctx.closure_captures with
-                     | Some captures ->
+                when match Mir.closure_capture_tys ctx.fn arg with
+                     | Some capture_tys ->
                          List.for_all
-                           (fun (c : Mir.value) ->
-                             Mir.is_move_crossable_ty_in ctx.decls
-                               ctx.synchronized c.Mir.vty)
-                           captures
+                           (Mir.is_move_crossable_ty_in ctx.decls
+                              ctx.synchronized)
+                           capture_tys
                      | None -> false ->
                   (* Move capture: every capture copies into the spawn
                      state block, so nothing points into this frame.
@@ -230,7 +248,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                   (diag "E0512" span
                      "mutable pointer/slice argument cannot be passed to \
                       unscoped thread.spawn"))
-            args;
+            args);
         let st =
           apply_out_pairs
             ~report:(fun prov sink -> escape_diag ctx span prov sink)
@@ -407,6 +425,7 @@ let check_fn module_name decls synchronized summaries out_summaries
   let run_block collect block =
     let ctx =
       {
+        fn;
         fn_refs;
         closure_captures;
         synchronized;

@@ -775,6 +775,19 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
         match eval_expr env v with
         | IVec (lane, elems) -> CV.reduce_vec name lane elems
         | _ -> raise Fail)
+    | ("sqrt" | "fabs" | "ceil" | "floor" | "trunc" | "rint"), [ arg ] -> (
+        match eval_expr env arg with
+        | IFloat x ->
+            IFloat
+              (match name with
+              | "sqrt" -> float_sqrt x
+              | "fabs" -> float_fabs x
+              | _ -> float_round_integral name x)
+        | _ -> raise Fail)
+    | "fma", [ a; b; c ] -> (
+        match (eval_expr env a, eval_expr env b, eval_expr env c) with
+        | IFloat x, IFloat y, IFloat z -> IFloat (float_fma x y z)
+        | _ -> raise Fail)
     | _ -> raise Fail
   and eval_binary env op a b =
     match op with

@@ -802,7 +802,9 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
           match expecteds with
           | Some exps -> (
               match List.nth_opt exps i with Some e -> e | None -> None)
-          | None -> if i = 0 then expected else None
+          | None ->
+              if i = 0 || Typeck_ops_float.is_float_intrinsic name then expected
+              else None
         in
         check_expr ctx env ~expected:arg_expected a)
       value_args
@@ -1003,6 +1005,8 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
                type)";
             Hir.Ty_invalid
         | None, _ -> Hir.Ty_invalid)
+    | "sqrt" | "fabs" | "ceil" | "floor" | "trunc" | "rint" | "fma" ->
+        Typeck_ops_float.check ctx span name hargs
     | "byte_swap" | "clz" | "ctz" | "pop_count" -> (
         match one_arg () with
         | Some arg when T.is_int arg.ety ->

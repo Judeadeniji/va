@@ -3,42 +3,6 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 open Typeck_expr_common
 
-let is_narrowing ctx env (cond0 : Ast.expr) =
-  let rec go neg (cond : Ast.expr) =
-    match cond.edesc with
-    | Ast.Expr_unary (Ast.Not, inner) -> go (not neg) inner
-    | Ast.Expr_binary
-        ( Ast.Is_type,
-          { Ast.edesc = Ast.Expr_name [ id ]; _ },
-          { Ast.edesc = Ast.Expr_type member_ast; _ } ) -> (
-        match Name_res.lookup env id.name with
-        | Some sym ->
-            let member = T.resolve_ty ctx member_ast in
-            let remaining =
-              match sym.sty with
-              | Hir.Ty_union members -> (
-                  match
-                    List.filter (fun m -> not (T.ty_equal m member)) members
-                  with
-                  | [ single ] -> single
-                  | rest -> Hir.Ty_union rest)
-              | Hir.Ty_error_union (success, set) ->
-                  if T.ty_equal member success then
-                    match set with
-                    | [ single ] -> Hir.Ty_named single
-                    | _ -> Hir.Ty_error
-                  else success
-              | Hir.Ty_optional inner ->
-                  if member = Hir.Ty_null then inner else Hir.Ty_null
-              | _ -> sym.sty
-            in
-            if neg then Some (id.name, remaining, member, sym.sspan)
-            else Some (id.name, member, remaining, sym.sspan)
-        | None -> None)
-    | _ -> None
-  in
-  go false cond0
-
 (* Compile-time-known condition for branch pruning. A plain [if] only
    prunes when the condition depends on a type ([T == i32],
    [@type_eq], [@size_of(T)] and friends), because that is what makes
@@ -162,23 +126,9 @@ let check_if_both checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr
              })
     | _ -> env
   in
-  let then_ctx, else_ctx =
-    match
-      match is_narrowing ctx env ife.if_cond with
-      | Some _ as r -> r
-      | None -> narrowing_of ctx env ife.if_cond
-    with
-    | Some (name, err_ty, success, bspan) ->
-        ( {
-            ctx with
-            narrowing = (name, err_ty, ref true, bspan) :: ctx.narrowing;
-          },
-          {
-            ctx with
-            narrowing = (name, success, ref true, bspan) :: ctx.narrowing;
-          } )
-    | None -> (ctx, ctx)
-  in
+  let facts = Typeck_narrow.facts_of ctx env ife.if_cond in
+  let then_ctx = Typeck_narrow.apply ctx facts ~then_side:true in
+  let else_ctx = Typeck_narrow.apply ctx facts ~then_side:false in
   let then_ctx =
     match ife.if_capture with
     | Some id -> Typeck_stmt_const.shadow_comptime then_ctx [ id.name ]
@@ -710,13 +660,9 @@ let check_while checker ctx env label (cond : Ast.expr) capture
      every iteration, including reads before the assignment. *)
   List.iter (invalidate_narrowing_name ctx) (mutated_names body);
   let ctx =
-    match is_narrowing ctx env cond with
-    | Some (name, then_ty, _, bspan) ->
-        {
-          ctx with
-          narrowing = (name, then_ty, ref true, bspan) :: ctx.narrowing;
-        }
-    | None -> ctx
+    Typeck_narrow.apply ctx
+      (Typeck_narrow.facts_of ctx env cond)
+      ~then_side:true
   in
   let ctx' =
     Typeck_stmt_const.shadow_comptime

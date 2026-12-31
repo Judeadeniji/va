@@ -29,7 +29,11 @@ type state = {
   offset : Ast.ty -> string -> int option;
   type_pred : string -> Ast.ty -> bool option;
   mem_gate :
-    string -> Ast.ty list -> Va_base.Span.t -> Va_base.Diagnostic.t list;
+    (string * Ast.field list) list ->
+    string ->
+    Ast.ty list ->
+    Va_base.Span.t ->
+    Va_base.Diagnostic.t list;
   mutable diags : D.t list;
   mutable generated : Ast.item list;
   mutable cache : (string * string) list; (* key, generated name *)
@@ -747,7 +751,7 @@ let template_of_path st names =
                 List.find_opt
                   (fun t ->
                     t.tname = name
-                    && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package)
+                    && (t.tvis = Ast.Pub || t.tmodule = st.current_module)
                     &&
                     match t.tmodule with
                     | Some m -> String.starts_with ~prefix:(canonical ^ "/") m
@@ -859,7 +863,7 @@ let transform_name_of ops st depth subst locals (e : Ast.expr) args =
             (t.tname = method_id.name
             || String.ends_with ~suffix:("$" ^ method_id.name) t.tname)
             && (not t.tret_type)
-            && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package
+            && (t.tvis = Ast.Pub
                || t.tmodule = st.current_module
                ||
                match st.env with

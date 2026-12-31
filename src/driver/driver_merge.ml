@@ -321,14 +321,32 @@ let dedup_by key xs =
         true))
     xs
 
+(* Same function can arrive twice when a module was loaded under two
+   reachability demands: once with an unreached body removed from a
+   later copy is impossible, but a stubbed or partial copy must never
+   win over the real body. *)
+let dedup_fns fns =
+  let best = Hashtbl.create 256 in
+  let size (fn : Mir.fn) =
+    List.fold_left
+      (fun acc (b : Mir.block) -> acc + List.length b.Mir.binstrs)
+      0 fn.Mir.fblocks
+  in
+  List.iter
+    (fun fn ->
+      match Hashtbl.find_opt best fn.Mir.fname with
+      | Some existing when size existing >= size fn -> ()
+      | _ -> Hashtbl.replace best fn.Mir.fname fn)
+    fns;
+  dedup_by
+    (fun fn -> fn.Mir.fname)
+    (List.map (fun fn -> Hashtbl.find best fn.Mir.fname) fns)
+
 let merge_mir modules : Mir.module_ =
   Va_mir.Mir_specialize.specialize
     {
       Mir.mname = "";
-      mfns =
-        dedup_by
-          (fun fn -> fn.Mir.fname)
-          (List.concat_map (fun m -> m.Mir.mfns) modules);
+      mfns = dedup_fns (List.concat_map (fun m -> m.Mir.mfns) modules);
       mglobals =
         dedup_by
           (fun g -> g.Mir.gname)

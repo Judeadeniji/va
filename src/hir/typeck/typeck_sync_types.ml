@@ -7,7 +7,7 @@ module T = Typeck_types
    interface, on every build:
 
    - every field is private;
-   - no pub/pub(package) method (or free function taking the type)
+   - no pub method (or free function taking the type)
      returns a pointer, slice, string view, function value, join
      handle, or an aggregate containing one, except the synchronized
      type itself, another synchronized type, a sync/atomic handle, or

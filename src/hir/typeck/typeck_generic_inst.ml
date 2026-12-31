@@ -159,7 +159,7 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
       (* The defining module is an implementation module of the mem
          package ([mem/src/allocator.va]), not the entry identity. *)
       if Typeck_container_gate.template_in_package "mem" t then
-        st.diags <- st.mem_gate t.tname targs span @ st.diags;
+        st.diags <- st.mem_gate st.structs t.tname targs span @ st.diags;
       let name = mangled_template t targs in
       st.cache <- (key, name) :: st.cache;
       st.instantiations <-

@@ -402,10 +402,7 @@ and target_to_string = function
   | Target_expr e -> expr_to_string e
   | Target_pattern p -> pattern_to_string p
 
-and vis_to_string = function
-  | Private -> ""
-  | Pub -> "pub "
-  | Pub_package -> "pub(package) "
+and vis_to_string = function Private -> "" | Pub -> "pub "
 
 and binding_kind = function
   | Bind_const -> "const"

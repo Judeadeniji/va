@@ -831,7 +831,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
      The defining functions are prefixed by type ([mutex_init],
      [once_init], [frozen_freeze], [list_init], [string_on_buf],
      [duration_from_seconds]) in the type's module and are
-     [pub(package)], so the prefixed spelling is not a public
+     unmarked, so the prefixed spelling is not a public
      free function. *)
   let assoc_call =
     match callee.edesc with
@@ -870,7 +870,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                       match template_of_path st ctor_path with
                       | Some _ as t -> t
                       | None -> (
-                          (* The defining template is [pub(package)]:
+                          (* The defining template is unmarked:
                              not an imported path, but reachable
                              through this associated form. Resolve
                              the import alias to its canonical
@@ -893,7 +893,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                                   with
                                   | Some t
                                     when t.tvis = Ast.Pub
-                                         || t.tvis = Ast.Pub_package ->
+                                         || t.tmodule = st.current_module ->
                                       Some t
                                   | _ -> None)
                               | None -> None)
@@ -954,7 +954,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                       | [] -> [ ctor ]
                     in
                     (* Mark the module segment internal: the
-                       defining function is [pub(package)], reached
+                       defining function is unmarked, reached
                        only through this associated form, never by
                        its prefixed spelling in source. *)
                     let ctor_path =
@@ -1032,13 +1032,13 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                          [list_deinit], [map_get]) because several
                          owners share method names; the self-type
                          match in [infer_method] selects the right
-                         one. They are [pub(package)], so the
+                         one. They are unmarked, so the
                          prefixed spelling is not a public free
                          function. *)
                           String.ends_with ~suffix:("$" ^ method_id.name)
                             t.tname)
                           && (not t.tret_type)
-                          && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package
+                          && (t.tvis = Ast.Pub
                              || t.tmodule = st.current_module
                              ||
                              match st.env with
@@ -1232,7 +1232,8 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
                             template_of_key st (canonical ^ "\x00" ^ ctor)
                           with
                           | Some t
-                            when t.tvis = Ast.Pub || t.tvis = Ast.Pub_package ->
+                            when t.tvis = Ast.Pub
+                                 || t.tmodule = st.current_module ->
                               Some t
                           | _ -> None)
                       | None -> None)
