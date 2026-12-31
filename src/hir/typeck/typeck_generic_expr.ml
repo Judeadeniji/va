@@ -1060,6 +1060,22 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
           match List.assoc_opt id.name st.aliases with
           | Some _ as ty -> ty
           | None -> None))
+  | Ast.Expr_list elems ->
+      (* Tuple literal: element types from each element, so
+         [pair.0.push(x)] infers through the tuple. An element with
+         no known type keeps its slot as invalid. *)
+      Some
+        {
+          Ast.tdesc =
+            Ast.Ty_tuple
+              (List.map
+                 (fun elem ->
+                   match receiver_ty ops st subst locals elem with
+                   | Some ty -> ty
+                   | None -> { Ast.tdesc = Ast.Ty_invalid; tspan = elem.espan })
+                 elems);
+          tspan = recv.espan;
+        }
   | Ast.Expr_tuple_index (inner, index) -> (
       match receiver_ty ops st subst locals inner with
       | Some ty -> (
@@ -1118,49 +1134,77 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
                       | None -> None)
                   | _ -> None)
             in
-            match template with
-            | Some t ->
-                let targs =
-                  List.filter_map
-                    (fun (a : Ast.arg) -> ops.type_arg st 0 subst a.arg_expr)
-                    type_call_args
-                in
-                let targs =
-                  let extra = List.length targs - List.length t.ttype_params in
-                  if extra > 0 then List.filteri (fun i _ -> i >= extra) targs
-                  else targs
-                in
-                if List.length targs = List.length t.ttype_params then (
-                  let subst =
-                    List.map2
-                      (fun (pname, _) arg -> (pname, arg))
-                      t.ttype_params targs
+            let from_template =
+              match template with
+              | Some t ->
+                  let targs =
+                    List.filter_map
+                      (fun (a : Ast.arg) -> ops.type_arg st 0 subst a.arg_expr)
+                      type_call_args
                   in
-                  let saved = st.env in
-                  st.env <- Some t;
-                  let result = Option.map (ops.ty st 0 subst) t.tsig.ret in
-                  st.env <- saved;
-                  result)
-                else None
-            | None -> (
-                match List.find_opt (fun (n, _, _) -> n = ctor) st.fn_decls with
-                | Some (_, sig_, _) ->
-                    Option.map (subst_written_ty subst) sig_.Ast.ret
-                | None -> None)
+                  let targs =
+                    let extra =
+                      List.length targs - List.length t.ttype_params
+                    in
+                    if extra > 0 then List.filteri (fun i _ -> i >= extra) targs
+                    else targs
+                  in
+                  if List.length targs = List.length t.ttype_params then (
+                    let subst =
+                      List.map2
+                        (fun (pname, _) arg -> (pname, arg))
+                        t.ttype_params targs
+                    in
+                    let saved = st.env in
+                    st.env <- Some t;
+                    let result = Option.map (ops.ty st 0 subst) t.tsig.ret in
+                    st.env <- saved;
+                    result)
+                  else None
+              | None -> (
+                  match
+                    List.find_opt (fun (n, _, _) -> n = ctor) st.fn_decls
+                  with
+                  | Some (_, sig_, _) ->
+                      Option.map (subst_written_ty subst) sig_.Ast.ret
+                  | None -> None)
+            in
+            match from_template with
+            | Some _ as ty -> ty
+            | None ->
+                (* Imported associated constructor whose owner is an
+                   alias ([collections.Bytes.init]): no type
+                   arguments are written, so the declared return
+                   type names the instantiation. *)
+                Typeck_generic_imported.lookup_fn_ret st
+                  (path @ [ method_id.name ])
           in
           match base.edesc with
-          | Ast.Expr_name path
-            when match List.rev path with
-                 | last :: _ ->
-                     String.length last.Ast.name > 0
-                     && last.Ast.name.[0] >= 'A'
-                     && last.Ast.name.[0] <= 'Z'
-                 | [] -> false -> (
-              let names = List.map (fun i -> i.Ast.name) path in
-              match assoc_ret names [] with
-              | Some _ as ty -> ty
-              | None ->
-                  Some { Ast.tdesc = Ast.Ty_name path; tspan = recv.espan })
+          | (Ast.Expr_name _ | Ast.Expr_field _)
+            when match path_of_expr base with
+                 | Some path -> (
+                     match List.rev path with
+                     | last :: _ ->
+                         String.length last > 0
+                         && last.[0] >= 'A'
+                         && last.[0] <= 'Z'
+                     | [] -> false)
+                 | None -> false -> (
+              (* Associated constructor, possibly through a module
+                 alias chain ([collections.Bytes.init]). *)
+              match path_of_expr base with
+              | Some names -> (
+                  match assoc_ret names [] with
+                  | Some _ as ty -> ty
+                  | None ->
+                      Some
+                        {
+                          Ast.tdesc =
+                            Ast.Ty_name
+                              (List.map (fun n -> ident n recv.espan) names);
+                          tspan = recv.espan;
+                        })
+              | None -> None)
           | Ast.Expr_call (type_callee, type_args) -> (
               match path_of_expr type_callee with
               | Some path -> (
@@ -1191,6 +1235,14 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
                                   List.map (subst_written_ty subst) targs );
                             tspan = recv.espan;
                           })
+              | None -> None)
+          | Ast.Expr_name _ | Ast.Expr_field _ -> (
+              (* Imported plain function ([fs.read_file(...)]): its
+                 declared return type is the receiver type. *)
+              match path_of_expr base with
+              | Some path ->
+                  Typeck_generic_imported.lookup_fn_ret st
+                    (path @ [ method_id.name ])
               | None -> None)
           | _ -> None)
       | _ -> (
@@ -1246,8 +1298,8 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
                       let result = Option.map (ops.ty st 0 subst) t.tsig.ret in
                       st.env <- saved;
                       result
-                  | None -> None)
-              | _ -> None)
+                  | None -> Typeck_generic_imported.lookup_fn_ret st path)
+              | _ -> Typeck_generic_imported.lookup_fn_ret st path)
           | None -> None))
   | Ast.Expr_field (recv2, field) -> (
       (* Field receiver such as [self.bytes.push(x)]: resolve the
@@ -1266,20 +1318,55 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
                 | None -> ty)
             | _ -> ty
           in
-          match (unwrap base_ty).tdesc with
+          let base_ty = unwrap base_ty in
+          match base_ty.tdesc with
           | Ast.Ty_name path -> (
               let name =
                 match List.rev path with last :: _ -> last.Ast.name | [] -> ""
               in
               match List.assoc_opt name st.structs with
-              | Some fields ->
-                  Option.map
-                    (fun (f : Ast.field) -> f.fty)
-                    (List.find_opt
-                       (fun (f : Ast.field) -> f.fname.name = field.name)
-                       fields)
-              | None -> None)
+              | Some fields -> (
+                  match
+                    Option.map
+                      (fun (f : Ast.field) -> f.fty)
+                      (List.find_opt
+                         (fun (f : Ast.field) -> f.fname.name = field.name)
+                         fields)
+                  with
+                  | Some _ as ty -> ty
+                  | None ->
+                      Typeck_generic_imported.lookup_field_ty st base_ty
+                        field.name)
+              | None ->
+                  Typeck_generic_imported.lookup_field_ty st base_ty field.name)
+          | Ast.Ty_applied _ ->
+              Typeck_generic_imported.lookup_field_ty st base_ty field.name
           | _ -> None))
+  | Ast.Expr_index (base, index) -> (
+      match receiver_ty ops st subst locals base with
+      | Some { Ast.tdesc = Ast.Ty_slice (_, elem); _ }
+      | Some { Ast.tdesc = Ast.Ty_array (_, elem); _ } ->
+          Some elem
+      | Some { Ast.tdesc = Ast.Ty_tuple elems; _ } -> (
+          (* Array literal local: element types tracked as a tuple. *)
+          match index.edesc with
+          | Ast.Expr_literal lit ->
+              Option.bind (int_of_string_opt lit.ltext) (List.nth_opt elems)
+          | _ -> (
+              match elems with
+              | elem :: rest
+                when List.for_all
+                       (fun other -> encode_ty other = encode_ty elem)
+                       rest ->
+                  Some elem
+              | _ -> None))
+      | _ -> None)
+  | Ast.Expr_unary (Ast.Deref, inner) -> (
+      match receiver_ty ops st subst locals inner with
+      | Some { Ast.tdesc = Ast.Ty_pointer elem; _ }
+      | Some { Ast.tdesc = Ast.Ty_many_pointer elem; _ } ->
+          Some elem
+      | _ -> None)
   | _ -> None
 
 and infer_method ops st depth subst locals (t : template) recv args span :

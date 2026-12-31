@@ -413,10 +413,11 @@ per-request arena pattern from chapter 8 made concrete.
 Two specializations cover the common byte and text cases.
 `collections.Bytes` is an alias for `List(u8)`, created with
 `collections.Bytes.on_buf(buf)` or `collections.Bytes.init(alloc)`.
-Annotate that binding as `collections.List(u8)`: through the alias,
-method calls such as `bytes.push(...)` do not resolve today, while
-the annotated binding works. That is a compiler limitation to write
-around, not a rule of the API.
+The binding needs no annotation: `var bytes =
+collections.Bytes.init(alloc)` infers `collections.List(u8)`, and
+method calls such as `bytes.push(...)` resolve from the receiver,
+the same as a binding inferred from any function returning a
+generic instantiation, such as `fs.read_file(...)`.
 `collections.String` is a growable UTF-8 string built on a byte
 list: `collections.String.on_buf(buf)` inside an `unsafe` block
 (you assert the buffer is not written through another alias while
@@ -447,7 +448,7 @@ fn main(): void | error {
     fmt.println("owned {}", [owned.as_str()])?
     unsafe { owned.deinit() }
 
-    var bytes: collections.List(u8) = collections.Bytes.init(alloc)
+    var bytes = collections.Bytes.init(alloc)
     bytes.push(u8(65))?
     fmt.println("bytes {} {}", [bytes.len(), bytes.get(0).?])?
     unsafe { bytes.deinit() }
@@ -1163,11 +1164,13 @@ and explicit allocators, or cross to the operating system through FFI
 
 ## Common mistakes
 
-- **Forgetting the type annotation on a `Bytes` binding.** A direct
-  `var xs = collections.List(i32).init(alloc)` resolves `xs.push(42)`
-  from the receiver, and so does a direct `Map(K, V)` construction.
-  Through the `collections.Bytes` alias it does not: annotate
-  `var bytes: collections.List(u8) = collections.Bytes.init(alloc)`.
+- **Annotating where inference already knows.** A binding inferred
+  from a constructor, an alias constructor such as
+  `collections.Bytes.init(alloc)`, or a function returning a generic
+  instantiation such as `fs.read_file(...)` carries the full type,
+  and method calls resolve from the receiver. An annotation is only
+  needed when you want to pin a different type than the initializer
+  produces.
 - **Letting the allocator state die first.** The `Allocator` value borrows
   the `Fixed` or `Arena` it came from, and containers borrow the
   allocator. Declare storage, then allocator, then containers, and tear
@@ -1213,8 +1216,7 @@ and explicit allocators, or cross to the operating system through FFI
 - `collections.List(T)` and `collections.Map(K, V)` are type functions.
   Choose buffer-backed or allocator-backed storage, and call
   `deinit()` inside `unsafe` for allocator-backed storage. `String`
-  and `Bytes` cover growable text and bytes; annotate a `Bytes`
-  binding as `collections.List(u8)`.
+  and `Bytes` cover growable text and bytes.
 - `io.Reader` and `io.Writer` are explicit interface values with
   in-memory adapters and hosted standard streams; `fmt` formats into
   buffers, frames, allocators, and any writer under the

@@ -432,7 +432,50 @@ let lower_file checker ~target ~name ?(user_modules = [])
         comptime_fns;
       }
     in
-    Typeck_generic.expand ~consts:consts1
+    (* Declared return and field types of imported declarations, so
+       receiver inference sees through a binding inferred from an
+       imported plain function ([fs.read_file(...)?]) or associated
+       constructor ([collections.Bytes.init(alloc)]). *)
+    let canonicals =
+      List.map (fun (_, canonical, _, _) -> canonical) user_modules
+      @ List.map fst ctx_base.user_modules
+    in
+    let imported_fn_rets =
+      List.concat_map
+        (fun (_, canonical, same_package, members) ->
+          List.filter_map
+            (fun (m : Hir.member) ->
+              match (m.Hir.mem_kind, m.Hir.mem_ty, m.Hir.mem_vis) with
+              | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub
+              | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub_package
+                when m.Hir.mem_vis = Hir.Pub || same_package ->
+                  Some
+                    ( canonical,
+                      m.Hir.mem_name,
+                      Typeck_generic_imported.ast_of_hir_ty ~canonicals
+                        fn_ty.Hir.ret )
+              | _ -> None)
+            members)
+        user_modules
+    in
+    let imported_field_tys =
+      List.concat_map
+        (fun (key, fields) ->
+          let module_id, struct_name =
+            match String.split_on_char '\x00' key with
+            | [ module_id; struct_name ] -> (module_id, struct_name)
+            | _ -> ("", key)
+          in
+          List.map
+            (fun (f : Hir.field) ->
+              ( module_id,
+                struct_name,
+                f.Hir.fname,
+                Typeck_generic_imported.ast_of_hir_ty ~canonicals f.Hir.fty ))
+            fields)
+        ctx_base.imported_structs
+    in
+    Typeck_generic.expand ~consts:consts1 ~imported_fn_rets ~imported_field_tys
       ~layout:(Typeck_layout.layout_of_ast_ty layout_ctx)
       ~offset:(Typeck_layout.offset_of_ast_ty layout_ctx)
       ~type_pred:(Typeck_mem_gate.type_pred_of_ast layout_ctx)

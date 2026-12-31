@@ -40,6 +40,12 @@ type state = {
   decl_tys : (string * Ast.ty list) list;
       (** Member types of named struct, enum, and alias declarations, keyed by
           canonical identity or bare name. *)
+  imported_fn_rets : (string * string * Ast.ty) list;
+      (** Declared return types of imported plain functions and associated
+          constructors: canonical module, member name, return type. *)
+  imported_field_tys : (string * string * string * Ast.ty) list;
+      (** Declared field types of imported structs: canonical module, struct
+          name, field name, field type. *)
   mutable span_stack : Va_base.Span.t list;
       (** Call spans of the generic instantiations being expanded, innermost
           first. *)

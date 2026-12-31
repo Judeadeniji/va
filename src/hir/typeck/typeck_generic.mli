@@ -34,6 +34,8 @@ val expand :
   ?imported:(string list * Typeck_generic_state.template) list ->
   ?alias_paths:(string list * string) list ->
   ?decl_tys:(string * Va_syntax.Ast.ty list) list ->
+  ?imported_fn_rets:(string * string * Va_syntax.Ast.ty) list ->
+  ?imported_field_tys:(string * string * string * Va_syntax.Ast.ty) list ->
   ?current_module:string ->
   Va_syntax.Ast.file ->
   result

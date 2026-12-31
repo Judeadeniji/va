@@ -41,6 +41,10 @@ type state = {
   mutable count : int;
   mutable capped : bool;
   decl_tys : (string * Ast.ty list) list;
+  imported_fn_rets : (string * string * Ast.ty) list;
+  (* canonical module, member name, declared return type *)
+  imported_field_tys : (string * string * string * Ast.ty) list;
+  (* canonical module, struct name, field name, declared field type *)
   mutable span_stack : Va_base.Span.t list;
   mutable reported_formations : (string * Va_base.Span.t * string) list;
   mutable ret_ty : Ast.ty option;

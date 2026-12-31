@@ -178,3 +178,111 @@ pub crosses packages:
   > VA
   $ ../../src/main.exe check other/badpriv.va 2>/dev/null; echo exit=$?
   exit=1
+
+Inferred generic instantiation keeps its methods: a binding from an
+imported plain function returning a generic type, and from an alias
+constructor, resolves receiver methods with no annotation.
+
+  $ cat > inferred.va <<'EOF'
+  > const fs = @import("fs")
+  > const io = @import("io")
+  > const heap = @import("heap")
+  > const backdrop = @import("backdrop")
+  > const collections = @import("collections")
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     var gpa = heap.gpa()
+  >     const alloc = gpa.allocator()
+  >     var content = fs.read_file(bd, alloc, "./inferred.va")?
+  >     var bytes = collections.Bytes.init(alloc)
+  >     bytes.push(u8(65))?
+  >     var out = io.stdout()
+  >     out.write_all(bd, bytes.view())?
+  >     _ = content.view()
+  >     defer unsafe {
+  >         content.deinit()
+  >         bytes.deinit()
+  >         gpa.deinit()
+  >     }
+  > }
+  > EOF
+  $ ../../src/main.exe run inferred.va
+  A
+
+Imported helper module: generic return, struct field receiver, and
+destructured bindings keep their methods.
+
+  $ cat > helpers.va <<'EOF'
+  > const collections = @import("collections")
+  > const mem = @import("mem")
+  > pub struct Holder {
+  >     pub xs: collections.List(u8)
+  > }
+  > pub fn make_holder(alloc: mem.Allocator): Holder {
+  >     return Holder { xs: collections.Bytes.init(alloc) }
+  > }
+  > pub fn make_list(alloc: mem.Allocator): collections.List(u8) | mem.AllocError {
+  >     return collections.Bytes.init(alloc)
+  > }
+  > EOF
+  $ cat > inferred2.va <<'EOF'
+  > const helpers = @import("./helpers")
+  > const heap = @import("heap")
+  > fn main(): void | error {
+  >     var gpa = heap.gpa()
+  >     const alloc = gpa.allocator()
+  >     var holder = helpers.make_holder(alloc)
+  >     holder.xs.push(u8(1))?
+  >     var [xs, n] = [helpers.make_list(alloc)?, i32(2)]
+  >     xs.push(u8(2))?
+  >     _ = n
+  >     defer unsafe {
+  >         holder.xs.deinit()
+  >         xs.deinit()
+  >         gpa.deinit()
+  >     }
+  > }
+  > EOF
+  $ ../../src/main.exe check inferred2.va; echo exit=$?
+  exit=0
+
+Unknown method on an inferred instantiation names the type in source
+form, with its package, and no internal hash.
+
+  $ cat > inferred_bad.va <<'EOF'
+  > const collections = @import("collections")
+  > const heap = @import("heap")
+  > fn main(): void | error {
+  >     var gpa = heap.gpa()
+  >     var xs = collections.Bytes.init(gpa.allocator())
+  >     xs.nope()
+  >     defer unsafe {
+  >         xs.deinit()
+  >         gpa.deinit()
+  >     }
+  > }
+  > EOF
+  $ ../../src/main.exe check inferred_bad.va 2>&1 | grep -o "type collections.List(u8) has no field .nope."
+  type collections.List(u8) has no field `nope`
+
+A private field call reports the private field once, with no stacked
+arity or argument errors after it.
+
+  $ cat > private_call.va <<'EOF'
+  > const collections = @import("collections")
+  > const heap = @import("heap")
+  > fn main(): void | error {
+  >     var gpa = heap.gpa()
+  >     const alloc = gpa.allocator()
+  >     var xs = collections.Bytes.init(alloc)
+  >     defer unsafe {
+  >         alloc.free(xs)
+  >         xs.deinit()
+  >         gpa.deinit()
+  >     }
+  > }
+  > EOF
+  $ ../../src/main.exe check private_call.va 2>&1 | grep -c "error\["
+  1
+  $ ../../src/main.exe check private_call.va 2>&1 | grep -o "field .free. of .Allocator. is private"
+  field `free` of `Allocator` is private

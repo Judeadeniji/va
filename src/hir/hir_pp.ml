@@ -4,11 +4,24 @@ let join = String.concat " "
 
 (* Canonical defining paths display as their module basename: identity
    is the full path, but diagnostics should read [nb.P], not a tmpdir. *)
-let demangle segment =
+let rec demangle segment =
   (* Type function instantiations are named [List$i32] internally;
      diagnostics show the source form [List(i32)]. *)
+  let is_hash s =
+    String.length s = 8
+    && String.for_all
+         (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+         s
+  in
   match String.split_on_char '$' segment with
   | [] | [ _ ] -> segment
+  | name :: hash :: args when is_hash hash && args <> [] ->
+      (* Cross-module instantiation [List$<module hash>$u8]: the hash
+         is module identity, not a type argument. *)
+      demangle (name ^ "$" ^ String.concat "$" args)
+  | owner :: method_name :: hash :: args when is_hash hash && args <> [] ->
+      (* Instantiated method [List$deinit$<module hash>$u8]. *)
+      owner ^ "." ^ demangle (method_name ^ "$" ^ String.concat "$" args)
   | name :: args ->
       let rec decode arg =
         let strip prefix =
@@ -18,18 +31,26 @@ let demangle segment =
                  (String.length arg - String.length prefix))
           else None
         in
-        match strip "slice_" with
-        | Some rest -> "[]" ^ decode rest
+        match strip "cslice_" with
+        | Some rest -> "[]const " ^ decode rest
         | None -> (
-            match strip "opt_" with
-            | Some rest -> "?" ^ decode rest
+            match strip "slice_" with
+            | Some rest -> "[]" ^ decode rest
             | None -> (
-                match strip "ptr_" with
-                | Some rest -> "*" ^ decode rest
-                | None ->
-                    if String.contains arg '_' then
-                      String.map (fun c -> if c = '_' then '.' else c) arg
-                    else arg))
+                match strip "manyptr_" with
+                | Some rest -> "[*]" ^ decode rest
+                | None -> (
+                    match strip "opt_" with
+                    | Some rest -> "?" ^ decode rest
+                    | None -> (
+                        match strip "ptr_" with
+                        | Some rest -> "*" ^ decode rest
+                        | None ->
+                            if String.contains arg '_' then
+                              String.map
+                                (fun c -> if c = '_' then '.' else c)
+                                arg
+                            else arg))))
       in
       name ^ "(" ^ String.concat ", " (List.map decode args) ^ ")"
 

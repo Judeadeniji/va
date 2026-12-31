@@ -33,6 +33,7 @@ val int_literal_fits : string -> Hir.int_width -> bool
 val int_literal_default_width : string -> Hir.int_width option
 val literal_base_ty : string -> Hir.ty option
 val struct_fields : Typeck_state.ctx -> string list -> Hir.field list option
+val display_ty : Typeck_state.ctx -> Hir.ty -> string
 
 val check_field_vis :
   Typeck_state.ctx -> string list -> Hir.field -> Va_base.Span.t -> unit

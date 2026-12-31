@@ -689,6 +689,11 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
               then ". Use the `" ^ id.name ^ "()` accessor instead"
               else ". Mark the field `pub` if it should be shared"
             in
+            (* A private or pub(package) field already produced its
+               error; returning the field type would stack arity and
+               argument errors on a call of it, so the access is
+               invalid from here on. *)
+            let diags_before = List.length !(ctx.diags) in
             (match path with
             | [ module_id; sname ] -> (
                 (* Qualified imported type: fields are private unless pub;
@@ -803,20 +808,23 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                     | _ -> ())
                 | None -> ())
             | _ -> ());
-            match T.method_ty ctx recv.ety id.name with
-            | Some t -> t
-            | None -> (
-                match T.enum_variants ctx path with
-                | Some (_, variants)
-                  when List.exists (fun v -> v.Hir.vname = id.name) variants ->
-                    recv.ety
-                | _ ->
-                    error ctx "E0203" span
-                      ("type "
-                      ^ Hir_pp.ty_to_string recv.ety
-                      ^ " has no field `" ^ id.name ^ "`");
-                    Hir.Ty_invalid))
+            if List.length !(ctx.diags) > diags_before then Hir.Ty_invalid
+            else
+              match T.method_ty ctx recv.ety id.name with
+              | Some t -> t
+              | None -> (
+                  match T.enum_variants ctx path with
+                  | Some (_, variants)
+                    when List.exists (fun v -> v.Hir.vname = id.name) variants
+                    ->
+                      recv.ety
+                  | _ ->
+                      error ctx "E0203" span
+                        ("type " ^ T.display_ty ctx recv.ety ^ " has no field `"
+                       ^ id.name ^ "`");
+                      Hir.Ty_invalid))
         | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> (
+            let diags_before = List.length !(ctx.diags) in
             (match inner with
             | Hir.Ty_named path -> (
                 let fields, defining_module =
@@ -872,20 +880,21 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                     | _ -> ())
                 | None -> ())
             | _ -> ());
-            match T.method_ty ctx inner id.name with
-            | Some t -> t
-            | None ->
-                error ctx "E0203" span
-                  ("type "
-                  ^ Hir_pp.ty_to_string recv.ety
-                  ^ " has no field `" ^ id.name ^ "`");
-                Hir.Ty_invalid)
+            if List.length !(ctx.diags) > diags_before then Hir.Ty_invalid
+            else
+              match T.method_ty ctx inner id.name with
+              | Some t -> t
+              | None ->
+                  error ctx "E0203" span
+                    ("type " ^ T.display_ty ctx recv.ety ^ " has no field `"
+                   ^ id.name ^ "`");
+                  Hir.Ty_invalid)
         | t -> (
             match T.method_ty ctx t id.name with
             | Some ty -> ty
             | None ->
                 error ctx "E0203" span
-                  ("type " ^ Hir_pp.ty_to_string t ^ " has no field `" ^ id.name
+                  ("type " ^ T.display_ty ctx t ^ " has no field `" ^ id.name
                  ^ "`");
                 Hir.Ty_invalid)
       in

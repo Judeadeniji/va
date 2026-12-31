@@ -107,6 +107,69 @@ and transform_stmt_expected ops st depth subst locals expected (s : Ast.stmt) :
                         | Some ty ->
                             (id.name, subst_written_ty subst ty) :: locals
                         | None -> locals))
+                | Ast.Pat_tuple _ | Ast.Pat_record _ -> (
+                    (* Destructured bindings carry element and field
+                       types, so generic methods on them infer. *)
+                    let init_ty =
+                      match locals_binding.binit with
+                      | Some init -> ops.receiver_ty st subst locals init
+                      | None -> locals_binding.bty
+                    in
+                    match init_ty with
+                    | None -> locals
+                    | Some init_ty ->
+                        let rec collect (pat : Ast.pattern) (ty : Ast.ty) acc =
+                          match (pat.pat_desc, ty.Ast.tdesc) with
+                          | Ast.Pat_name id, _ ->
+                              (id.name, subst_written_ty subst ty) :: acc
+                          | Ast.Pat_tuple pats, Ast.Ty_tuple elems
+                            when List.length pats = List.length elems ->
+                              List.fold_left2
+                                (fun acc pat elem -> collect pat elem acc)
+                                acc pats elems
+                          | Ast.Pat_record (_, fields), _ ->
+                              List.fold_left
+                                (fun acc (field, sub) ->
+                                  match
+                                    match
+                                      Typeck_generic_imported.lookup_field_ty st
+                                        ty field.Ast.name
+                                    with
+                                    | Some _ as found -> found
+                                    | None -> (
+                                        match ty.Ast.tdesc with
+                                        | Ast.Ty_name path -> (
+                                            let name =
+                                              match List.rev path with
+                                              | last :: _ -> last.Ast.name
+                                              | [] -> ""
+                                            in
+                                            match
+                                              List.assoc_opt name st.structs
+                                            with
+                                            | Some fields ->
+                                                Option.map
+                                                  (fun (f : Ast.field) -> f.fty)
+                                                  (List.find_opt
+                                                     (fun (f : Ast.field) ->
+                                                       f.fname.name
+                                                       = field.Ast.name)
+                                                     fields)
+                                            | None -> None)
+                                        | _ -> None)
+                                  with
+                                  | Some field_ty -> (
+                                      match sub with
+                                      | Some sub -> collect sub field_ty acc
+                                      | None ->
+                                          ( field.Ast.name,
+                                            subst_written_ty subst field_ty )
+                                          :: acc)
+                                  | None -> acc)
+                                acc fields
+                          | _ -> acc
+                        in
+                        collect locals_binding.bpattern init_ty locals)
                 | _ -> locals
               in
               ( locals,

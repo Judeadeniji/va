@@ -48,8 +48,8 @@ let rec ops : ops =
   }
 
 let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
-    ?(alias_paths = []) ?(decl_tys = []) ?current_module (file : Ast.file) :
-    result =
+    ?(alias_paths = []) ?(decl_tys = []) ?(imported_fn_rets = [])
+    ?(imported_field_tys = []) ?current_module (file : Ast.file) : result =
   (* Local type aliases and re-export bindings, so the must-consume
      container gate can see through [const Src = backdrop.CancelSource]
      and [type Maybe = ?backdrop.CancelSource]. *)
@@ -170,6 +170,8 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         count = 0;
         capped = false;
         decl_tys;
+        imported_fn_rets;
+        imported_field_tys;
         span_stack = [];
         reported_formations = [];
         ret_ty = None;
@@ -221,6 +223,8 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         count = 0;
         capped = false;
         decl_tys;
+        imported_fn_rets;
+        imported_field_tys;
         span_stack = [];
         reported_formations = [];
         ret_ty = None;

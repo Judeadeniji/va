@@ -173,6 +173,65 @@ let imported_instantiation_hash name =
 let in_instantiation ctx hash =
   List.mem hash (String.split_on_char '$' ctx.current_item)
 
+(* Diagnostic display with the defining package named: an inferred
+   instantiation arrives as a bare mangled segment
+   ([List$<module hash>$u8]) whose hash identifies the defining
+   module, so render [collections.List(u8)] when that module is one
+   this file imports, matching the inlay hint. *)
+let display_ty ctx ty =
+  let qualifier_of_hash hash =
+    let canonicals =
+      List.map snd ctx.module_ids @ List.map fst ctx.user_modules
+    in
+    match
+      List.find_opt
+        (fun canonical ->
+          String.sub (Digest.to_hex (Digest.string canonical)) 0 8 = hash)
+        canonicals
+    with
+    | None -> None
+    | Some canonical -> (
+        match
+          List.find_opt
+            (fun (alias, _) -> module_id_of_alias ctx alias = canonical)
+            ctx.import_aliases
+        with
+        | Some (alias, _) -> Some alias
+        | None -> (
+            match String.split_on_char '/' canonical with
+            | pkg :: _ :: _ when is_stdlib_module pkg -> Some pkg
+            | _ -> None))
+  in
+  let rec go = function
+    | Hir.Ty_named [ segment ] -> (
+        match imported_instantiation_hash segment with
+        | Some hash -> (
+            match qualifier_of_hash hash with
+            | Some qualifier ->
+                qualifier ^ "." ^ Hir_pp.ty_to_string (Hir.Ty_named [ segment ])
+            | None -> Hir_pp.ty_to_string (Hir.Ty_named [ segment ]))
+        | None -> Hir_pp.ty_to_string (Hir.Ty_named [ segment ]))
+    | Hir.Ty_optional t -> "?" ^ go t
+    | Hir.Ty_pointer t -> "*" ^ go t
+    | Hir.Ty_many_pointer t -> "[*]" ^ go t
+    | Hir.Ty_slice (t, true) -> "[]const " ^ go t
+    | Hir.Ty_slice (t, false) -> "[]" ^ go t
+    | Hir.Ty_array (n, t) ->
+        "["
+        ^ (match n with Some n -> string_of_int n | None -> "?")
+        ^ "]" ^ go t
+    | Hir.Ty_tuple ts -> "[" ^ String.concat ", " (List.map go ts) ^ "]"
+    | Hir.Ty_union ts -> "(" ^ String.concat " | " (List.map go ts) ^ ")"
+    | Hir.Ty_error_union (t, []) -> "(" ^ go t ^ " | error)"
+    | Hir.Ty_error_union (t, es) ->
+        "(" ^ go t ^ " | "
+        ^ String.concat " | " (List.map (String.concat ".") es)
+        ^ ")"
+    | Hir.Ty_join_handle t -> "thread.JoinHandle(" ^ go t ^ ")"
+    | t -> Hir_pp.ty_to_string t
+  in
+  go ty
+
 (* The hash names the defining module. It is an imported
    instantiation only when that module is one this module imports;
    a generic defined here carries this module's own hash, which is
