@@ -14,4 +14,4 @@ val transform_expr_expected :
   Ast.expr ->
   Ast.expr
 
-val receiver_ty : ops -> state -> locals -> Ast.expr -> Ast.ty option
+val receiver_ty : ops -> state -> subst -> locals -> Ast.expr -> Ast.ty option

@@ -398,8 +398,8 @@ let rec transform_expr_expected ops st depth subst (locals : locals)
           mk
             (Ast.Expr_binary
                ( op,
-                 goe (ops.receiver_ty st locals b) a,
-                 goe (ops.receiver_ty st locals a) b ))
+                 goe (ops.receiver_ty st subst locals b) a,
+                 goe (ops.receiver_ty st subst locals a) b ))
       | _ -> mk (Ast.Expr_binary (op, go a, go b)))
   | Ast.Expr_range (lo, hi, incl) ->
       mk (Ast.Expr_range (Option.map go lo, Option.map go hi, incl))
@@ -978,7 +978,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                         if
                           self_is_pointer
                           &&
-                          match receiver_ty ops st locals recv with
+                          match receiver_ty ops st subst locals recv with
                           | Some { Ast.tdesc = Ast.Ty_pointer _; _ } -> false
                           | _ -> true
                         then
@@ -1021,10 +1021,14 @@ and transform_expr ops st depth subst locals e =
 and transform_call ops st depth subst locals e callee args =
   transform_call_expected ops st depth subst locals None e callee args
 
-and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
+(* Receiver type inference runs inside a template instantiation, so
+   it takes the instantiation's [subst]: resolving a nested call's
+   type arguments without it instantiates types over the outer
+   template's unsubstituted parameters. *)
+and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
   match recv.edesc with
   | Ast.Expr_propagate inner -> (
-      match receiver_ty ops st locals inner with
+      match receiver_ty ops st subst locals inner with
       | Some ty -> (
           match ty.Ast.tdesc with
           | Ast.Ty_union members ->
@@ -1043,7 +1047,7 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
           | _ -> Some ty)
       | None -> None)
   | Ast.Expr_unwrap_optional inner -> (
-      match receiver_ty ops st locals inner with
+      match receiver_ty ops st subst locals inner with
       | Some ty -> (
           match ty.Ast.tdesc with
           | Ast.Ty_optional elem -> Some elem
@@ -1057,7 +1061,7 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
           | Some _ as ty -> ty
           | None -> None))
   | Ast.Expr_tuple_index (inner, index) -> (
-      match receiver_ty ops st locals inner with
+      match receiver_ty ops st subst locals inner with
       | Some ty -> (
           match ty.Ast.tdesc with
           | Ast.Ty_tuple elems -> List.nth_opt elems (int_of_string index)
@@ -1111,7 +1115,8 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
                       {
                         Ast.tdesc =
                           Ast.Ty_applied
-                            (List.map (fun n -> ident n recv.espan) path, targs);
+                            ( List.map (fun n -> ident n recv.espan) path,
+                              List.map (subst_written_ty subst) targs );
                         tspan = recv.espan;
                       }
               | None -> None)
@@ -1157,7 +1162,7 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
           | Some path -> (
               match template_of_path st path with
               | Some t when not t.tret_type -> (
-                  match ops.type_args st 0 [] t args recv.espan with
+                  match ops.type_args st 0 subst t args recv.espan with
                   | Some targs ->
                       let subst =
                         List.map2
@@ -1177,7 +1182,7 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
          field type from the struct registry when the base type is
          known, so generic methods on fields infer their type
          arguments. *)
-      match receiver_ty ops st locals recv2 with
+      match receiver_ty ops st subst locals recv2 with
       | None -> None
       | Some base_ty -> (
           let rec unwrap (ty : Ast.ty) =
@@ -1258,7 +1263,7 @@ and infer_method ops st depth subst locals (t : template) recv args span :
               List.filteri (fun i _ -> i >= List.length t.ttype_params) args )
       | None -> None)
   | None -> (
-      match receiver_ty ops st locals recv with
+      match receiver_ty ops st subst locals recv with
       | None ->
           error st span
             ("cannot tell the type argument for method `" ^ t.tname
@@ -1396,7 +1401,7 @@ and infer_method ops st depth subst locals (t : template) recv args span :
                | Ast.Expr_closure (sig_, _) ->
                    Some { Ast.tdesc = Ast.Ty_fn sig_; tspan = e.espan }
                | Ast.Expr_name [ id ] -> List.assoc_opt id.name locals
-               | _ -> receiver_ty ops st locals e
+               | _ -> receiver_ty ops st subst locals e
              in
              List.iter2
                (fun (p : Ast.param) (a : Ast.arg) ->

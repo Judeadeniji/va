@@ -52,6 +52,8 @@ type state = {
 type subst = (string * Ast.ty) list
 type locals = (string * Ast.ty) list
 
+val subst_written_ty : subst -> Ast.ty -> Ast.ty
+
 type ops = {
   ty : state -> int -> subst -> Ast.ty -> Ast.ty;
   field : state -> int -> subst -> Ast.field -> Ast.field;
@@ -87,7 +89,7 @@ type ops = {
     Va_base.Span.t ->
     Ast.ty list option;
   value_args : template -> Ast.arg list -> Ast.arg list;
-  receiver_ty : state -> locals -> Ast.expr -> Ast.ty option;
+  receiver_ty : state -> subst -> locals -> Ast.expr -> Ast.ty option;
   layout : state -> Ast.ty -> (int * int) option;
   type_arg : state -> int -> subst -> Ast.expr -> Ast.ty option;
 }

@@ -13,52 +13,6 @@ let template_of_callee st (callee : Ast.expr) =
   | Some path -> template_of_path st path
   | None -> None
 
-(* Substitute the instantiation's type arguments into a written
-   type, keeping its written form: [collections.List(T)] under
-   [T := i32] becomes [collections.List(i32)], not the mangled
-   instantiation name the full type transform produces. Local type
-   tracking keeps written forms for reassignment shorthand, but the
-   type parameters in them must not survive into method inference,
-   where [List(T)] would bind the method's [T] to the outer
-   template's unsubstituted [T]. *)
-let rec subst_written_ty (subst : subst) (ty : Ast.ty) : Ast.ty =
-  let mk desc = { Ast.tdesc = desc; tspan = ty.tspan } in
-  let go = subst_written_ty subst in
-  match ty.tdesc with
-  | Ast.Ty_name [ id ] -> (
-      match List.assoc_opt id.name subst with Some arg -> arg | None -> ty)
-  | Ast.Ty_name _ | Ast.Ty_error | Ast.Ty_literal _ | Ast.Ty_null
-  | Ast.Ty_invalid ->
-      ty
-  | Ast.Ty_optional t -> mk (Ast.Ty_optional (go t))
-  | Ast.Ty_pointer t -> mk (Ast.Ty_pointer (go t))
-  | Ast.Ty_many_pointer t -> mk (Ast.Ty_many_pointer (go t))
-  | Ast.Ty_sentinel_pointer (sentinel, t) ->
-      mk (Ast.Ty_sentinel_pointer (sentinel, go t))
-  | Ast.Ty_slice (is_const, t) -> mk (Ast.Ty_slice (is_const, go t))
-  | Ast.Ty_array (len, t) -> mk (Ast.Ty_array (len, go t))
-  | Ast.Ty_tuple ts -> mk (Ast.Ty_tuple (List.map go ts))
-  | Ast.Ty_record fields ->
-      mk
-        (Ast.Ty_record
-           (List.map
-              (fun (f : Ast.field) -> { f with Ast.fty = go f.fty })
-              fields))
-  | Ast.Ty_fn sig_ ->
-      mk
-        (Ast.Ty_fn
-           {
-             sig_ with
-             Ast.params =
-               List.map
-                 (fun (p : Ast.param) ->
-                   { p with Ast.pty = Option.map go p.pty })
-                 sig_.params;
-             ret = Option.map go sig_.ret;
-           })
-  | Ast.Ty_union ts -> mk (Ast.Ty_union (List.map go ts))
-  | Ast.Ty_applied (path, args) -> mk (Ast.Ty_applied (path, List.map go args))
-
 let rec transform_block_expected ops st depth subst (locals : locals)
     (expected : Ast.ty option) (b : Ast.block) : Ast.block =
   let rec go locals acc = function
@@ -119,8 +73,9 @@ and transform_stmt_expected ops st depth subst locals expected (s : Ast.stmt) :
                 match locals_binding.bpattern.pat_desc with
                 | Ast.Pat_name id -> (
                     match locals_binding.binit with
-                    | Some init when ops.receiver_ty st locals init <> None -> (
-                        match ops.receiver_ty st locals init with
+                    | Some init
+                      when ops.receiver_ty st subst locals init <> None -> (
+                        match ops.receiver_ty st subst locals init with
                         | Some ty ->
                             let ty =
                               match ty.Ast.tdesc with
@@ -176,16 +131,16 @@ and transform_stmt_expected ops st depth subst locals expected (s : Ast.stmt) :
         | Ast.Target_expr e -> (
             match e.edesc with
             | Ast.Expr_index (base, _) -> (
-                match ops.receiver_ty st locals base with
+                match ops.receiver_ty st subst locals base with
                 | Some { Ast.tdesc = Ast.Ty_slice (_, elem); _ }
                 | Some { Ast.tdesc = Ast.Ty_array (_, elem); _ } ->
                     Some elem
                 | _ -> None)
             | Ast.Expr_unary (Ast.Deref, inner) -> (
-                match ops.receiver_ty st locals inner with
+                match ops.receiver_ty st subst locals inner with
                 | Some { Ast.tdesc = Ast.Ty_pointer elem; _ } -> Some elem
                 | _ -> None)
-            | _ -> ops.receiver_ty st locals e)
+            | _ -> ops.receiver_ty st subst locals e)
         | Ast.Target_pattern _ -> None
       in
       let target =

@@ -40,7 +40,8 @@ let rec ops : ops =
         Typeck_generic_inst.type_args_of_call ops st d s t args span);
     value_args = Typeck_generic_inst.value_args_of_call;
     receiver_ty =
-      (fun st locals recv -> Typeck_generic_expr.receiver_ty ops st locals recv);
+      (fun st subst locals recv ->
+        Typeck_generic_expr.receiver_ty ops st subst locals recv);
     layout = (fun st ty -> Typeck_generic_inst.layout_of ops st ty);
     type_arg =
       (fun st d subst e -> Typeck_generic_inst.ty_of_type_arg ops st d subst e);
