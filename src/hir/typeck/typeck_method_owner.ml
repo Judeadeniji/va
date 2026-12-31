@@ -173,7 +173,16 @@ let type_fn_fields items name =
 let package_display canonical =
   match String.split_on_char '/' canonical with
   | pkg :: _ :: _ when Typeck_types.is_stdlib_module pkg -> pkg
-  | _ -> canonical
+  | parts -> (
+      match List.rev parts with
+      | last :: parent :: _
+        when last = "lib.va" || last = "main.va" || last = "index.va" ->
+          parent
+      | last :: _ ->
+          if String.ends_with ~suffix:".va" last then
+            String.sub last 0 (String.length last - 3)
+          else last
+      | [] -> canonical)
 
 let same_package ctx canonical =
   canonical = ctx.module_name

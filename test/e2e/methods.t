@@ -277,3 +277,77 @@ arity or argument errors after it.
   1
   $ ../../src/main.exe check private_call.va 2>&1 | grep -o "field .free. of .Allocator. is not .pub."
   field `free` of `Allocator` is not `pub`
+
+Owner-head binders, specialization, and inference.
+
+  $ cat > spec.va <<'EOF'
+  > pub fn Box(T: type): type { return struct { pub value: T } }
+  > pub fn Box(T: type).get(self: Box(T)): T { return self.value }
+  > pub fn Box(u8).get(self: Box(u8)): u8 { return self.value + 1 }
+  > pub fn Box(T: type).make(value: T): Box(T) { return { value: value } }
+  > pub fn Box(u8).make(value: u8): Box(u8) { return { value: value + 1 } }
+  > fn main(): i32 {
+  >     const b = Box(u8).make(39)
+  >     const c = Box(i32).make(1)
+  >     return i32(b.get()) + c.get()
+  > }
+  > EOF
+  $ ../../src/main.exe run spec.va; echo exit=$?
+  exit=42
+
+  $ cat > infer.va <<'EOF'
+  > struct Counter { pub n: i32 }
+  > pub fn Counter.add(U: type, self: *Counter, value: U): i32 { _ = value
+  >     return self.n + 2 }
+  > pub fn Counter.make(U: type, self: Counter): U { _ = self
+  >     return 40 }
+  > fn main(): i32 {
+  >     var c = Counter { n: 0 }
+  >     const x: i32 = c.make()
+  >     return c.add(2) + x
+  > }
+  > EOF
+  $ ../../src/main.exe run infer.va; echo exit=$?
+  exit=42
+
+Definition and call diagnostics name the fix.
+
+  $ cat > old_spelling.va <<'EOF'
+  > pub fn Box(T: type): type { return struct { pub value: T } }
+  > pub fn Box(T).get(T: type, self: Box(T)): T { return self.value }
+  > fn main(): i32 { return 0 }
+  > EOF
+  $ ../../src/main.exe check old_spelling.va 2>&1 | grep -o ".T. is declared in the owner now; write .Box(T: type).get. and remove .T: type. from the parameters (or run .va check --fix.)"
+  `T` is declared in the owner now; write `Box(T: type).get` and remove `T: type` from the parameters (or run `va check --fix`)
+  $ ../../src/main.exe check --fix old_spelling.va >/dev/null 2>&1; grep -o "Box(T: type).get(self: Box(T))" old_spelling.va
+  Box(T: type).get(self: Box(T))
+
+  $ cat > const_mut.va <<'EOF'
+  > struct Counter { pub n: i32 }
+  > pub fn Counter.bump(self: *Counter): void { self.n += 1
+  >     return }
+  > fn main(): i32 { const c = Counter { n: 41 }
+  >     c.bump()
+  >     return c.n }
+  > EOF
+  $ ../../src/main.exe check const_mut.va 2>&1 | grep -o ".bump. takes a pointer receiver and may mutate .c., but .c. is a .const. binding; declare it .var c. if it should change"
+  `bump` takes a pointer receiver and may mutate `c`, but `c` is a `const` binding; declare it `var c` if it should change
+
+  $ cat > overlap.va <<'EOF'
+  > pub fn Pair(A: type, B: type): type { return struct { pub first: A, pub second: B } }
+  > pub fn Pair(i32, B: type).m(self: Pair(i32, B)): i32 { return 1 }
+  > pub fn Pair(A: type, str).m(self: Pair(A, str)): i32 { return 2 }
+  > fn main(): i32 { return 0 }
+  > EOF
+  $ ../../src/main.exe check overlap.va 2>&1 | grep -o "both match .Pair(i32, str)."
+  both match `Pair(i32, str)`
+
+  $ cat > explicit.va <<'EOF'
+  > pub fn Box(T: type): type { return struct { pub value: T } }
+  > pub fn Box(T: type).map(U: type, self: Box(T), f: fn(value: T): U): Box(U) { return { value: f(self.value) } }
+  > fn main(): i32 { const b: Box(i32) = { value: 41 }
+  >     const c = b.map(i64, fn(value: i32): i64 { return i64(value) + 1 })
+  >     return i32(c.value) }
+  > EOF
+  $ ../../src/main.exe check explicit.va 2>&1 | grep -o "type arguments are not passed at the call site; .U. is inferred from the arguments, or annotate the binding"
+  type arguments are not passed at the call site; `U` is inferred from the arguments, or annotate the binding

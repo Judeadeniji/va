@@ -118,11 +118,16 @@ apart from companion files the prose names.
 - Tag-only enums: `enum Color { Red, Green, Blue }`, matched as
   `case Color.Red { 1 }`. No `.Red` shorthand. Enum values do not convert
   to integers implicitly.
-- Methods are free functions with `self` first:
-  `fn sum(self: *Point): i32`, called as `p.sum()`. No `impl` blocks, no
-  classes, no inheritance. Imported methods, ordinary and generic, keep
-  dot syntax across modules when marked `pub`; the qualified form
-  `account.funds(&a)` also works.
+- Methods are owner-qualified with `self` first:
+  `fn Point.sum(self: *Point): i32`, called as `p.sum()`. Generic owners
+  declare binders in the head, `fn List(T: type).get(self: *List(T)): T`;
+  never retype the binder in the parameter list, and never pass type
+  arguments at a method call site, they are inferred. A concrete head,
+  `fn List(u8).get(...)`, specializes one instantiation and must keep the
+  exact generic signature. No `impl` blocks, no classes, no inheritance.
+  Imported methods, ordinary and generic, keep dot syntax across modules
+  when marked `pub`. A pointer receiver needs a `var` place, not a `const`
+  binding or a temporary.
 - `pub` exports an item from its module; a package exports only what
   its entry re-exports. Unmarked declarations and methods stay in
   their defining module, unmarked fields in their defining package. Types and values are separate namespaces.

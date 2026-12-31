@@ -628,8 +628,8 @@ parser would not accept as an identifier, such as a keyword.
 Rename covers every declaration kind: locals, parameters (named arguments at call sites
 included), functions and methods, structs, enums and their variants, fields, type aliases,
 import bindings, and generic type parameters, including the owner spelling in
-`fn List(T: type).get(self: *List(T))`, where renaming `T` from any of its occurrences
-rewrites all of them. An `[alias]` key in `va.toml` renames the same way: F2 on the key, or on
+`fn List(T: type).get(self: *List(T))`, where renaming the binder `T` from any of its occurrences
+rewrites the binder and its uses in that one definition only, never another method's binder or the type function's parameter. An `[alias]` key in `va.toml` renames the same way: F2 on the key, or on
 the alias head inside an `@import("utils")` string, rewrites the key, any chained alias target
 naming it, and the head of every import literal in the declaring package, open files or not. A
 nested package with its own `[alias]` of the same name is a different alias and is left alone,

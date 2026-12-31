@@ -219,14 +219,18 @@ return switch s {
 }
 ```
 
-Enum values do not convert to integers implicitly. A method is a free
-function whose first parameter is named `self`; there are no `impl` blocks
-and no classes:
+Enum values do not convert to integers implicitly. A method is defined
+owner-qualified with its receiver named `self`; there are no `impl` blocks
+and no classes. Generic owners declare binders in the head, and a concrete
+head argument specializes one instantiation:
 
 ```va-fragment
-fn sum(self: *Point): i32 {
+fn Point.sum(self: *Point): i32 {
     return self.x + self.y
 }
+
+fn List(T: type).get(self: *List(T)): T { return self.items[0] }
+fn List(u8).get(self: *List(u8)): u8 { return self.items[0] + 1 }
 
 const total = p.sum()           // dot call, receiver first
 ```

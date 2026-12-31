@@ -51,7 +51,7 @@ const io = @import("io")
 struct Point { pub x: i32, pub y: i32 }
 struct Rect { pub origin: Point, pub w: i32, pub h: i32 }
 
-pub fn Rect.area(self: *Rect): i32 {
+pub fn Rect.area(self: Rect): i32 {
     return self.w * self.h
 }
 
@@ -138,11 +138,55 @@ fn main(): void | io.IoError {
 
 `p.sum()` takes the address for you, in a single step between `T` and `*T`. The backing definition is not a free function, so there is no `sum(&p)` spelling to fall back on. `bump` shows the mutating case: `self` is a pointer, so `self.n += 1` changes the caller's counter. A by-value receiver, `self: Point`, is also allowed for small copyable types when a copy is what you mean.
 
-Status note: a pointer-receiver method call on a `const` binding currently compiles even when the method mutates through `self`, so `const c = Counter { n: 41 }` followed by `c.bump()` changes `c.n` to 42. Taking the address explicitly, `bump(&c)`, is rejected because a mutable pointer to a `const` value requires `unsafe`. Until the method-call form is checked the same way, declare a binding `var` when you call a mutating method on it, so the source says the value changes.
+A pointer receiver may mutate, so the receiver must be a place the caller may mutate. Calling `bump` on a `const` binding is an error naming the fix: declare the binding `var`. The same applies to a field of a `const` binding. A pointer-receiver call on a temporary is also an error, because the temporary has no storage the mutation could land in: bind the value first, then call the method on the binding. A by-value receiver on a temporary is fine, since it only reads a copy.
 
-That is the whole method system. There are no `impl` blocks: methods are declared where functions are declared, and a method names its owner type in the definition and its receiver parameter `self`. There is no inheritance, no overriding, and no implicit dynamic dispatch. A method call is a function call whose target is known at compile time. A field and a method may share a name when the field is not a function: `a.balance` reads the field and `a.balance()` calls the method, which is how an accessor can carry the name of the private field it reports.
+That is the whole method system. There are no `impl` blocks: methods are declared where functions are declared, and a method names its owner type in the definition and its receiver parameter `self`. There is no inheritance, no overriding, and no implicit dynamic dispatch. A method call is a function call whose target is known at compile time. A field and a method may share a name when the field is not a function: `a.balance` reads the field and `a.balance()` calls the method, which is how an accessor can carry the name of the private field it reports. A function-typed field with the same name as a method is a definition error, because the call would be ambiguous. Methods are not values: `const f = c.bump` is an error, and the fix is a closure that calls the method.
 
-Methods are defined owner-qualified: `pub fn Arena.reset(self: *Arena)`, and generic owners carry their type parameters, `pub fn List(T: type).deinit(self: *List(T))`. Several types in one module can therefore share a method name such as `allocator()`, `reset()`, and `deinit()`; the receiver type selects the right definition. The backing definition is compiler-owned: it is not a module member, so it cannot be called, imported, or re-exported by a prefixed name from any package, including its own. Visibility governs receiver calls only: `pub` methods are callable from other packages, and unmarked methods only inside the defining module. An `unsafe` method, `pub unsafe fn Backdrop.raw_node(self: Backdrop): *u8`, may only be called inside an `unsafe` block; its documentation states the pointer validity, lifetime, and permitted use. Constructors for container and sync types are associated definitions reached through the type: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. Plain module constructors stay ordinary functions where the module name already says it, such as `heap.arena(backing, capacity)` and `heap.gpa()`. Owner-prefixed definitions are not methods: define the method owner-qualified instead.
+### Generic owners and binders
+
+A generic owner declares its type parameters in the head, as binders: `pub fn List(T: type).deinit(self: *List(T))`. The binder is in scope for the whole definition, so the parameter list never retypes it. Writing the old form, `List(T).deinit(T: type, self: *List(T))`, is an error, and `va check --fix` moves the parameter into the head. Binders nest: `Pair(Box(T: type), B: type).m(self: Pair(Box(T), B))` binds `T` and `B`. A bare argument in the head is concrete, so `Pair(Box(T), B: type)` is not a binder for `T`: it specializes on the existing type `T` and binds only `B`, and if no type `T` exists the error suggests the binder spelling. Reusing one binder twice in a head, `Pair(T: type, T)`, is an error rather than a diagonal constraint: write two binders, or a concrete second argument. A binder may be unused, and it may shadow a type of the same name in scope.
+
+The receiver must match the owner head position for position: `List(T: type).get(self: *List(T))`, never `self: *List(i32)` under a generic head. The receiver forms are `self: Owner` for a copy and `self: *Owner` for in-place access; `?*Owner`, `[]Owner`, and `**Owner` are errors naming the receiver forms. A read-only method that only inspects a small value takes it by value, so it can be called on a `const` binding. `self` comes first, before backdrop and allocator parameters, and it is named `self`, not `this`.
+
+A method may introduce its own type parameters after the binders: `List(T: type).map(U: type, self: *List(T), f: fn(value: T): U)`. Generic methods also work on non-generic owners: `Counter.add(U: type, self: *Counter, value: U)`. At the call site, type arguments are never passed: `U` is inferred from the argument values, including literals and named arguments, and from the expected type when it appears only in the return type. So `const x: i32 = counter.make()` fixes the return-only parameter, while an unannotated binding that leaves it unknown is an error asking for the annotation. Passing it explicitly, `xs.map(i64, f)`, is an error naming the inference spelling.
+
+### Specialization
+
+A concrete head argument specializes the method for one instantiation:
+
+```va
+const fmt = @import("fmt")
+const io = @import("io")
+
+pub fn Box(T: type): type { return struct { pub value: T } }
+
+pub fn Box(T: type).get(self: Box(T)): T { return self.value }
+pub fn Box(u8).get(self: Box(u8)): u8 { return self.value + 1 }
+
+fn main(): void | io.IoError {
+    const b: Box(u8) = { value: 40 }
+    const c: Box(i32) = { value: 1 }
+    fmt.println("{}", [i32(b.get()) + c.get()])?
+}
+```
+
+```text
+42
+```
+
+The most specific matching definition wins, independent of definition order, including inside generic code and across modules. Partial specialization works the same way: `Map(str, V: type).str_init` applies only to string-keyed maps, and calling it on `Map(i32, V)` is an error naming the instantiation it exists on. A specialization must have exactly the generic signature with the concrete types substituted: same parameter names, same receiver form, same `unsafe`, same visibility, same method-introduced type parameters, same return type. Only the body may differ. Two definitions whose heads overlap without either being more specific, such as `Pair(i32, B: type).m` beside `Pair(A: type, str).m`, are a definition error naming a witness instantiation both would match. A specialization with no more general method is legal on its own.
+
+An alias names the same type, so it shares the method set by identity. If `Bytes` is `List(u8)`, receiver methods defined on `List(T: type)` and on `List(u8)` both apply to a `Bytes` value. Defining a receiver method on the alias itself, `Bytes.get`, when `List` already has `get` is a duplicate definition error, never a specialization: write `List(u8).get` to specialize. Associated definitions on an alias, such as `Bytes.on_buf(buf)`, stay legal as constructors reached through the alias spelling.
+
+### Associated definitions, owners, and visibility
+
+A definition without `self` is an associated definition, reached through the type: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. Calling an associated definition on a value, or a receiver method on the type, is an error naming the other form. Plain module constructors stay ordinary functions where the module name already says it, such as `heap.arena(backing, capacity)` and `heap.gpa()`.
+
+Methods may be defined on structs, enums, primitives, and generic owners. Records keep plain-function sugar: a free function whose first parameter is a record value can be called with dot syntax, but there is no owner head for a record. Union owners are not supported yet: narrow the union first, then call the method on the payload. A method cannot be `extern`, cannot be variadic, and cannot return a type from a receiver method: make that an associated definition or a plain type function. Assigning to `self` is an error: mutate through it, `self.n = 0`, or bind a local copy.
+
+Several types in one module can share a method name such as `allocator()`, `reset()`, and `deinit()`; the receiver type selects the right definition. The backing definition is compiler-owned: it is not a module member, so it cannot be called, imported, or re-exported by a prefixed name from any package, including its own. Visibility governs receiver calls: `pub` methods are callable from other packages, and unmarked methods only inside their own package. Calling a non-`pub` method from another package names the visibility rule instead of reporting a missing field. An `unsafe` method, `pub unsafe fn Backdrop.raw_node(self: Backdrop): *u8`, may only be called inside an `unsafe` block; its documentation states the pointer validity, lifetime, and permitted use.
+
+Methods belong to the package that defines the owner type. Defining a method on another package's type is an orphan-method error, because two packages could then define the same method with different meanings. Inside the owner's package, a method may live in a different module from the type. Owner-prefixed definitions are not methods: define the method owner-qualified instead.
 
 ## Interfaces as explicit values
 

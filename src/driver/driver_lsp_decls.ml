@@ -576,7 +576,12 @@ let locals_uncached ~uri target text =
   and item_locals ~full (item : A.item) =
     match item.idesc with
     | A.Item_fn f ->
-        param_decls ~full f.fsig
+        List.map
+          (fun (id : A.ident) ->
+            make ~uri ~kind:KParam ~name:id.name ~span:id.nspan ~full
+              ~detail:(id.name ^ ": type") ~annotated:true ())
+          f.fowner_binders
+        @ param_decls ~full f.fsig
         @ Option.fold ~none:[] ~some:(block_locals ~full) f.fbody
     | A.Item_binding b ->
         binding_decls ~uri ~full ~doc:"" b

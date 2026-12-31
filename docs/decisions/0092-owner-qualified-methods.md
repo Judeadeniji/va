@@ -2,6 +2,9 @@
 
 Status: Accepted (Gate 4, 2026-12-30)
 
+Note: the generic-owner spelling below is superseded by decision
+0103 (owner binders, `List(T: type).init`).
+
 Methods and associated constructors are defined owner-qualified:
 `pub fn Arena.reset(self: *Arena)`, `pub fn List(T).init(T: type, ...)`.
 The backing declaration is compiler-owned, keyed by resolved owner
