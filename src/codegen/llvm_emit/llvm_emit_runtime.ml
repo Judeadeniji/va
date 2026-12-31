@@ -549,6 +549,7 @@ let emit ?(sanitize = []) (t : Target.t) =
       str_global "__va_str_env_clicolor_force" "CLICOLOR_FORCE=";
       str_global "__va_str_env_clicolor" "CLICOLOR=";
       str_global "__va_str_env_term" "TERM=";
+      str_global "__va_str_env_spawn_fail_after" "VA_SPAWN_FAIL_AFTER=";
       str_global "__va_str_dumb" "dumb\000";
       str_global "__va_str_true" "true";
       str_global "__va_str_false" "false";

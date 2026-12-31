@@ -184,26 +184,23 @@ entry:
      stays for no-libc builds, where VA sets up TLS itself. The
      pthread is detached immediately; VA join/detach semantics live
      in the state block and its futex word, as with clone. *)
+  let rename_clone text =
+    let needle = "define i64 @__va_clone(ptr %stack)" in
+    let n = String.length needle and m = String.length text in
+    let rec find i =
+      if i + n > m then None
+      else if String.sub text i n = needle then Some i
+      else find (i + 1)
+    in
+    match find 0 with
+    | Some i ->
+        String.sub text 0 i ^ "define i64 @__va_clone_raw(ptr %stack)"
+        ^ String.sub text (i + n) (m - i - n)
+    | None -> text
+  in
   let thread_fns =
     if Target.uses_libc t && t.os = Target.Linux then
-      let renamed =
-        let needle = "define i64 @__va_clone(ptr %stack)" in
-        match String.index_opt thread_fns 'd' with
-        | _ -> (
-            let n = String.length needle and m = String.length thread_fns in
-            let rec find i =
-              if i + n > m then None
-              else if String.sub thread_fns i n = needle then Some i
-              else find (i + 1)
-            in
-            match find 0 with
-            | Some i ->
-                String.sub thread_fns 0 i
-                ^ "define i64 @__va_clone_raw(ptr %stack)"
-                ^ String.sub thread_fns (i + n) (m - i - n)
-            | None -> thread_fns)
-      in
-      renamed
+      rename_clone thread_fns
       ^ {|
 declare i32 @pthread_create(ptr, ptr, ptr, ptr)
 declare i32 @pthread_detach(i64)
@@ -249,6 +246,52 @@ ok:
   %tid = load i64, ptr %tid_slot
   %ignored = call i32 @pthread_detach(i64 %tid)
   ret i64 1
+}
+|}
+    else thread_fns
+  in
+  (* Debug builds only: VA_SPAWN_FAIL_AFTER=<n> lets the first n
+     spawns proceed and fails every later clone, so tests can force
+     the spawn-failure path deterministically instead of exhausting
+     the thread limit. Release builds have no hook and never read
+     the variable. *)
+  let thread_fns =
+    if t.optimize = Target.Debug then
+      rename_clone thread_fns
+      ^ {|
+@__va_spawn_fail_count = internal global i64 0
+define i64 @__va_clone(ptr %stack) {
+entry:
+  %val = call ptr @__va_env_value(ptr @__va_str_env_spawn_fail_after, i64 20)
+  %missing = icmp eq ptr %val, null
+  br i1 %missing, label %go, label %parse
+parse:
+  br label %loop
+loop:
+  %i = phi i64 [0, %parse], [%next_i, %digit]
+  %limit = phi i64 [0, %parse], [%next_limit, %digit]
+  %cp = getelementptr i8, ptr %val, i64 %i
+  %c = load i8, ptr %cp
+  %ge0 = icmp uge i8 %c, 48
+  %le9 = icmp ule i8 %c, 57
+  %digit_ok = and i1 %ge0, %le9
+  br i1 %digit_ok, label %digit, label %decide
+digit:
+  %d = sub i8 %c, 48
+  %d64 = zext i8 %d to i64
+  %times = mul i64 %limit, 10
+  %next_limit = add i64 %times, %d64
+  %next_i = add i64 %i, 1
+  br label %loop
+decide:
+  %count = atomicrmw add ptr @__va_spawn_fail_count, i64 1 monotonic, align 8
+  %fail = icmp sge i64 %count, %limit
+  br i1 %fail, label %failed, label %go
+failed:
+  ret i64 -1
+go:
+  %tid = call i64 @__va_clone_raw(ptr %stack)
+  ret i64 %tid
 }
 |}
     else thread_fns
