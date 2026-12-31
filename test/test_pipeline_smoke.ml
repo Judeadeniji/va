@@ -16,7 +16,11 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
     (binary + (literal 1) (literal 2))
     (module main
     (fn main (): i32 (block: i32 (: (literal 42) i32))))
-    entry:
+    fn main(): i32 {
+    bb0 entry:
+      %v0: i32 = const 42
+      return %v0
+    }
     target triple = "x86_64-unknown-linux-gnu"
 
     define i32 @main() {

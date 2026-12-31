@@ -5,7 +5,4 @@ open Va_base
     [backdrop.CancelSource] on every exit path. Diagnostic codes E0500-E0503
     (MIR block, flagged). *)
 
-val check :
-  Target.t -> Mir.module_ -> (Diagnostic.t list, Diagnostic.t list) result
-(** Ok carries warning-channel diagnostics (including error-severity E0503
-    unreachable, so -Wno-unreachable can suppress it). *)
+val check : Target.t -> Mir.module_ -> (unit, Diagnostic.t list) result

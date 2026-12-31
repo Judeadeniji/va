@@ -30,7 +30,6 @@ let binop = function
   | Va_syntax.Ast.Gt -> "gt"
   | Va_syntax.Ast.Ge -> "ge"
   | Va_syntax.Ast.And -> "and"
-  | Va_syntax.Ast.Is_type -> "is_type"
   | Va_syntax.Ast.Or -> "or"
 
 let unop = function
@@ -66,22 +65,15 @@ let instr_desc = function
         | Mir.Call_extern -> "call_extern"
       in
       kind_s ^ " " ^ value callee ^ "(" ^ values args ^ ")"
-  | Mir.Intrinsic (name, ty_arg, field, args) ->
-      "intrinsic @" ^ name ^ "("
-      ^ (match ty_arg with
-        | Some t -> Va_hir.Hir_pp.ty_to_string t
-        | None -> "")
-      ^ (match field with Some f -> ", " ^ f | None -> "")
-      ^ (if args = [] then "" else values args)
-      ^ ")"
+  | Mir.Intrinsic (name, args) -> "intrinsic @" ^ name ^ "(" ^ values args ^ ")"
   | Mir.Convert (v, t) -> "convert " ^ value v ^ " to " ^ ty t
   | Mir.Aggregate (kind, vs) ->
       let kind_s =
         match kind with
         | Mir.Agg_tuple -> "tuple"
         | Mir.Agg_array -> "array"
-        | Mir.Agg_record (None, _) -> "record"
-        | Mir.Agg_record (Some p, _) -> "record " ^ path p
+        | Mir.Agg_record None -> "record"
+        | Mir.Agg_record (Some p) -> "record " ^ path p
         | Mir.Agg_variant p -> "variant " ^ path p
       in
       "aggregate " ^ kind_s ^ " (" ^ values vs ^ ")"
@@ -99,26 +91,15 @@ let instr_desc = function
   | Mir.Slice_len v -> "slice_len " ^ value v
   | Mir.Bounds_check (index, len) ->
       "bounds_check " ^ value index ^ ", " ^ value len
-  | Mir.Utf8_boundary_check (base, index, len) ->
-      "utf8_boundary_check " ^ value base ^ ", " ^ value index ^ ", "
-      ^ value len
   | Mir.Make_range (lo, hi, inclusive) ->
       "make_range " ^ value lo ^ ", " ^ value hi
       ^ if inclusive then ", inclusive" else ", exclusive"
   | Mir.Closure (name, captures) ->
       "closure " ^ name ^ " (" ^ values captures ^ ")"
-  | Mir.Asm (template, operands, clobbers) ->
-      "asm "
-      ^ Printf.sprintf "%S" template
-      ^ " ("
-      ^ values (List.map fst operands)
-      ^ ")"
-      ^
-      if clobbers = [] then ""
-      else " clobbers(" ^ String.concat "," clobbers ^ ")"
+  | Mir.Asm (template, operands) ->
+      "asm " ^ Printf.sprintf "%S" template ^ " (" ^ values operands ^ ")"
   | Mir.Global_ref p -> "global_ref " ^ path p
   | Mir.Fn_ref p -> "fn_ref " ^ path p
-  | Mir.Fn_value p -> "fn_value " ^ path p
   | Mir.Discriminant (v, p) -> "is_variant " ^ value v ^ ", " ^ path p
 
 let instr_to_string (i : Mir.instr) =
@@ -140,7 +121,7 @@ let terminator_to_string (t : Mir.terminator) =
   match t.Mir.tdesc with
   | Mir.Jump (bid, args) ->
       "jump bb" ^ string_of_int bid ^ "(" ^ values args ^ ")"
-  | Mir.Branch (cond, then_bid, then_args, else_bid, else_args, _) ->
+  | Mir.Branch (cond, then_bid, then_args, else_bid, else_args) ->
       "branch " ^ value cond ^ ", bb" ^ string_of_int then_bid ^ "("
       ^ values then_args ^ "), bb" ^ string_of_int else_bid ^ "("
       ^ values else_args ^ ")"

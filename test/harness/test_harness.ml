@@ -88,3 +88,27 @@ let mir_errors ~target source =
 
 let llvm_ir_of_string ~target source =
   mir_of_string ~target source |> Va_codegen.emit_module ~target
+
+let print_mir ?(target = default_target) source =
+  match Va_hir.lower_module ~target source with
+  | Error diags -> print_diagnostics diags
+  | Ok hir -> (
+      match Va_mir.lower_module ~target hir with
+      | Ok mir -> print_endline (Va_mir.Mir_pp.module_to_string mir)
+      | Error diags -> print_diagnostics diags)
+
+let print_mir_errors ?(target = default_target) source =
+  match Va_hir.lower_module ~target source with
+  | Error diags -> print_diagnostics diags
+  | Ok hir -> (
+      match Va_mir.lower_module ~target hir with
+      | Ok _ -> print_endline "ok"
+      | Error diags -> print_diagnostics diags)
+
+let print_mir_unchecked ?(target = default_target) source =
+  match Va_hir.lower_module ~target source with
+  | Error diags -> print_diagnostics diags
+  | Ok hir ->
+      print_endline
+        (Va_mir.Mir_pp.module_to_string
+           (Va_mir.Lower_hir.lower_module target hir))

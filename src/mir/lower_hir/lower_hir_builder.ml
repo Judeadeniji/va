@@ -1,13 +1,7 @@
 open Va_base
 open Va_hir
 
-type defer_entry = {
-  did : int;
-  dexpr : Hir.expr;
-  derr : bool;
-  ddepth : int;
-  dcaptures : (string * Mir.slot) list;
-}
+type defer_entry = { did : int; dexpr : Hir.expr; derr : bool; ddepth : int }
 
 type loop_ctx = {
   llabel : string option;
@@ -31,7 +25,6 @@ type ops = {
   lift_closure :
     state ->
     Hir.fn_ty ->
-    (string * Hir.ty * bool) list ->
     (string * Hir.ty) list ->
     Hir.block ->
     Span.t ->
@@ -54,10 +47,7 @@ and state = {
   mutable slots_rev : Mir.slot list;
   mutable lifted_rev : Mir.fn list;
   mutable closure_count : int;
-  mutable next_closure_scope : bool;
-  fn_name : string;
   ret_ty : Hir.ty;
-  decls : Mir.type_decl list;
   fn_names : string list;
   global_names : string list;
   mutable unwind_cache : (int list * int) list;
@@ -78,8 +68,7 @@ let new_block st name params =
   st.blocks_rev <- b :: st.blocks_rev;
   b
 
-let create ~target ~ret_ty ~fn_names ~global_names ?(decls = [])
-    ?(fn_name = "main") () =
+let create ~target ~ret_ty ~fn_names ~global_names =
   let st =
     {
       target;
@@ -103,10 +92,7 @@ let create ~target ~ret_ty ~fn_names ~global_names ?(decls = [])
       slots_rev = [];
       lifted_rev = [];
       closure_count = 0;
-      next_closure_scope = false;
-      fn_name;
       ret_ty;
-      decls;
       fn_names;
       global_names;
       unwind_cache = [];
@@ -123,70 +109,33 @@ let ensure_open st _span =
   if is_terminated st then switch_to st (new_block st "dead" [])
 
 let panics = function
-  | Mir.Call _ | Mir.Bounds_check _ | Mir.Utf8_boundary_check _
-  | Mir.Unwrap_optional _ | Mir.Load_ptr _ | Mir.Store_ptr _ | Mir.Asm _ ->
+  | Mir.Call _ | Mir.Bounds_check _ | Mir.Unwrap_optional _ | Mir.Load_ptr _
+  | Mir.Store_ptr _ | Mir.Asm _ ->
       true
   | Mir.Binary (_, _, _, checked) -> checked
-  | Mir.Intrinsic
-      ( ("vec_load" | "vec_store" | "reduce_add" | "reduce_mul" | "int_cast"),
-        _,
-        _,
-        _ ) ->
-      true
-  | Mir.Unary (Va_syntax.Ast.Neg, v) -> (
-      match v.Mir.vty with
-      | Hir.Ty_vec (Hir.Ty_int width, _) | Hir.Ty_int width -> (
-          match width with
-          | Hir.I8 | Hir.I16 | Hir.I32 | Hir.I64 | Hir.Isize -> true
-          | Hir.U8 | Hir.U16 | Hir.U32 | Hir.U64 | Hir.Usize -> false)
-      | _ -> false)
   | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
   | Mir.Store _ | Mir.Addr_of _ | Mir.Field_addr _ | Mir.Index_addr _
   | Mir.Unary _ | Mir.Intrinsic _ | Mir.Convert _ | Mir.Aggregate _
   | Mir.Extract _ | Mir.Make_optional _ | Mir.Make_error_union _
   | Mir.Is_error _ | Mir.Unwrap_error _ | Mir.Is_null _ | Mir.Make_slice _
   | Mir.Slice_len _ | Mir.Make_range _ | Mir.Closure _ | Mir.Global_ref _
-  | Mir.Fn_ref _ | Mir.Fn_value _ | Mir.Discriminant _ ->
+  | Mir.Fn_ref _ | Mir.Discriminant _ ->
       false
 
-let push_scope st =
-  st.depth <- st.depth + 1;
-  st.scopes <- [] :: st.scopes
-
-let pop_scope st =
-  st.depth <- st.depth - 1;
-  match st.scopes with
-  | _ :: rest -> st.scopes <- rest
-  | [] -> st.scopes <- [ [] ]
-
-let bind st name slot =
-  match st.scopes with
-  | scope :: rest -> st.scopes <- ((name, slot) :: scope) :: rest
-  | [] -> st.scopes <- [ [ (name, slot) ] ]
-
 let rec cleanup_then ops st ~error ~entries term span =
-  (* Already diverging (a [never] expression terminated the block):
-     defers run through the panic unwind edge, and emitting them
-     here would put them in a dead block that flow analysis then
-     flags as unreachable user code. *)
-  if is_terminated st then ()
-  else
-    let saved_defers = st.defers in
-    let rec go = function
-      | [] -> terminate st term span
-      | entry :: rest ->
-          if entry.derr && not error then go rest
-          else (
-            st.defers <- rest;
-            push_scope st;
-            List.iter (fun (n, slot) -> bind st n slot) entry.dcaptures;
-            ignore (ops.expr st entry.dexpr);
-            pop_scope st;
-            if is_terminated st then ensure_open st span;
-            go rest)
-    in
-    go entries;
-    st.defers <- saved_defers
+  let saved_defers = st.defers in
+  let rec go = function
+    | [] -> terminate st term span
+    | entry :: rest ->
+        if entry.derr && not error then go rest
+        else (
+          st.defers <- rest;
+          ignore (ops.expr st entry.dexpr);
+          if is_terminated st then ensure_open st span;
+          go rest)
+  in
+  go entries;
+  st.defers <- saved_defers
 
 and terminate st desc span =
   if not (is_terminated st) then
@@ -236,6 +185,21 @@ let emit_value st name ty prov desc span =
 
 let jump_to st b args span = terminate st (Mir.Jump (b.bid, args)) span
 
+let push_scope st =
+  st.depth <- st.depth + 1;
+  st.scopes <- [] :: st.scopes
+
+let pop_scope st =
+  st.depth <- st.depth - 1;
+  match st.scopes with
+  | _ :: rest -> st.scopes <- rest
+  | [] -> st.scopes <- [ [] ]
+
+let bind st name slot =
+  match st.scopes with
+  | scope :: rest -> st.scopes <- ((name, slot) :: scope) :: rest
+  | [] -> st.scopes <- [ [ (name, slot) ] ]
+
 let lookup st name =
   let rec go = function
     | [] -> None
@@ -256,166 +220,13 @@ let new_slot st name ty span =
   emit st (Mir.Alloca slot) span;
   slot
 
-(* Defer capture snapshot (user ruling 2026-12-28): variables read but not
-   assigned in the defer body are copied at registration, so loop variables
-   keep their per-iteration value and later shadowing cannot hijack the
-   defer. Assigned variables resolve at exit so writes persist. *)
-let defer_reads expr =
-  let reads = ref [] in
-  let writes = ref [] in
-  let bound = ref [] in
-  let rec pat_names (p : Hir.pattern) =
-    match p.Hir.pdesc with
-    | Hir.Pat_name n -> bound := n :: !bound
-    | Hir.Pat_tuple ps -> List.iter pat_names ps
-    | Hir.Pat_record (_, fs) -> List.iter (fun (_, p) -> pat_names p) fs
-    | Hir.Pat_wildcard | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _
-    | Hir.Pat_type _ | Hir.Pat_invalid ->
-        ()
-  and walk_expr (e : Hir.expr) =
-    match e.Hir.edesc with
-    | Hir.Expr_name [ n ] -> reads := n :: !reads
-    | Hir.Expr_name _ | Hir.Expr_literal _ | Hir.Expr_null
-    | Hir.Expr_dot_shorthand _ | Hir.Expr_type _ | Hir.Expr_unreachable
-    | Hir.Expr_invalid ->
-        ()
-    | Hir.Expr_unary (_, a)
-    | Hir.Expr_field (a, _)
-    | Hir.Expr_tuple_index (a, _)
-    | Hir.Expr_propagate a
-    | Hir.Expr_unwrap_optional a ->
-        walk_expr a
-    | Hir.Expr_binary (_, a, b) | Hir.Expr_index (a, b) ->
-        walk_expr a;
-        walk_expr b
-    | Hir.Expr_range (a, b, _) | Hir.Expr_slice (_, a, b, _) ->
-        Option.iter walk_expr a;
-        Option.iter walk_expr b
-    | Hir.Expr_call (_, callee, args) ->
-        walk_expr callee;
-        List.iter (fun (a : Hir.arg) -> walk_expr a.Hir.aexpr) args
-    | Hir.Expr_list es -> List.iter walk_expr es
-    | Hir.Expr_record (_, fs) -> List.iter (fun (_, e) -> walk_expr e) fs
-    | Hir.Expr_block b | Hir.Expr_unsafe b | Hir.Expr_comptime b -> walk_block b
-    | Hir.Expr_if (cond, capture, then_b, else_b, _) -> (
-        walk_expr cond;
-        Option.iter (fun n -> bound := n :: !bound) capture;
-        walk_block then_b;
-        match else_b with
-        | Some (Hir.Else_block b) -> walk_block b
-        | Some (Hir.Else_if e) -> walk_expr e
-        | None -> ())
-    | Hir.Expr_switch (scrut, arms) ->
-        walk_expr scrut;
-        List.iter
-          (fun (arm : Hir.arm) ->
-            List.iter (fun (_, n, _) -> bound := n :: !bound) arm.Hir.apayload;
-            Option.iter walk_expr arm.Hir.aguard;
-            walk_block arm.Hir.abody)
-          arms
-    | Hir.Expr_while (_, cond, capture, body) ->
-        walk_expr cond;
-        Option.iter (fun n -> bound := n :: !bound) capture;
-        walk_block body
-    | Hir.Expr_closure (_, params, captures, body) ->
-        List.iter
-          (fun (n, _) -> bound := n :: !bound)
-          (List.map (fun (n, t, _) -> (n, t)) params @ captures);
-        walk_block body
-    | Hir.Expr_intrinsic (_, _, _, args) -> List.iter walk_expr args
-    | Hir.Expr_asm (_, operands) ->
-        List.iter (fun (e, _) -> walk_expr e) operands
-  and walk_block (b : Hir.block) = List.iter walk_stmt b.Hir.bstmts
-  and walk_stmt (stmt : Hir.stmt) =
-    match stmt.Hir.sdesc with
-    | Hir.Stmt_decl item -> (
-        match item.Hir.idesc with
-        | Hir.Item_binding { bpattern; binit; _ } ->
-            Option.iter walk_expr binit;
-            pat_names bpattern
-        | Hir.Item_fn _ | Hir.Item_struct _ | Hir.Item_enum _
-        | Hir.Item_type_alias _ | Hir.Item_test _ | Hir.Item_pruned
-        | Hir.Item_invalid ->
-            ())
-    | Hir.Stmt_expr e | Hir.Stmt_defer e | Hir.Stmt_errdefer e -> walk_expr e
-    | Hir.Stmt_assign (target, _, rhs) ->
-        (match target with
-        | Hir.Target_expr { Hir.edesc = Hir.Expr_name [ n ]; _ } ->
-            writes := n :: !writes;
-            reads := n :: !reads
-        | Hir.Target_expr e -> walk_expr e
-        | Hir.Target_pattern p -> pat_names p);
-        walk_expr rhs
-    | Hir.Stmt_return e | Hir.Stmt_break (_, e) -> Option.iter walk_expr e
-    | Hir.Stmt_continue _ | Hir.Stmt_invalid -> ()
-    | Hir.Stmt_for (_, pat, iter, body) ->
-        walk_expr iter;
-        pat_names pat;
-        walk_block body
-  in
-  walk_expr expr;
-  List.filter
-    (fun n -> (not (List.mem n !writes)) && not (List.mem n !bound))
-    !reads
-  |> List.sort_uniq compare
-
 let register_defer st expr is_err =
   let did = st.next_did in
   st.next_did <- did + 1;
-  let dcaptures =
-    List.filter_map
-      (fun name ->
-        if List.mem name st.fn_names || List.mem name st.global_names then None
-        else
-          match lookup st name with
-          | None -> None
-          | Some slot when Mir.is_allocator_owner_ty slot.Mir.sty ->
-              (* Allocator owners are captured by reference, not
-                 snapshotted: a deferred or errdeferred [deinit()]
-                 must finish the owner's current state, including
-                 chunks and records allocated through views after
-                 the defer was scheduled. A snapshot copy would go
-                 stale and leak or double-free the difference. The
-                 flow checker still sees the finish at every exit
-                 where the defer body runs, and a move or explicit
-                 finish after scheduling is rejected when the
-                 deferred body would finish the origin again. *)
-              Some (name, slot)
-          | Some slot ->
-              let copy =
-                new_slot st
-                  (name ^ if is_err then ".errdefer" else ".defer")
-                  slot.Mir.sty expr.Hir.espan
-              in
-              let value =
-                emit_value st name slot.Mir.sty Mir.Prov_unknown (Mir.Load slot)
-                  expr.Hir.espan
-              in
-              emit st (Mir.Store (copy, value)) expr.Hir.espan;
-              Some (name, copy))
-      (defer_reads expr)
-  in
   st.defers <-
-    { did; dexpr = expr; derr = is_err; ddepth = st.depth; dcaptures }
-    :: st.defers
+    { did; dexpr = expr; derr = is_err; ddepth = st.depth } :: st.defers
 
 let defer_snapshot st = st.defers
-
-(* A value built by [Make_error_union] in the current block has a
-   statically known form: [Some true] is the error form, [Some
-   false] the success form. Return and block-exit lowering use it
-   to run errdefer cleanup only on the edge that can happen, so
-   flow checking does not see a deferred finish on an impossible
-   path. *)
-let static_error_form st (v : Mir.value) =
-  List.find_map
-    (fun instr ->
-      match (instr.Mir.iresult, instr.Mir.idesc) with
-      | Some result, Mir.Make_error_union (_, is_error)
-        when result.Mir.vid = v.Mir.vid ->
-          Some is_error
-      | _ -> None)
-    st.current.binstrs_rev
 
 let finish_blocks st =
   List.rev_map

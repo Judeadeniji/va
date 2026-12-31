@@ -8,13 +8,7 @@ open Va_hir
     registry whose cleanup chains are materialised on every exit edge (D-CTL-6,
     D-ERR-13). *)
 
-type defer_entry = {
-  did : int;
-  dexpr : Hir.expr;
-  derr : bool;
-  ddepth : int;
-  dcaptures : (string * Mir.slot) list;
-}
+type defer_entry = { did : int; dexpr : Hir.expr; derr : bool; ddepth : int }
 
 type loop_ctx = {
   llabel : string option;
@@ -38,7 +32,6 @@ type ops = {
   lift_closure :
     state ->
     Hir.fn_ty ->
-    (string * Hir.ty * bool) list ->
     (string * Hir.ty) list ->
     Hir.block ->
     Span.t ->
@@ -63,10 +56,7 @@ and state = {
   mutable slots_rev : Mir.slot list;
   mutable lifted_rev : Mir.fn list;
   mutable closure_count : int;
-  mutable next_closure_scope : bool;
-  fn_name : string;
   ret_ty : Hir.ty;
-  decls : Mir.type_decl list;
   fn_names : string list;
   global_names : string list;
   mutable unwind_cache : (int list * int) list;
@@ -78,9 +68,6 @@ val create :
   ret_ty:Hir.ty ->
   fn_names:string list ->
   global_names:string list ->
-  ?decls:Mir.type_decl list ->
-  ?fn_name:string ->
-  unit ->
   state
 
 val fresh_value :
@@ -119,7 +106,6 @@ val new_slot : state -> string -> Hir.ty -> Span.t -> Mir.slot
 
 val register_defer : state -> Hir.expr -> bool -> unit
 val defer_snapshot : state -> defer_entry list
-val static_error_form : state -> Mir.value -> bool option
 
 val cleanup_then :
   ops ->
