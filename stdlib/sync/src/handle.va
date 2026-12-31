@@ -1,7 +1,6 @@
 /// sync package: handle module.
 
 const mem = @import("mem")
-const heap = @import("heap")
 const backdrop = @import("backdrop")
 const atomics = @import("./atomics")
 
@@ -103,10 +102,6 @@ pub(package) fn alloc_state(alloc: mem.ThreadSafeAllocator, total: usize, align:
         (*h).align = align
     }
     return state
-}
-
-fn alloc_state_page(total: usize, align: usize): *u8 | mem.AllocError {
-    return alloc_state(heap.page_thread_safe(), total, align)
 }
 
 pub(package) fn internal_lock(state: *u8): void {
