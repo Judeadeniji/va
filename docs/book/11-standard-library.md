@@ -846,9 +846,13 @@ and `@fma` exist as intrinsics where the declared target guarantees
 the instruction, with feature facts to branch on; see
 [Appendix B](appendix-b-intrinsics.md). `math.sqrt` and
 `math.sqrt_f32` select the hardware square root on x86_64 and use
-the generic implementation elsewhere. The result is the same
-correctly rounded value; only a NaN result's payload and sign may
-differ on the hardware path.
+the generic implementation elsewhere. `math.fma` and
+`math.fma_f32` select the hardware fused multiply-add on x86_64
+only when the declared CPU level includes it, as with
+`--cpu x86-64-v3`; baseline x86_64 builds keep the generic
+implementation and require no FMA CPU. The results are the same
+correctly rounded values; only a NaN result's payload and sign may
+differ on a hardware path.
 
 ```va
 const fmt = @import("fmt")

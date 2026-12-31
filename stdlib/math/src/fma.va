@@ -19,8 +19,15 @@
 ///   upstream (its own comment says so) and is dropped.
 /// - Only round-to-nearest exists in VA, matching the public
 ///   upstream entry points; directed-rounding variants are not
-///   ported. Architecture implementations are skipped; the
-///   generic paths above are the port.
+///   ported. On x86_64 builds whose declared CPU level includes
+///   FMA (`--cpu x86-64-v3` or higher), the public wrappers select
+///   the hardware fused multiply-add through `@fma`, matching
+///   upstream `math/arch/x86/fma.rs` without its runtime CPUID
+///   dispatch. Baseline x86_64 and other targets keep the generic
+///   paths above as fallback and reference. Results are
+///   bit-identical except that a NaN result's payload and sign
+///   are unspecified on the hardware path.
+const builtin = @import("builtin")
 const traits = @import("./support/traits")
 const wide = @import("./support/wide")
 const basic = @import("./basic")
@@ -327,10 +334,18 @@ fn fma_wide_f32(x: f32, y: f32, z: f32): f32 {
 
 /// Fused multiply-add: `(x * y) + z` rounded once.
 pub fn fma(x: f64, y: f64, z: f64): f64 {
-    return fma_impl(f64, u64, i64, x, y, z)
+    if builtin.arch == builtin.Arch.x86_64 && builtin.cpu_has_fma {
+        return @fma(x, y, z)
+    } else {
+        return fma_impl(f64, u64, i64, x, y, z)
+    }
 }
 pub fn fma_f32(x: f32, y: f32, z: f32): f32 {
-    return fma_wide_f32(x, y, z)
+    if builtin.arch == builtin.Arch.x86_64 && builtin.cpu_has_fma {
+        return @fma(x, y, z)
+    } else {
+        return fma_wide_f32(x, y, z)
+    }
 }
 
 fn bits64(x: f64): u64 {
@@ -429,6 +444,27 @@ test "fma" {
         fma(0x1.0000000000001p+0, 0x1.0000000000001p+0, -0x1.0000000000002p+0) == 0x1p-104,
         "fma exact residual",
     )
+    // Public selection agrees with the generic reference over
+    // deterministic arbitrary triples, including adversarial
+    // cancellation shapes from the cases above. NaN payload and
+    // sign are unspecified on a hardware path.
+    var state: u64 = 0x243f6a8885a308d3
+    var i: u32 = 0
+    while i < 8192 {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        const x = from_bits64(state)
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        const y = from_bits64(state)
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        const z = from_bits64(state)
+        const got = fma(x, y, z)
+        const want = fma_impl(f64, u64, i64, x, y, z)
+        assert(
+            traits.is_nan(f64, got) && traits.is_nan(f64, want) || bits64(got) == bits64(want),
+            "fma selection sweep",
+        )
+        i = i + 1
+    }
 }
 
 test "fma f32" {
@@ -464,4 +500,21 @@ test "fma f32" {
             0x4e800001,
         "fma f32 halfway",
     )
+    var state: u32 = 0x243f6a88
+    var i: u32 = 0
+    while i < 8192 {
+        state = state *% 1664525 +% 1013904223
+        const x = from_bits32(state)
+        state = state *% 1664525 +% 1013904223
+        const y = from_bits32(state)
+        state = state *% 1664525 +% 1013904223
+        const z = from_bits32(state)
+        const got = fma_f32(x, y, z)
+        const want = fma_wide_f32(x, y, z)
+        assert(
+            traits.is_nan(f32, got) && traits.is_nan(f32, want) || bits32(got) == bits32(want),
+            "fma f32 selection sweep",
+        )
+        i = i + 1
+    }
 }

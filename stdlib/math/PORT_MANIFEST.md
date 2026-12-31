@@ -44,7 +44,7 @@ tuple instead of writing a caller slice. No numerical deviation.
 | math/arch/wasm32/rounding.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/wasm32/sqrt.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/x86/detect.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
-| math/arch/x86/fma.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
+| math/arch/x86/fma.rs | src/fma.va | arch selection | tested | compile-time CPU-level gating instead of upstream runtime CPUID dispatch; NaN payload/sign unspecified on hardware path; generic fallback retained | fma.va test blocks; native x86_64 baseline and x86-64-v3 execution sweeps vs generic |
 | math/arch/x86/mod.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/x86/sqrt.rs | src/roots.va | arch selection | tested | NaN payload/sign unspecified on hardware path; generic fallback retained | roots.va test blocks; native x86_64 execution sweep vs generic |
 | math/asin.rs | src/trig.va | public f64 | tested | force_eval dropped | trig.va test block; mpmath sweep 1200 random max 1 ulp |

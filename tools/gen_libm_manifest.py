@@ -59,6 +59,7 @@ def va_destination(rel: str, f32_names: set, f64_names: set):
     if "arch" in parts:
         selected = {
             "math/arch/x86/sqrt.rs": ("src/roots.va", "arch selection"),
+            "math/arch/x86/fma.rs": ("src/fma.va", "arch selection"),
         }
         if rel in selected:
             return selected[rel]
