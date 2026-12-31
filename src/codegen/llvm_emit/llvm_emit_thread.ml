@@ -184,20 +184,22 @@ entry:
      stays for no-libc builds, where VA sets up TLS itself. The
      pthread is detached immediately; VA join/detach semantics live
      in the state block and its futex word, as with clone. *)
-  let rename_clone text =
+  let rename_clone_to suffix text =
     let needle = "define i64 @__va_clone(ptr %stack)" in
     let n = String.length needle and m = String.length text in
-    let rec find i =
-      if i + n > m then None
-      else if String.sub text i n = needle then Some i
-      else find (i + 1)
+    let rec find_last i acc =
+      if i + n > m then acc
+      else
+        find_last (i + 1) (if String.sub text i n = needle then Some i else acc)
     in
-    match find 0 with
+    match find_last 0 None with
     | Some i ->
-        String.sub text 0 i ^ "define i64 @__va_clone_raw(ptr %stack)"
+        String.sub text 0 i ^ "define i64 @__va_clone_" ^ suffix
+        ^ "(ptr %stack)"
         ^ String.sub text (i + n) (m - i - n)
     | None -> text
   in
+  let rename_clone text = rename_clone_to "raw" text in
   let thread_fns =
     if Target.uses_libc t && t.os = Target.Linux then
       rename_clone thread_fns
@@ -257,7 +259,11 @@ ok:
      the variable. *)
   let thread_fns =
     if t.optimize = Target.Debug then
-      rename_clone thread_fns
+      (* Rename the last clone definition: with a libc linked that is
+         the pthread entry point, and the raw clone definition above
+         it keeps its name. Renaming the first match again would
+         collide with __va_clone_raw. *)
+      rename_clone_to "impl" thread_fns
       ^ {|
 @__va_spawn_fail_count = internal global i64 0
 define i64 @__va_clone(ptr %stack) {
@@ -290,7 +296,7 @@ decide:
 failed:
   ret i64 -1
 go:
-  %tid = call i64 @__va_clone_raw(ptr %stack)
+  %tid = call i64 @__va_clone_impl(ptr %stack)
   ret i64 %tid
 }
 |}
