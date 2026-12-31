@@ -233,7 +233,6 @@ pub fn Sender(T).send(T: type, self: Sender(T), bd: backdrop.Backdrop, value: T)
         handle.internal_unlock(state)
         priority = true
     }
-    return send_error(T, SendErrorKind.Closed, value)
 }
 
 pub fn Sender(T).try_send(T: type, self: Sender(T), value: T): ?SendError(T) {
@@ -320,7 +319,6 @@ pub fn Receiver(T).recv(T: type, self: Receiver(T), bd: backdrop.Backdrop): T | 
         handle.internal_unlock(state)
         priority = true
     }
-    return RecvError.Closed
 }
 
 pub fn Receiver(T).try_recv(T: type, self: Receiver(T)): ?T | RecvError {
