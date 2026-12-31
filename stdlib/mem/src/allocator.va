@@ -287,16 +287,16 @@ fn set_bytes(dst: [*]u8, pattern: u64, len: usize): void {
     return
 }
 
-pub(package) fn zero_bytes(buf: [*]u8, len: usize): void {
+pub fn zero_bytes(buf: [*]u8, len: usize): void {
     set_bytes(buf, 0, len)
     return
 }
 
-pub(package) fn out_of_memory(): AllocError {
+pub fn out_of_memory(): AllocError {
     return AllocError.OutOfMemory
 }
 
-pub(package) fn checked_mul(a: usize, b: usize): ?usize {
+pub fn checked_mul(a: usize, b: usize): ?usize {
     if a != 0 && b > ~usize(0) / a { return null }
     return a * b
 }

@@ -18,7 +18,7 @@ pub enum(error) Bad { Nope }
 pub type Meters = f64
 pub fn max(T: type, a: T, b: T): T { return a }
 pub fn List(T: type): type { return struct { pub len: usize } }
-pub(package) fn secret(): i32 { return 1 }
+fn secret(): i32 { return 1 }
 |}
 
 let entry =
@@ -98,7 +98,7 @@ fn main(): i32 {
   Printf.printf "items: %d\n" (List.length consumer.mitems);
   [%expect {| items: 6 |}]
 
-let%expect_test "re-export cannot widen pub(package) to pub" =
+let%expect_test "re-export cannot widen unmarked to pub" =
   (match
      Va_hir.lower_module_with_imports ~target ~name:"entry.va"
        ~imports:[ ("./inner", "inner.va", true, inner) ]
@@ -114,4 +114,4 @@ pub const secret = inner.secret
             d.Va_base.Diagnostic.message)
         diags);
   [%expect
-    {| E0202: `secret` re-exports `secret`, which is not `pub` in its defining module, so                           re-exporting it as `pub` would widen its                           visibility. Mark `secret` as `pub` where it is defined, or keep this                           re-export private |}]
+    {| E0202: `secret` is not `pub` in module `./inner`, so it cannot be used here. Mark it `pub` in that module if it should be shared |}]

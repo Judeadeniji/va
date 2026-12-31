@@ -228,8 +228,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_vis =
                   (match f.fvis with
                   | Va_syntax.Ast.Private -> Hir.Private
-                  | Va_syntax.Ast.Pub -> Hir.Pub
-                  | Va_syntax.Ast.Pub_package -> Hir.Pub_package);
+                  | Va_syntax.Ast.Pub -> Hir.Pub);
                 mem_kind = Hir.Member_template (item, template_env);
                 mem_unsafe = false;
                 mem_guard = None;
@@ -791,9 +790,6 @@ let imported_templates ~user_modules ~import_aliases =
       (fun (_, c, _, members) -> if c = canonical then Some members else None)
       modules
   in
-  let same_package_of canonical =
-    List.exists (fun (_, c, same, _) -> c = canonical && same) modules
-  in
   let template_of canonical display (m : Hir.member) =
     match m.Hir.mem_kind with
     | Hir.Member_template (item, env) -> (
@@ -820,12 +816,7 @@ let imported_templates ~user_modules ~import_aliases =
         | _ -> None)
     | _ -> None
   in
-  let visible vis canonical =
-    match vis with
-    | Hir.Pub -> true
-    | Hir.Pub_package -> same_package_of canonical
-    | Hir.Private -> false
-  in
+  let visible vis = match vis with Hir.Pub -> true | Hir.Private -> false in
   let rec walk prefix canonical depth =
     if depth > 16 then ([], [])
     else
@@ -836,7 +827,7 @@ let imported_templates ~user_modules ~import_aliases =
             (fun (paths, aliases) (m : Hir.member) ->
               match m.mem_kind with
               | Hir.Member_template _ ->
-                  if visible m.mem_vis canonical then
+                  if visible m.mem_vis then
                     match
                       template_of canonical
                         (String.concat "." (prefix @ [ m.mem_name ]))
@@ -846,7 +837,7 @@ let imported_templates ~user_modules ~import_aliases =
                     | None -> (paths, aliases)
                   else (paths, aliases)
               | Hir.Member_binding { breexport = Some target; _ } ->
-                  if visible m.mem_vis canonical then
+                  if visible m.mem_vis then
                     let sub_paths, sub_aliases =
                       walk (prefix @ [ m.mem_name ]) target (depth + 1)
                     in
@@ -855,7 +846,7 @@ let imported_templates ~user_modules ~import_aliases =
                       @ aliases )
                   else (paths, aliases)
               | Hir.Member_reexport { target_module; target_name } ->
-                  if visible m.mem_vis canonical then
+                  if visible m.mem_vis then
                     match members_of target_module with
                     | Some tmembers -> (
                         match

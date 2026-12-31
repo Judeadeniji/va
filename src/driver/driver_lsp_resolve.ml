@@ -20,16 +20,15 @@ let text_of_uri ~documents uri =
       with Sys_error _ -> None)
 
 (* Whether [decl] may be named from document [uri]: same file always,
-   [pub] anywhere, [pub(package)] only inside its own package, private
-   only in its defining module (the same-file case). Package identity
+   [pub] anywhere, unmarked fields only inside their own package,
+   other unmarked declarations only in their defining module. Package identity
    is the compiler's, so stdlib and dependency boundaries agree with
    what the typechecker accepts. *)
 let visible_from ~uri decl =
-  decl.duri = uri
-  || decl.dpub
-     && ((not decl.dpkg)
-        || Driver_modules.package_identity (path_of_uri uri)
-           = Driver_modules.package_identity (path_of_uri decl.duri))
+  decl.duri = uri || decl.dpub
+  || decl.dkind = KField && decl.dpkg
+     && Driver_modules.package_identity (path_of_uri uri)
+        = Driver_modules.package_identity (path_of_uri decl.duri)
 
 (* Standard library lookup. Entry-file probing and the search over
    workspace roots, the document's ancestors, and the executable's

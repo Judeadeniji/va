@@ -384,15 +384,6 @@ and walk_item st (item : Ast.item) =
       in
       match item.idesc with
       | Ast.Item_fn f ->
-          if
-            f.fowner = None && f.fvis = Ast.Pub_package
-            && List.exists
-                 (fun (param : Ast.param) ->
-                   match param.pdesc with
-                   | Ast.Param_name id -> id.name = "self"
-                   | Ast.Param_pattern _ | Ast.Param_variadic -> false)
-                 f.fsig.params
-          then note_site st "legacy_method";
           check_pub f.fvis f.fname.nspan;
           walk_sig st f.fsig;
           Option.iter
@@ -499,8 +490,7 @@ and walk_item st (item : Ast.item) =
                         },
                         match b.bvis with
                         | Ast.Private -> "const "
-                        | Ast.Pub -> "pub const "
-                        | Ast.Pub_package -> "pub(package) const " )
+                        | Ast.Pub -> "pub const " )
             | _ -> declare_pattern st "variable" b.bpattern)
       | Ast.Item_test t ->
           if t.test_vis <> Ast.Private then

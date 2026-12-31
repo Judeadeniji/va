@@ -258,7 +258,7 @@ fn goldschmidt(J: type, r_in: J, s_in: J, count: u32, final_set: bool): [J, J] {
 }
 
 #[inline(always)]
-pub(package) fn sqrt_impl(T: type, I: type, x: T): T {
+pub fn sqrt_impl(T: type, I: type, x: T): T {
     const bits = i32(@size_of(T)) * 8
     const sig = traits.sig_bits(T)
     const exp_bits = bits - sig - 1

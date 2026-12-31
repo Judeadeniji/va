@@ -10,10 +10,7 @@ let binding_kind = function
   | Ast.Bind_comptime_const -> Hir.Bind_comptime_const
   | Ast.Bind_var -> Hir.Bind_var
 
-let visibility = function
-  | Ast.Private -> Hir.Private
-  | Ast.Pub -> Hir.Pub
-  | Ast.Pub_package -> Hir.Pub_package
+let visibility = function Ast.Private -> Hir.Private | Ast.Pub -> Hir.Pub
 
 let register_alias ctx env ptr_name (init : Ast.expr) =
   let rec root (e : Ast.expr) =

@@ -8,7 +8,7 @@ const handle = @import("./handle")
 
 pub fn RwLock(T: type): type {
     return struct {
-        pub(package) token: handle.HandleToken
+        token: handle.HandleToken
     }
 }
 

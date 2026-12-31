@@ -92,7 +92,7 @@ type decl = {
   duri : string;
   dkind : kind;
   dpub : bool;
-  dpkg : bool;  (** [pub(package)]: visible only inside its own package. *)
+  dpkg : bool;  (** Unmarked: visible only inside its own package. *)
   dparams : string list;
   dchildren : decl list;
   dty : string list option;
@@ -102,8 +102,8 @@ type decl = {
       (** Type name of the first non-type parameter, for same-module receiver
           calls ([fn sum(p: Point)] completes as [p.sum()]). *)
   dmethod : string option;
-      (** Receiver method name for a method-only [pub(package)] prefixed
-          definition ([arena_reset] offers [reset]); [None] otherwise. *)
+      (** Receiver method name for a method-only prefixed definition
+          ([arena_reset] offers [reset]); [None] otherwise. *)
   dparent : string option;  (** Enclosing type name for fields and variants. *)
   dinit : init_hint option;
   dparam_spans : (string * Span.t * string) list;
@@ -213,8 +213,8 @@ let clean_doc (docs : A.doc list) =
   lines |> tidy [] |> List.rev |> drop_trailing_blank |> List.rev
   |> String.concat "\n"
 
-let is_pub = function A.Pub | A.Pub_package -> true | A.Private -> false
-let is_pkg = function A.Pub_package -> true | A.Pub | A.Private -> false
+let is_pub = function A.Pub -> true | A.Private -> false
+let is_pkg = function A.Private -> true | A.Pub -> false
 
 (* A doc block at the very top of a file, separated from what
    follows by a blank line, documents the module, not the first

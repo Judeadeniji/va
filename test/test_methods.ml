@@ -60,15 +60,13 @@ fn main(): i32 { var a = Arena { n: 1 }
 let%expect_test "legacy prefixed helper does not become a method" =
   Test_harness.print_hir_errors
     {|struct Arena { pub n: i32 }
-pub(package) fn reset_all(self: *Arena): void { self.n = 0
+fn reset_all(self: *Arena): void { self.n = 0
  return }
 fn main(): i32 { var a = Arena { n: 1 }
  a.all()
  return a.n }
 |};
-  [%expect
-    {|
-    W0003: legacy method definition `reset_all`: methods are now defined owner-qualified, for example                   `pub fn Owner.method(self: Owner)`. Run `va fix` for an                   unambiguous conversion, or convert it manually; it is no                   longer discovered from its name
+  [%expect {|
     E0203: type Arena has no field `all`
     |}]
 

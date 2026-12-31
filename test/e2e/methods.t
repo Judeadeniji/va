@@ -66,7 +66,8 @@ Unsafe method outside unsafe is rejected:
   1
   exit=1
 
-Legacy definitions warn, va fix converts unambiguous, leaves ambiguous:
+Removed `pub(package)` spelling errors plainly; va fix converts an
+unambiguous legacy method, leaves ambiguous:
 
   $ cat > legacy.va <<'EOF'
   > struct Arena { pub n: i32 }
@@ -78,7 +79,7 @@ Legacy definitions warn, va fix converts unambiguous, leaves ambiguous:
   >  a.reset()
   >  return a.n }
   > EOF
-  $ ../../src/main.exe check legacy.va 2>&1 | grep -c "legacy method definition"; ../../src/main.exe check legacy.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check legacy.va 2>&1 | grep -c "does not exist"; ../../src/main.exe check legacy.va 2>/dev/null; echo exit=$?
   2
   exit=1
   $ ../../src/main.exe fix legacy.va >/dev/null 2>&1; grep -c "pub fn Arena.reset" legacy.va; grep -c "reset_all" legacy.va
@@ -112,8 +113,8 @@ Same-package direct backing call is rejected, not only cross-package:
   $ ../../src/main.exe check same_pkg.va 2>/dev/null; echo exit=$?
   exit=1
 
-Method visibility: private is module-only, pub(package) is package-only,
-pub crosses packages:
+Method visibility: unmarked is module-only, pub crosses modules and
+packages (the entry controls what other packages can name):
 
   $ mkdir -p pkg/src other
   $ cat > pkg/va.toml <<'TOML'
@@ -132,7 +133,7 @@ pub crosses packages:
   > pub struct Thing { pub n: i32 }
   > pub fn make(): Thing { return Thing { n: 1 } }
   > fn Thing.secret(self: Thing): i32 { return self.n + 1 }
-  > pub(package) fn Thing.packaged(self: Thing): i32 { return self.n + 2 }
+  > pub fn Thing.packaged(self: Thing): i32 { return self.n + 2 }
   > pub fn Thing.open(self: Thing): i32 { return self.secret() + self.packaged() }
   > VA
   $ cat > pkg/src/use.va <<'VA'
@@ -170,14 +171,7 @@ pub crosses packages:
   >  return t.packaged() }
   > VA
   $ ../../src/main.exe check other/badpkg.va 2>/dev/null; echo exit=$?
-  exit=1
-  $ cat > other/badpriv.va <<'VA'
-  > const pkg = @import("pkg")
-  > fn main(): i32 { const t = pkg.make()
-  >  return t.secret() }
-  > VA
-  $ ../../src/main.exe check other/badpriv.va 2>/dev/null; echo exit=$?
-  exit=1
+  exit=0
 
 Inferred generic instantiation keeps its methods: a binding from an
 imported plain function returning a generic type, and from an alias
@@ -284,5 +278,5 @@ arity or argument errors after it.
   > EOF
   $ ../../src/main.exe check private_call.va 2>&1 | grep -c "error\["
   1
-  $ ../../src/main.exe check private_call.va 2>&1 | grep -o "field .free. of .Allocator. is private"
-  field `free` of `Allocator` is private
+  $ ../../src/main.exe check private_call.va 2>&1 | grep -o "field .free. of .Allocator. is not .pub."
+  field `free` of `Allocator` is not `pub`

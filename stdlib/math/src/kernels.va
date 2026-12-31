@@ -37,7 +37,7 @@ const KSIN_S4 = 2.75573137070700676789e-06 // 0x3EC71DE3, 0x57B1FE7D
 const KSIN_S5 = -2.50507602534068634195e-08 // 0xBE5AE5E6, 0x8A2B9CEB
 const KSIN_S6 = 1.58969099521155010221e-10 // 0x3DE5D93A, 0x5ACFD57C
 
-pub(package) fn k_sin(x: f64, y: f64, iy: i32): f64 {
+pub fn k_sin(x: f64, y: f64, iy: i32): f64 {
     const z = x * x
     const w = z * z
     const r = KSIN_S2 + z * (KSIN_S3 + z * KSIN_S4) + z * w * (KSIN_S5 + z * KSIN_S6)
@@ -52,7 +52,7 @@ const KSINF_S2 = 0.0083333293858894631756
 const KSINF_S3 = -0.000198393348360966317347
 const KSINF_S4 = 0.0000027183114939898219064
 
-pub(package) fn k_sinf(x: f64): f32 {
+pub fn k_sinf(x: f64): f32 {
     const z = x * x
     const w = z * z
     const r = KSINF_S3 + z * KSINF_S4
@@ -71,7 +71,7 @@ const KCOS_C4 = -2.75573143513906633035e-07 // 0xBE927E4F, 0x809C52AD
 const KCOS_C5 = 2.08757232129817482790e-09 // 0x3E21EE9E, 0xBDB4B1C4
 const KCOS_C6 = -1.13596475577881948265e-11 // 0xBDA8FAE9, 0xBE8838D4
 
-pub(package) fn k_cos(x: f64, y: f64): f64 {
+pub fn k_cos(x: f64, y: f64): f64 {
     const z = x * x
     const w = z * z
     const r = z * (KCOS_C1 + z * (KCOS_C2 + z * KCOS_C3)) +
@@ -87,7 +87,7 @@ const KCOSF_C1 = 0.0416666233237390631894
 const KCOSF_C2 = -0.00138867637746099294692
 const KCOSF_C3 = 0.0000243904487962774090654
 
-pub(package) fn k_cosf(x: f64): f32 {
+pub fn k_cosf(x: f64): f32 {
     const z = x * x
     const w = z * z
     const r = KCOSF_C2 + z * KCOSF_C3
@@ -124,7 +124,7 @@ fn zero_low_word(x: f64): f64 {
     return masked
 }
 
-pub(package) fn k_tan(x_in: f64, y_in: f64, odd: i32): f64 {
+pub fn k_tan(x_in: f64, y_in: f64, odd: i32): f64 {
     var x = x_in
     var y = y_in
     const xb: u64 = @bit_cast(x)
@@ -176,7 +176,7 @@ const KTANF_T: [6]f64 = [
     0.00946564784943673166728,
 ]
 
-pub(package) fn k_tanf(x: f64, odd: bool): f32 {
+pub fn k_tanf(x: f64, odd: bool): f32 {
     const z = x * x
     // Split polynomial for parallel evaluation, as upstream; the
     // order of operations is kept.
@@ -909,7 +909,7 @@ const PIO2_CHUNKS: [8]f64 = [
     2.16741683877804819444e-51,
 ]
 
-pub(package) fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f64, f64] {
+pub fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f64, f64] {
     var y: [3]f64 = [0.0, 0.0, 0.0]
     const x1p24: f64 = @bit_cast(u64(0x4170000000000000))
     const x1p_24: f64 = @bit_cast(u64(0x3e70000000000000))
@@ -1235,7 +1235,7 @@ fn rem_pio2_medium(x: f64, ix: u32): [i32, f64, f64] {
     return [n, y0, y1]
 }
 
-pub(package) fn rem_pio2(x: f64): [i32, f64, f64] {
+pub fn rem_pio2(x: f64): [i32, f64, f64] {
     const x1p24: f64 = @bit_cast(u64(0x4170000000000000))
     const xb: u64 = @bit_cast(x)
     const sign = i32(xb >> 63)
@@ -1335,7 +1335,7 @@ const REMF_INV_PIO2 = 6.36619772367581382433e-01 // 53 bits of 2/pi
 const REMF_PIO2_1 = 1.57079631090164184570e+00 // first 25 bits of pi/2
 const REMF_PIO2_1T = 1.58932547735281966916e-08 // pi/2 - pio2_1
 
-pub(package) fn rem_pio2f(x: f32): [i32, f64] {
+pub fn rem_pio2f(x: f32): [i32, f64] {
     const x64 = f64(x)
     const xb: u32 = @bit_cast(x)
     const ix = xb & 0x7fffffff

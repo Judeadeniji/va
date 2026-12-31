@@ -16,7 +16,7 @@ file = { newline | item } ;
 
 item = { doc-comment | attribute | newline } , [ visibility ] , declaration ;
 
-visibility = "pub" , [ "(" , "package" , ")" ] ;
+visibility = "pub" ;
 
 declaration
   = fn-decl

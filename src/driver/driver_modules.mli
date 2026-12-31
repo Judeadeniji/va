@@ -87,7 +87,7 @@ val package_name : unit -> string option
 (** [name] from the [package] section of the nearest va.toml, if any. *)
 
 val package_identity : string -> string
-(** Canonical package root of a file, for pub(package) checks. *)
+(** Canonical package root of a file, for field-visibility checks. *)
 
 val import_escape_error :
   ?alias_sanctioned:bool -> from_file:string -> string -> string option

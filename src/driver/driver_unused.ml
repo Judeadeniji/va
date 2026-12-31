@@ -202,7 +202,7 @@ let unused_warnings_of_file ?(config = Driver_lint_config.default) ?tracker
       | Ast.Item_fn f ->
           let fn_warn =
             if
-              f.fvis = Ast.Private && f.fname.name <> "main"
+              f.fvis = Ast.Private && f.fowner = None && f.fname.name <> "main"
               && (not (String.starts_with ~prefix:"__va_" f.fname.name))
               && f.fextern = None
               && not (is_used f.fname.name f.fname.nspan)

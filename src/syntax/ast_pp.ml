@@ -10,11 +10,7 @@ let paren head parts =
 
 let path ids = String.concat "." (List.map (fun id -> id.Ast.name) ids)
 let literal lit = lit.Ast.ltext
-
-let visibility = function
-  | Ast.Private -> "private"
-  | Ast.Pub -> "pub"
-  | Ast.Pub_package -> "pub(package)"
+let visibility = function Ast.Private -> "private" | Ast.Pub -> "pub"
 
 let rec ty t =
   match t.Ast.tdesc with

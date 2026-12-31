@@ -7,7 +7,7 @@ const handle = @import("./handle")
 
 
 pub struct Semaphore {
-    pub(package) token: handle.HandleToken
+    token: handle.HandleToken
 }
 
 pub fn Semaphore.init(alloc: mem.ThreadSafeAllocator, permits: i64, max: i64): Semaphore | mem.AllocError {

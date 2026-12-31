@@ -21,10 +21,17 @@ let parse_visibility st =
           ignore (S.advance st);
           let inner = S.advance st in
           ignore (S.advance st);
-          if inner.Token.lexeme = "package" then Ast.Pub_package
+          if inner.Token.lexeme = "package" then (
+            S.error st ~code:"E0121" inner.Token.span
+              "`pub(package)` does not exist: visibility is `pub` or unmarked. \
+               A package exports only what its entry re-exports, so use `pub` \
+               for a declaration other modules in the package need, or leave \
+               it unmarked for this module only";
+            Ast.Private)
           else (
             S.error st ~code:"E0121" inner.Token.span
-              "only `pub` and `pub(package)` visibility exist";
+              "only `pub` visibility exists, or no marker at all: remove the \
+               parenthesised part";
             Ast.Pub)
       | _ -> Ast.Pub
     else Ast.Pub

@@ -7,7 +7,7 @@ const handle = @import("./handle")
 
 
 pub struct Once {
-    pub(package) token: handle.HandleToken
+    token: handle.HandleToken
 }
 
 pub fn Once.init(alloc: mem.ThreadSafeAllocator): Once | mem.AllocError {
@@ -101,7 +101,7 @@ pub fn Once.call(self: Once, bd: backdrop.Backdrop, f: fn(): void): void | backd
 
 pub fn OnceValue(T: type): type {
     return struct {
-        pub(package) token: handle.HandleToken
+        token: handle.HandleToken
     }
 }
 

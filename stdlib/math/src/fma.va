@@ -110,7 +110,7 @@ fn norm_is_zero(T: type, I: type, n: Norm(T, I)): bool {
 /// float size available, upstream `generic/fma.rs`. `S` is the
 /// signed integer of the same width as `T`/`I`.
 #[inline(always)]
-pub(package) fn fma_impl(T: type, I: type, S: type, x: T, y: T, z: T): T {
+pub fn fma_impl(T: type, I: type, S: type, x: T, y: T, z: T): T {
     const one: I = 1
     const zero: I = 0
     const sbits = i32(@size_of(T)) * 8

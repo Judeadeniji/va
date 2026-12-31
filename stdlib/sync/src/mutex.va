@@ -9,7 +9,7 @@ const handle = @import("./handle")
 
 pub fn Mutex(T: type): type {
     return struct {
-        pub(package) token: handle.HandleToken
+        token: handle.HandleToken
     }
 }
 

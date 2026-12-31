@@ -718,7 +718,7 @@ let template_of_path st names =
                 List.find_opt
                   (fun t ->
                     t.tname = name
-                    && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package)
+                    && (t.tvis = Ast.Pub || t.tmodule = st.current_module)
                     &&
                     match t.tmodule with
                     | Some m -> String.starts_with ~prefix:(canonical ^ "/") m
@@ -830,7 +830,7 @@ let transform_name_of ops st depth subst locals (e : Ast.expr) args =
             (t.tname = method_id.name
             || String.ends_with ~suffix:("$" ^ method_id.name) t.tname)
             && (not t.tret_type)
-            && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package
+            && (t.tvis = Ast.Pub
                || t.tmodule = st.current_module
                ||
                match st.env with

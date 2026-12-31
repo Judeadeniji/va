@@ -5,10 +5,7 @@ let ( ^^ ) = D.( ^^ )
 
 module T = Format_trivia
 
-let visibility = function
-  | Ast.Private -> D.empty
-  | Ast.Pub -> D.text "pub "
-  | Ast.Pub_package -> D.text "pub(package) "
+let visibility = function Ast.Private -> D.empty | Ast.Pub -> D.text "pub "
 
 let path idents =
   D.text (String.concat "." (List.map (fun id -> id.Ast.name) idents))

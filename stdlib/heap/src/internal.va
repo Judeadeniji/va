@@ -1,28 +1,28 @@
 /// heap package: internal module.
 
-pub(package) extern "c" fn __va_host_page_size(): i64
-pub(package) extern "c" fn __va_host_mmap(len: i64): [*]u8
-pub(package) extern "c" fn __va_host_munmap(p: [*]u8, len: i64): i64
-pub(package) extern "c" fn __va_host_mremap(p: [*]u8, old: i64, new: i64): [*]u8
+pub extern "c" fn __va_host_page_size(): i64
+pub extern "c" fn __va_host_mmap(len: i64): [*]u8
+pub extern "c" fn __va_host_munmap(p: [*]u8, len: i64): i64
+pub extern "c" fn __va_host_mremap(p: [*]u8, old: i64, new: i64): [*]u8
 extern "c" fn __va_host_lock(word: *i32): void
 extern "c" fn __va_host_unlock(word: *i32): void
 
-pub(package) fn addr_of(p: [*]u8): usize {
+pub fn addr_of(p: [*]u8): usize {
     const addr: usize = unsafe { @ptr_cast(p) }
     return addr
 }
 
-pub(package) fn ptr_of(addr: usize): [*]u8 {
+pub fn ptr_of(addr: usize): [*]u8 {
     var p: [*]u8 = unsafe { @ptr_cast(addr) }
     return p
 }
 
-pub(package) fn load_usize(addr: usize): usize {
+pub fn load_usize(addr: usize): usize {
     var slot: [*]usize = unsafe { @ptr_cast(addr) }
     return unsafe { slot[0] }
 }
 
-pub(package) fn store_usize(addr: usize, value: usize): void {
+pub fn store_usize(addr: usize, value: usize): void {
     var slot: [*]usize = unsafe { @ptr_cast(addr) }
     unsafe { slot[0] = value }
     return
@@ -32,7 +32,7 @@ pub(package) fn store_usize(addr: usize, value: usize): void {
 // byte loops these replace made debug poison fills and remap
 // copies cost a byte per iteration. Callers copy into a fresh
 // allocation, so the regions never overlap.
-pub(package) fn copy_bytes(dst: [*]u8, src: [*]u8, len: usize): void {
+pub fn copy_bytes(dst: [*]u8, src: [*]u8, len: usize): void {
     const dst_addr = addr_of(dst)
     const src_addr = addr_of(src)
     var i: usize = 0
@@ -64,7 +64,7 @@ pub(package) fn copy_bytes(dst: [*]u8, src: [*]u8, len: usize): void {
     return
 }
 
-pub(package) fn fill_bytes(dst: [*]u8, len: usize, value: u8): void {
+pub fn fill_bytes(dst: [*]u8, len: usize, value: u8): void {
     const pattern = u64(value) * 0x0101010101010101
     const dst_addr = addr_of(dst)
     var i: usize = 0
@@ -91,22 +91,22 @@ pub(package) fn fill_bytes(dst: [*]u8, len: usize, value: u8): void {
     return
 }
 
-pub(package) fn checked_add(a: usize, b: usize): ?usize {
+pub fn checked_add(a: usize, b: usize): ?usize {
     if a > ~usize(0) - b { return null }
     return a + b
 }
 
-pub(package) fn null_ctx(): *u8 {
+pub fn null_ctx(): *u8 {
     var ctx: *u8 = unsafe { @ptr_cast(0) }
     return ctx
 }
 
-pub(package) fn lock_word(word: *i32): void {
+pub fn lock_word(word: *i32): void {
     unsafe { __va_host_lock(word) }
     return
 }
 
-pub(package) fn unlock_word(word: *i32): void {
+pub fn unlock_word(word: *i32): void {
     unsafe { __va_host_unlock(word) }
     return
 }
@@ -115,13 +115,13 @@ pub(package) fn unlock_word(word: *i32): void {
 // Fixed buffer allocator
 // ---------------------------------------------------------------------
 
-pub(package) const PAGE_MAGIC: usize = 0x56415047454d454d
+pub const PAGE_MAGIC: usize = 0x56415047454d454d
 
-pub(package) const ARENA_HEADER: usize = 64
-pub(package) const ARENA_MAX_CHUNK: usize = 1048576
+pub const ARENA_HEADER: usize = 64
+pub const ARENA_MAX_CHUNK: usize = 1048576
 
-pub(package) const GPA_CLASSES: usize = 12
-pub(package) const GPA_MAX_CLASS: usize = 32768
-pub(package) const GPA_CHUNK: usize = 65536
-pub(package) const GPA_HEADER: usize = 64
+pub const GPA_CLASSES: usize = 12
+pub const GPA_MAX_CLASS: usize = 32768
+pub const GPA_CHUNK: usize = 65536
+pub const GPA_HEADER: usize = 64
 

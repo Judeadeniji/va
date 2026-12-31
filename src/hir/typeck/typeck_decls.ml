@@ -2,10 +2,7 @@ open Typeck_state
 module Ast = Va_syntax.Ast
 module T = Typeck_types
 
-let visibility = function
-  | Ast.Private -> Hir.Private
-  | Ast.Pub -> Hir.Pub
-  | Ast.Pub_package -> Hir.Pub_package
+let visibility = function Ast.Private -> Hir.Private | Ast.Pub -> Hir.Pub
 
 (* Keep an explicit discriminant visible to later classification
    (@is_zero_valid): literal and negated-literal forms carry their
@@ -87,22 +84,6 @@ let collect_decls ctx (file : Ast.file) : decls =
           declare `Type a.tname.name a.tname.nspan;
           aliases := (a.tname.name, a.tty) :: !aliases
       | Ast.Item_fn f ->
-          (match (f.fowner, f.fvis) with
-          | None, Ast.Pub_package
-            when List.exists
-                   (fun (param : Ast.param) ->
-                     match param.pdesc with
-                     | Ast.Param_name id -> id.name = "self"
-                     | Ast.Param_pattern _ | Ast.Param_variadic -> false)
-                   f.fsig.params ->
-              warn ctx "W0003" f.fname.nspan
-                ("legacy method definition `" ^ f.fname.name
-               ^ "`: methods are now defined owner-qualified, for \
-                  example                   `pub fn Owner.method(self: \
-                  Owner)`. Run `va fix` for an                   unambiguous \
-                  conversion, or convert it manually; it is \
-                  no                   longer discovered from its name")
-          | _ -> ());
           declare `Value (Ast.fn_symbol_name f.fowner f.fname) f.fname.nspan
       | Ast.Item_binding b -> (
           match b.bpattern.pat_desc with

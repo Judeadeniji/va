@@ -442,13 +442,11 @@ let lower_file checker ~target ~name ?(user_modules = [])
     in
     let imported_fn_rets =
       List.concat_map
-        (fun (_, canonical, same_package, members) ->
+        (fun (_, canonical, _same_package, members) ->
           List.filter_map
             (fun (m : Hir.member) ->
               match (m.Hir.mem_kind, m.Hir.mem_ty, m.Hir.mem_vis) with
-              | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub
-              | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub_package
-                when m.Hir.mem_vis = Hir.Pub || same_package ->
+              | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub ->
                   Some
                     ( canonical,
                       m.Hir.mem_name,
@@ -761,7 +759,7 @@ let lower_file checker ~target ~name ?(user_modules = [])
       ~template_env:own_template_env items comptime_consts const_widths
   in
   (* Single-item re-export cannot widen visibility: publishing a
-     [pub(package)] or private declaration requires the defining
+     unmarked declaration requires the defining
      module to mark it [pub]. The re-export item itself creates no
      declaration, so it is pruned from the module after exports are
      computed; local uses were already resolved to the original. *)
@@ -780,7 +778,18 @@ let lower_file checker ~target ~name ?(user_modules = [])
                     ~import_aliases path
                 with
                 | Some target ->
-                    if bvis = Hir.Pub && target.rt_member.Hir.mem_vis <> Hir.Pub
+                    if
+                      bvis = Hir.Pub
+                      && target.rt_member.Hir.mem_vis <> Hir.Pub
+                      && not
+                           (List.exists
+                              (fun (d : Va_base.Diagnostic.t) ->
+                                d.severity = Va_base.Diagnostic.Error
+                                && d.span.Va_base.Span.start_off
+                                   >= item.Hir.ispan.Va_base.Span.start_off
+                                && d.span.Va_base.Span.start_off
+                                   < item.Hir.ispan.Va_base.Span.end_off)
+                              !(ctx.diags))
                     then
                       error ctx0 "E0202" item.Hir.ispan
                         ("`" ^ name ^ "` re-exports `" ^ target.rt_name

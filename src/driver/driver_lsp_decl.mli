@@ -42,7 +42,7 @@ type decl = {
   duri : string;
   dkind : kind;
   dpub : bool;
-  dpkg : bool;  (** [pub(package)]: visible only inside its own package. *)
+  dpkg : bool;  (** Unmarked field: visible only inside its own package. *)
   dparams : string list;  (** Rendered parameters for functions. *)
   dchildren : decl list;  (** Fields of a struct, variants of an enum. *)
   dty : string list option;
@@ -123,7 +123,7 @@ val module_doc : Va_base.Target.t -> string -> string
 (** The module doc of one document, empty when there is none. *)
 
 val is_pub : Va_syntax.Ast.visibility -> bool
-(** [pub] or [pub(package)]: not private to the defining module. *)
+(** [pub]: usable by other modules. *)
 
 val is_pkg : Va_syntax.Ast.visibility -> bool
-(** Exactly [pub(package)]. *)
+(** Unmarked: module-only, or package-only for fields. *)

@@ -19,47 +19,47 @@ pub enum(error) FreezeError {
     OutOfMemory
 }
 
-pub(package) struct HandleToken {
-    pub(package) state: *u8
+pub struct HandleToken {
+    state: *u8
 }
 
-pub(package) struct SyncHeader {
-    pub(package) refcount: usize,
-    pub(package) alloc: mem.Allocator,
-    pub(package) total: usize,
-    pub(package) align: usize,
-    pub(package) lock_word: i32,
-    pub(package) gen_word: i32,
-    pub(package) owner: i64,
-    pub(package) a: i64,
-    pub(package) b: i64,
-    pub(package) c: i64,
-    pub(package) d: i64,
-    pub(package) e: i64,
-    pub(package) f: i64,
-    pub(package) head: usize,
-    pub(package) tail: usize,
+pub struct SyncHeader {
+    refcount: usize,
+    alloc: mem.Allocator,
+    total: usize,
+    align: usize,
+    lock_word: i32,
+    gen_word: i32,
+    owner: i64,
+    a: i64,
+    b: i64,
+    c: i64,
+    d: i64,
+    e: i64,
+    f: i64,
+    head: usize,
+    tail: usize,
     head2: usize,
     tail2: usize,
-    pub(package) g: i64,
-    pub(package) h: i64,
-    pub(package) i: i64,
-    pub(package) j: i64
+    g: i64,
+    h: i64,
+    i: i64,
+    j: i64
 }
 
-pub(package) struct Waiter {
-    pub(package) next: usize,
-    pub(package) granted: i32,
-    pub(package) state: i32,
-    pub(package) tid: i64
+pub struct Waiter {
+    next: usize,
+    granted: i32,
+    state: i32,
+    tid: i64
 }
 
-pub(package) fn hdr(state: *u8): *SyncHeader {
+pub fn hdr(state: *u8): *SyncHeader {
     var h: *SyncHeader = unsafe { @ptr_cast(state) }
     return h
 }
 
-pub(package) fn payload_ptr(state: *u8): *u8 {
+pub fn payload_ptr(state: *u8): *u8 {
     const addr: usize = unsafe { @ptr_cast(state) }
     var p: *u8 = unsafe { @ptr_cast(addr + 256) }
     return p
@@ -70,7 +70,7 @@ fn refcount_ptr(state: *u8): *u8 {
     return p
 }
 
-pub(package) fn share_state(state: *u8): void {
+pub fn share_state(state: *u8): void {
     const old = atomics.atomic_add_u64(refcount_ptr(state), u64(1))
     if old == u64(18446744073709551615) {
         panic("sync handle share count overflow")
@@ -78,7 +78,7 @@ pub(package) fn share_state(state: *u8): void {
     return
 }
 
-pub(package) fn decref_state(state: *u8): void {
+pub fn decref_state(state: *u8): void {
     const old = atomics.atomic_sub_u64(refcount_ptr(state), u64(1))
     if old == u64(1) {
         const h = hdr(state)
@@ -90,7 +90,7 @@ pub(package) fn decref_state(state: *u8): void {
     return
 }
 
-pub(package) fn alloc_state(alloc: mem.ThreadSafeAllocator, total: usize, align: usize): *u8 | mem.AllocError {
+pub fn alloc_state(alloc: mem.ThreadSafeAllocator, total: usize, align: usize): *u8 | mem.AllocError {
     var inner = alloc.allocator()
     const raw = mem.alloc_bytes(inner, total, align)?
     var state: *u8 = unsafe { @ptr_cast(raw) }
@@ -104,7 +104,7 @@ pub(package) fn alloc_state(alloc: mem.ThreadSafeAllocator, total: usize, align:
     return state
 }
 
-pub(package) fn internal_lock(state: *u8): void {
+pub fn internal_lock(state: *u8): void {
     const h = hdr(state)
     var word: *u8 = unsafe { @ptr_cast(&(*h).lock_word) }
     while true {
@@ -116,7 +116,7 @@ pub(package) fn internal_lock(state: *u8): void {
     return
 }
 
-pub(package) fn internal_unlock(state: *u8): void {
+pub fn internal_unlock(state: *u8): void {
     const h = hdr(state)
     var word: *u8 = unsafe { @ptr_cast(&(*h).lock_word) }
     unsafe { atomics.__va_atomic_store(word, i32(4), u64(0), 4) }
@@ -124,7 +124,7 @@ pub(package) fn internal_unlock(state: *u8): void {
     return
 }
 
-pub(package) fn queue_head(state: *u8, which: i64): usize {
+pub fn queue_head(state: *u8, which: i64): usize {
     const h = hdr(state)
     if which == 0 { return unsafe { (*h).head } }
     return unsafe { (*h).head2 }
@@ -150,17 +150,17 @@ fn queue_tail(state: *u8, which: i64): usize {
     return unsafe { (*h).tail2 }
 }
 
-pub(package) fn waiter_addr(node: *Waiter): usize {
+pub fn waiter_addr(node: *Waiter): usize {
     const addr: usize = unsafe { @ptr_cast(node) }
     return addr
 }
 
-pub(package) fn waiter_ptr(addr: usize): *Waiter {
+pub fn waiter_ptr(addr: usize): *Waiter {
     var node: *Waiter = unsafe { @ptr_cast(addr) }
     return node
 }
 
-pub(package) fn enqueue(state: *u8, which: i64, node: *Waiter): void {
+pub fn enqueue(state: *u8, which: i64, node: *Waiter): void {
     unsafe { (*node).next = 0 }
     unsafe { (*node).granted = 0 }
     unsafe { (*node).state = 0 }
@@ -176,7 +176,7 @@ pub(package) fn enqueue(state: *u8, which: i64, node: *Waiter): void {
     return
 }
 
-pub(package) fn grant_head(state: *u8, which: i64): bool {
+pub fn grant_head(state: *u8, which: i64): bool {
     const head = queue_head(state, which)
     if head == 0 { return false }
     const node = waiter_ptr(head)
@@ -195,13 +195,13 @@ pub(package) fn grant_head(state: *u8, which: i64): bool {
     return true
 }
 
-pub(package) fn grant_all(state: *u8, which: i64): void {
+pub fn grant_all(state: *u8, which: i64): void {
     while grant_head(state, which) {
     }
     return
 }
 
-pub(package) fn remove_node(state: *u8, which: i64, node: *Waiter): bool {
+pub fn remove_node(state: *u8, which: i64, node: *Waiter): bool {
     const addr = waiter_addr(node)
     var prev: usize = 0
     var cur = queue_head(state, which)
@@ -236,7 +236,7 @@ fn node_granted(node: *Waiter): bool {
     return raw != u64(0)
 }
 
-pub(package) fn wait_node(bd: backdrop.Backdrop, node: *Waiter): bool {
+pub fn wait_node(bd: backdrop.Backdrop, node: *Waiter): bool {
     while true {
         if node_granted(node) { return true }
         if bd.is_done() { return false }
@@ -245,11 +245,11 @@ pub(package) fn wait_node(bd: backdrop.Backdrop, node: *Waiter): bool {
     }
 }
 
-pub(package) fn current_tid(): i64 {
+pub fn current_tid(): i64 {
     return unsafe { __va_host_gettid() }
 }
 
-pub(package) fn align_up_usize(value: usize, align: usize): usize {
+pub fn align_up_usize(value: usize, align: usize): usize {
     if align <= 1 { return value }
     return (value + align - 1) / align * align
 }

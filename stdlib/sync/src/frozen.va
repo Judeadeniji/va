@@ -13,7 +13,7 @@ pub fn View(T: type): type {
 
 pub fn Frozen(T: type): type {
     return struct {
-        pub(package) token: handle.HandleToken
+        token: handle.HandleToken
     }
 }
 

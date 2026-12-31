@@ -22,8 +22,9 @@ type attribute = { aname : ident; aargs : expr list; aspan : Span.t }
 
 and visibility =
   | Private
-  | Pub
-  | Pub_package  (** D-MOD-3: private by default, [pub], or [pub(package)]. *)
+      (** Unmarked: declarations and methods stay in the defining module; fields
+          stay inside the defining package. *)
+  | Pub  (** Exported: visible to other packages through the entry. *)
 
 and literal_kind =
   | Lit_int

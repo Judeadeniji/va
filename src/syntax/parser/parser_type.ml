@@ -368,10 +368,21 @@ and parse_fields ps st =
         let fvis =
           if S.eat_keyword st Token.Pub then
             if S.at_punct st Token.LParen then (
-              ignore (S.advance st);
-              ignore (S.advance st);
-              ignore (S.expect_punct st Token.RParen "`)` after pub(package");
-              Ast.Pub_package)
+              let lparen = S.advance st in
+              let inner = S.advance st in
+              ignore (S.expect_punct st Token.RParen "`)` after `pub(`");
+              if inner.Token.lexeme = "package" then (
+                S.error st ~code:"E0121" lparen.Token.span
+                  "`pub(package)` does not exist: a field is `pub` or \
+                   unmarked. Unmarked fields are visible inside their package, \
+                   so remove `pub(package)`; use `pub` only if other packages \
+                   need the field";
+                Ast.Private)
+              else (
+                S.error st ~code:"E0121" inner.Token.span
+                  "only `pub` visibility exists, or no marker at all: remove \
+                   the parenthesised part";
+                Ast.Pub))
             else Ast.Pub
           else Ast.Private
         in

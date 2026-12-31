@@ -8,85 +8,85 @@
 /// 2^128 / 2^256, matching Rust release semantics at the sites
 /// that rely on it; carry out of the top limb is discarded, as
 /// upstream's debug_assert-only overflow check allows.
-pub(package) struct U128 {
+pub struct U128 {
     pub lo: u64
     pub hi: u64
 }
 
-pub(package) const U128_ZERO: U128 = { lo: 0, hi: 0 }
-pub(package) const U128_ONE: U128 = { lo: 1, hi: 0 }
-pub(package) const U128_MAX: U128 = { lo: 18446744073709551615, hi: 18446744073709551615 }
+pub const U128_ZERO: U128 = { lo: 0, hi: 0 }
+pub const U128_ONE: U128 = { lo: 1, hi: 0 }
+pub const U128_MAX: U128 = { lo: 18446744073709551615, hi: 18446744073709551615 }
 
-pub(package) fn u128_from_u64(x: u64): U128 {
+pub fn u128_from_u64(x: u64): U128 {
     return { lo: x, hi: 0 }
 }
 
-pub(package) fn U128.is_zero(self: U128): bool {
+pub fn U128.is_zero(self: U128): bool {
     return self.lo == 0 && self.hi == 0
 }
 
-pub(package) fn U128.eq(self: U128, rhs: U128): bool {
+pub fn U128.eq(self: U128, rhs: U128): bool {
     return self.lo == rhs.lo && self.hi == rhs.hi
 }
 
-pub(package) fn U128.lt(self: U128, rhs: U128): bool {
+pub fn U128.lt(self: U128, rhs: U128): bool {
     if self.hi != rhs.hi { return self.hi < rhs.hi }
     return self.lo < rhs.lo
 }
 
-pub(package) fn U128.add(self: U128, rhs: U128): U128 {
+pub fn U128.add(self: U128, rhs: U128): U128 {
     const lo = self.lo +% rhs.lo
     var carry: u64 = 0
     if lo < self.lo { carry = 1 }
     return { lo: lo, hi: self.hi +% rhs.hi +% carry }
 }
 
-pub(package) fn U128.sub(self: U128, rhs: U128): U128 {
+pub fn U128.sub(self: U128, rhs: U128): U128 {
     const lo = self.lo -% rhs.lo
     var borrow: u64 = 0
     if self.lo < rhs.lo { borrow = 1 }
     return { lo: lo, hi: self.hi -% rhs.hi -% borrow }
 }
 
-pub(package) fn U128.bitor(self: U128, rhs: U128): U128 {
+pub fn U128.bitor(self: U128, rhs: U128): U128 {
     return { lo: self.lo | rhs.lo, hi: self.hi | rhs.hi }
 }
 
-pub(package) fn U128.bitand(self: U128, rhs: U128): U128 {
+pub fn U128.bitand(self: U128, rhs: U128): U128 {
     return { lo: self.lo & rhs.lo, hi: self.hi & rhs.hi }
 }
 
-pub(package) fn U128.bitxor(self: U128, rhs: U128): U128 {
+pub fn U128.bitxor(self: U128, rhs: U128): U128 {
     return { lo: self.lo ^ rhs.lo, hi: self.hi ^ rhs.hi }
 }
 
-pub(package) fn U128.not(self: U128): U128 {
+pub fn U128.not(self: U128): U128 {
     return { lo: ~self.lo, hi: ~self.hi }
 }
 
 /// Shift left by `n` bits, 0 <= n < 128. Callers guarantee the
 /// range, as upstream's debug_assert does.
-pub(package) fn U128.shl(self: U128, n: u32): U128 {
+pub fn U128.shl(self: U128, n: u32): U128 {
     if n == 0 { return self }
     if n >= 64 { return { lo: 0, hi: self.lo << n - 64 } }
     return { lo: self.lo << n, hi: self.hi << n | self.lo >> 64 - n }
 }
 
 /// Logical shift right by `n` bits, 0 <= n < 128.
-pub(package) fn U128.shr(self: U128, n: u32): U128 {
+pub fn U128.shr(self: U128, n: u32): U128 {
     if n == 0 { return self }
     if n >= 64 { return { lo: self.hi >> n - 64, hi: 0 } }
     return { lo: self.lo >> n | self.hi << 64 - n, hi: self.hi >> n }
 }
 
-pub(package) fn U128.clz(self: U128): u32 {
+pub fn U128.clz(self: U128): u32 {
     if self.hi != 0 { return u32(@clz(self.hi)) }
     return 64 + u32(@clz(self.lo))
 }
 
 /// Full 64x64 -> 128 widening multiply, via 32-bit limbs so no
 /// intermediate overflows u64.
-pub(package) fn u128_mul_wide_u64(a: u64, b: u64): U128 {
+pub fn u128_mul_wide_u64(a: u64, b: u64): U128 {
     const a_lo = a & 0xffffffff
     const a_hi = a >> 32
     const b_lo = b & 0xffffffff
@@ -102,72 +102,72 @@ pub(package) fn u128_mul_wide_u64(a: u64, b: u64): U128 {
 }
 
 /// Low 128 bits of the product.
-pub(package) fn U128.mul(self: U128, rhs: U128): U128 {
+pub fn U128.mul(self: U128, rhs: U128): U128 {
     const low = u128_mul_wide_u64(self.lo, rhs.lo)
     const cross = self.lo *% rhs.hi +% self.hi *% rhs.lo
     return { lo: low.lo, hi: low.hi +% cross }
 }
 
-pub(package) struct U256 {
+pub struct U256 {
     pub lo: U128
     pub hi: U128
 }
 
-pub(package) const U256_ZERO: U256 = { lo: U128_ZERO, hi: U128_ZERO }
-pub(package) const U256_ONE: U256 = { lo: U128_ONE, hi: U128_ZERO }
-pub(package) const U256_MAX: U256 = { lo: U128_MAX, hi: U128_MAX }
+pub const U256_ZERO: U256 = { lo: U128_ZERO, hi: U128_ZERO }
+pub const U256_ONE: U256 = { lo: U128_ONE, hi: U128_ZERO }
+pub const U256_MAX: U256 = { lo: U128_MAX, hi: U128_MAX }
 
-pub(package) fn U256.is_zero(self: U256): bool {
+pub fn U256.is_zero(self: U256): bool {
     return self.lo.is_zero() && self.hi.is_zero()
 }
 
-pub(package) fn U256.eq(self: U256, rhs: U256): bool {
+pub fn U256.eq(self: U256, rhs: U256): bool {
     return self.lo.eq(rhs.lo) && self.hi.eq(rhs.hi)
 }
 
-pub(package) fn U256.lt(self: U256, rhs: U256): bool {
+pub fn U256.lt(self: U256, rhs: U256): bool {
     if !self.hi.eq(rhs.hi) { return self.hi.lt(rhs.hi) }
     return self.lo.lt(rhs.lo)
 }
 
-pub(package) fn U256.add(self: U256, rhs: U256): U256 {
+pub fn U256.add(self: U256, rhs: U256): U256 {
     const lo = self.lo.add(rhs.lo)
     var carry = U128_ZERO
     if lo.lt(self.lo) { carry = U128_ONE }
     return { lo: lo, hi: self.hi.add(rhs.hi).add(carry) }
 }
 
-pub(package) fn U256.sub(self: U256, rhs: U256): U256 {
+pub fn U256.sub(self: U256, rhs: U256): U256 {
     const lo = self.lo.sub(rhs.lo)
     var borrow = U128_ZERO
     if self.lo.lt(rhs.lo) { borrow = U128_ONE }
     return { lo: lo, hi: self.hi.sub(rhs.hi).sub(borrow) }
 }
 
-pub(package) fn U256.bitor(self: U256, rhs: U256): U256 {
+pub fn U256.bitor(self: U256, rhs: U256): U256 {
     return { lo: self.lo.bitor(rhs.lo), hi: self.hi.bitor(rhs.hi) }
 }
 
-pub(package) fn U256.not(self: U256): U256 {
+pub fn U256.not(self: U256): U256 {
     return { lo: self.lo.not(), hi: self.hi.not() }
 }
 
 /// Shift left by `n` bits, 0 <= n < 256.
-pub(package) fn U256.shl(self: U256, n: u32): U256 {
+pub fn U256.shl(self: U256, n: u32): U256 {
     if n == 0 { return self }
     if n >= 128 { return { lo: U128_ZERO, hi: self.lo.shl(n - 128) } }
     return { lo: self.lo.shl(n), hi: self.hi.shl(n).bitor(self.lo.shr(128 - n)) }
 }
 
 /// Logical shift right by `n` bits, 0 <= n < 256.
-pub(package) fn U256.shr(self: U256, n: u32): U256 {
+pub fn U256.shr(self: U256, n: u32): U256 {
     if n == 0 { return self }
     if n >= 128 { return { lo: self.hi.shr(n - 128), hi: U128_ZERO } }
     return { lo: self.lo.shr(n).bitor(self.hi.shl(128 - n)), hi: self.hi.shr(n) }
 }
 
 /// Full 128x128 -> 256 widening multiply.
-pub(package) fn u256_mul_wide(a: U128, b: U128): U256 {
+pub fn u256_mul_wide(a: U128, b: U128): U256 {
     const ll = u128_mul_wide_u64(a.lo, b.lo)
     const lh = u128_mul_wide_u64(a.lo, b.hi)
     const hl = u128_mul_wide_u64(a.hi, b.lo)
@@ -184,37 +184,37 @@ pub(package) fn u256_mul_wide(a: U128, b: U128): U256 {
 
 /// Signed view of the same 256 bits, upstream `i256`. Stored as
 /// two unsigned limbs; sign is the top bit of `hi`.
-pub(package) struct I256 {
+pub struct I256 {
     pub lo: U128
     pub hi: U128
 }
 
-pub(package) fn I256.from_u256(x: U256): I256 {
+pub fn I256.from_u256(x: U256): I256 {
     return { lo: x.lo, hi: x.hi }
 }
 
-pub(package) fn I256.to_u256(self: I256): U256 {
+pub fn I256.to_u256(self: I256): U256 {
     return { lo: self.lo, hi: self.hi }
 }
 
-pub(package) fn I256.is_negative(self: I256): bool {
+pub fn I256.is_negative(self: I256): bool {
     return self.hi.hi >> 63 != 0
 }
 
-pub(package) fn I256.add(self: I256, rhs: I256): I256 {
+pub fn I256.add(self: I256, rhs: I256): I256 {
     return I256.from_u256(self.to_u256().add(rhs.to_u256()))
 }
 
-pub(package) fn I256.sub(self: I256, rhs: I256): I256 {
+pub fn I256.sub(self: I256, rhs: I256): I256 {
     return I256.from_u256(self.to_u256().sub(rhs.to_u256()))
 }
 
-pub(package) fn I256.shl(self: I256, n: u32): I256 {
+pub fn I256.shl(self: I256, n: u32): I256 {
     return I256.from_u256(self.to_u256().shl(n))
 }
 
 /// Arithmetic shift right: sign bits replicate, as upstream.
-pub(package) fn I256.shr(self: I256, n: u32): I256 {
+pub fn I256.shr(self: I256, n: u32): I256 {
     const shifted = self.to_u256().shr(n)
     if !self.is_negative() || n == 0 { return I256.from_u256(shifted) }
     const fill = U256_MAX.shl(256 - n)

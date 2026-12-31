@@ -153,7 +153,7 @@ let discriminant_values variants =
    null sync token) or expose private state as bytes. Accessibility
    mirrors [Typeck_types.check_field_vis]: private fields belong to
    the defining module (including its generic instantiations),
-   [pub(package)] fields to the defining package. *)
+   unmarked fields to the defining package. *)
 let field_accessible ctx path (field : Hir.field) =
   let digest m = String.sub (Digest.to_hex (Digest.string m)) 0 8 in
   let own_module head =
@@ -162,15 +162,6 @@ let field_accessible ctx path (field : Hir.field) =
   match field.Hir.fvis with
   | Hir.Pub -> true
   | Hir.Private -> (
-      match path with
-      | [ name ] -> (
-          match T.imported_instantiation_hash name with
-          | Some hash ->
-              T.in_instantiation ctx hash || hash = digest ctx.module_name
-          | None -> List.exists (fun (n, _, _) -> n = name) ctx.decls.structs)
-      | head :: _ :: _ -> T.is_instantiation_of ctx head || own_module head
-      | _ -> false)
-  | Hir.Pub_package -> (
       match path with
       | [ name ] -> (
           match T.imported_instantiation_hash name with
@@ -183,7 +174,15 @@ let field_accessible ctx path (field : Hir.field) =
               match String.split_on_char '/' ctx.module_name with
               | pkg :: _ :: _ -> hash_in_package ctx pkg hash
               | _ -> false)
-          | None -> List.exists (fun (n, _, _) -> n = name) ctx.decls.structs)
+          | None ->
+              List.exists (fun (n, _, _) -> n = name) ctx.decls.structs
+              || List.exists
+                   (fun (key, _) ->
+                     String.ends_with ~suffix:("\x00" ^ name) key
+                     && T.is_same_package ctx
+                          (String.sub key 0
+                             (String.length key - String.length name - 1)))
+                   ctx.imported_structs)
       | head :: _ :: _ -> T.is_same_package ctx head || own_module head
       | _ -> false)
 

@@ -153,8 +153,7 @@ let method_exists ctx env recv_ty name =
     | _ ->
         List.exists
           (fun sym ->
-            sym.Name_res.svis = Hir.Pub_package
-            && String.ends_with ~suffix:("$" ^ name) sym.sname
+            String.ends_with ~suffix:("$" ^ name) sym.Name_res.sname
             && matches sym)
           (Name_res.module_symbols env)
   in
@@ -165,10 +164,8 @@ let method_exists ctx env recv_ty name =
           (fun (m : Hir.member) ->
             if
               m.mem_name <> name
-              && not
-                   (m.mem_vis = Hir.Pub_package
-                   && String.ends_with ~suffix:("$" ^ name) m.mem_name)
-              || (m.mem_vis <> Hir.Pub && m.mem_vis <> Hir.Pub_package)
+              && not (String.ends_with ~suffix:("$" ^ name) m.mem_name)
+              || m.mem_vis <> Hir.Pub
             then false
             else
               match (m.mem_kind, m.mem_ty) with

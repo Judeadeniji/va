@@ -27,25 +27,25 @@ pub enum(error) RecvError {
 
 pub fn Sender(T: type): type {
     return struct {
-        pub(package) token: handle.HandleToken
+        token: handle.HandleToken
     }
 }
 
 pub fn Receiver(T: type): type {
     return struct {
-        pub(package) token: handle.HandleToken
+        token: handle.HandleToken
     }
 }
 
 pub fn Channel(T: type): type {
     return struct {
-        pub(package) token: handle.HandleToken
+        token: handle.HandleToken
     }
 }
 
 pub fn UnboundedChannel(T: type): type {
     return struct {
-        pub(package) token: handle.HandleToken
+        token: handle.HandleToken
     }
 }
 
@@ -382,15 +382,15 @@ pub enum(error) BytesRecvError {
 }
 
 pub struct BytesSender {
-    pub(package) token: handle.HandleToken
+    token: handle.HandleToken
 }
 
 pub struct BytesReceiver {
-    pub(package) token: handle.HandleToken
+    token: handle.HandleToken
 }
 
 pub struct BytesChannel {
-    pub(package) token: handle.HandleToken
+    token: handle.HandleToken
 }
 
 fn bytes_stride(max_message: i64): usize {

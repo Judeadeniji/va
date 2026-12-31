@@ -25,7 +25,7 @@ pub fn fabs_f32(x: f32): f32 {
 }
 
 #[inline(always)]
-pub(package) fn copysign_impl(T: type, I: type, x: T, y: T): T {
+pub fn copysign_impl(T: type, I: type, x: T, y: T): T {
     const sign = traits.sign_mask(T, I)
     const bx = traits.to_bits(T, I, x) & ~sign
     const by = traits.to_bits(T, I, y) & sign

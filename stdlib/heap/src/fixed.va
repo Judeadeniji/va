@@ -13,7 +13,7 @@ pub fn fixed(buf: []u8): Fixed {
     return Fixed { buf: buf, offset: 0 }
 }
 
-pub(package) fn fixed_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+pub fn fixed_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
     if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
     if len == 0 {
         var empty: [*]u8 = unsafe { @ptr_cast(align) }
@@ -34,7 +34,7 @@ pub(package) fn fixed_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.All
     return out
 }
 
-pub(package) fn fixed_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+pub fn fixed_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
     if !mem.is_power_of_two(align) { return false }
     if old == 0 { return new == 0 }
     var state: *Fixed = unsafe { @ptr_cast(ctx) }
@@ -50,7 +50,7 @@ pub(package) fn fixed_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align
     return true
 }
 
-pub(package) fn fixed_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+pub fn fixed_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
     if !mem.is_power_of_two(align) { return null }
     if new == 0 {
         if old > 0 { _ = fixed_resize(ctx, buf, old, 0, align) }

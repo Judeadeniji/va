@@ -50,12 +50,12 @@ fn from_bits32(b: u32): f32 {
 
 /// Exact fused multiply-add: a * b + c rounded once, as
 /// upstream `Float::fma`. This is the ported public `fma`.
-pub(package) fn fma64(a: f64, b: f64, c: f64): f64 {
+pub fn fma64(a: f64, b: f64, c: f64): f64 {
     return fma_mod.fma(a, b, c)
 }
 
 /// Exact product split: hi + lo = a * b (upstream `a_mul`).
-pub(package) fn a_mul64(a: f64, b: f64): [f64, f64] {
+pub fn a_mul64(a: f64, b: f64): [f64, f64] {
     const hi = a * b
     const lo = fma64(a, b, -hi)
     return [hi, lo]
@@ -63,7 +63,7 @@ pub(package) fn a_mul64(a: f64, b: f64): [f64, f64] {
 
 /// Rounded sum and exact error, assuming |a| >= |b|
 /// (upstream `fast_two_sum`).
-pub(package) fn fast_two_sum64(a: f64, b: f64): [f64, f64] {
+pub fn fast_two_sum64(a: f64, b: f64): [f64, f64] {
     const s = a + b
     const z = s - a
     const t = b - z
@@ -72,20 +72,20 @@ pub(package) fn fast_two_sum64(a: f64, b: f64): [f64, f64] {
 
 /// a + (bh + bl) as a double-double, assuming |a| >= |bh|
 /// (upstream `fast_sum`).
-pub(package) fn fast_sum64(a: f64, bh: f64, bl: f64): [f64, f64] {
+pub fn fast_sum64(a: f64, bh: f64, bl: f64): [f64, f64] {
     const pair = fast_two_sum64(a, bh)
     return [pair.0, pair.1 + bl]
 }
 
 /// a * (bh + bl) as a double-double (upstream `s_mul`).
-pub(package) fn s_mul64(a: f64, bh: f64, bl: f64): [f64, f64] {
+pub fn s_mul64(a: f64, bh: f64, bl: f64): [f64, f64] {
     const pair = a_mul64(a, bh)
     return [pair.0, fma64(a, bl, pair.1)]
 }
 
 /// (ah + al) * (bh + bl) - al * bl as a double-double
 /// (upstream `d_mul`).
-pub(package) fn d_mul64(ah: f64, al: f64, bh: f64, bl: f64): [f64, f64] {
+pub fn d_mul64(ah: f64, al: f64, bh: f64, bl: f64): [f64, f64] {
     const pair = a_mul64(ah, bh)
     var lo = fma64(ah, bl, pair.1)
     lo = fma64(al, bh, lo)
@@ -364,7 +364,7 @@ pub fn exp10_f32(x: f32): f32 {
 
 /// exp(x) / 2 for x >= log(DBL_MAX), slightly better than
 /// 0.5 * exp(x/2) * exp(x/2). Internal kernel for sinh.
-pub(package) fn expo2(x: f64): f64 {
+pub fn expo2(x: f64): f64 {
     // k is such that k*ln2 has minimal relative error and
     // x - k*ln2 > log(DBL_MIN). k is odd, scale*scale overflows.
     const kln2 = from_bits64(0x40962066151add8b)
@@ -373,14 +373,14 @@ pub(package) fn expo2(x: f64): f64 {
 }
 
 /// exp(x) / 2 for large x, internal kernel for cosh.
-pub(package) fn k_expo2(x: f64): f64 {
+pub fn k_expo2(x: f64): f64 {
     const k_ln2 = from_bits64(0x40962066151add8b)
     const scale = from_bits64(0x3ff + 2043 / 2 << 52)
     return exp(x - k_ln2) * scale * scale
 }
 
 /// exp_f32(x) / 2 for x >= log(FLT_MAX), internal kernel.
-pub(package) fn k_expo2_f32(x: f32): f32 {
+pub fn k_expo2_f32(x: f32): f32 {
     const k_ln2 = from_bits32(0x4322e3bc)
     const scale = from_bits32(0x7f + 235 / 2 << 23)
     return exp_f32(x - k_ln2) * scale * scale

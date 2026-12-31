@@ -19,9 +19,9 @@ val text_of_uri : documents:(string * string) list -> string -> string option
 (** Open buffer text if present, else the file on disk. *)
 
 val visible_from : uri:string -> decl -> bool
-(** Whether a declaration may be named from a document: [pub] anywhere,
-    [pub(package)] only inside its own package, private only in its defining
-    module. *)
+(** Whether a declaration may be named from a document: [pub] anywhere, unmarked
+    fields only inside their own package, other unmarked declarations only in
+    their defining module. *)
 
 val module_text :
   ?roots:string list ->

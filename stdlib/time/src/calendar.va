@@ -2,7 +2,7 @@
 
 const mem = @import("mem")
 
-pub(package) extern "c" fn __va_host_clock_ns(clock: i64): i64
+pub extern "c" fn __va_host_clock_ns(clock: i64): i64
 
 /// A civil date. Plain data: the fields are the value, so they
 /// stay public.

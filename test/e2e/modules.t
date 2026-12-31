@@ -22,7 +22,7 @@ uniform return inference (private and pub, mutual recursion).
   > fn main(): i32 { return pkg.secret() }
   > EOF
   $ ../../src/main.exe run main3.va 2>&1 | head -1
-  error[E0202]: `secret` is private to module `pkg`, so it cannot be used here. Mark it `pub` in that module if it should be shared
+  error[E0202]: `secret` is not `pub` in module `pkg`, so it cannot be used here. Mark it `pub` in that module if it should be shared
   $ cat > arrlen.va <<'EOF'
   > comptime const N: usize = 3
   > fn main(): i32 {
@@ -75,7 +75,7 @@ uniform return inference (private and pub, mutual recursion).
   > }
   > EOF
   $ ../../src/main.exe run usepoint.va 2>&1 | head -1
-  error[E0202]: field `y` of `Point` is private, so it cannot be read here. Mark the field `pub` if it should be shared
+  error[E0202]: field `y` of `Point` is not `pub`, so it can only be used inside its own package. Mark the field `pub` if it should be shared
   $ printf 'pub const helper = @import("helper.va")\n' > reexport.va
   $ cat > main4.va <<'EOF'
   > const re = @import("reexport.va")
@@ -210,7 +210,7 @@ the defining module; private members stay private through the chain:
     |         ^
   exit=42
   $ printf 'const top = @import("./dmid2")\nfn main(): i32 { return top.m.b.secret }\n' > dpriv.va
-  $ ../../src/main.exe check dpriv.va 2>&1 | grep -c 'is private'; true
+  $ ../../src/main.exe check dpriv.va 2>&1 | grep -c 'is not `pub`'; true
   1
 
 Audit round 3: private types stay private through re-exports, re-exported
@@ -220,7 +220,7 @@ re-exports and aliases, and same-name imported types can nest:
   $ printf 'struct Hidden { pub x: i32 }\npub struct P { pub x: i32 }\npub enum PubColor { Red, Green }\npub type C = PubColor\npub comptime const N: usize = 3\n' > alib.va
   $ printf 'pub const lib = @import("alib")\n' > amid.va
   $ printf 'const mid = @import("amid")\nfn main(): i32 { var h: mid.lib.Hidden = mid.lib.Hidden { x: 42 }\n    return h.x }\n' > apriv.va
-  $ ../../src/main.exe check apriv.va 2>&1 | grep -c 'is private'; true
+  $ ../../src/main.exe check apriv.va 2>&1 | grep -c 'is not `pub`'; true
   2
   $ cat > amain.va <<'EOF2'
   > const mid = @import("amid")
@@ -280,7 +280,7 @@ generic methods, diamond identity, private template rejection:
   > fn main(): i32 { return g.secret(i32, 42) }
   > EOF2
   $ ../../src/main.exe check genpriv.va 2>&1 | head -1
-  error[E0202]: `secret` is private to module `./genlib`, so it cannot be used here. Mark it `pub` in that module if it should be shared
+  error[E0202]: `secret` is not `pub` in module `./genlib`, so it cannot be used here. Mark it `pub` in that module if it should be shared
 
 Cross-module concrete methods: value and pointer self resolve in the
 defining module; private methods stay private:
@@ -375,7 +375,7 @@ aggregates, methods, rename, chain, and diamond; no widening:
   9 |     var arr: [e.K]i32 = [40, 1, 1]
     |         ^^^
   exit=42
-  $ printf 'pub(package) fn secret(): i32 { return 42 }\n' > rsecret.va
+  $ printf 'fn secret(): i32 { return 42 }\n' > rsecret.va
   $ printf 'const s = @import("./rsecret")\npub const secret = s.secret\n' > rwiden.va
-  $ ../../src/main.exe check rwiden.va 2>&1 | grep -o 'error\[E0202\].*widen' | head -1
-  error[E0202]: `secret` re-exports `secret`, which is not `pub` in its defining module, so                           re-exporting it as `pub` would widen
+  $ ../../src/main.exe check rwiden.va 2>&1 | grep -o 'error\[E0202\].*not `pub`.*' | head -1
+  error[E0202]: `secret` is not `pub` in module `./rsecret`, so it cannot be used here. Mark it `pub` in that module if it should be shared

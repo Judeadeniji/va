@@ -177,7 +177,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                           with
                           | Some m -> (
                               match (m.mem_ty, m.mem_vis) with
-                              | Hir.Ty_fn fn_ty, (Hir.Pub | Hir.Pub_package)
+                              | Hir.Ty_fn fn_ty, Hir.Pub
                                 when not
                                        (match fn_ty.Hir.params with
                                        | (Some "self", _, _) :: _ -> true
@@ -333,9 +333,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                       List.exists
                         (fun (m : Hir.member) ->
                           match (m.mem_kind, m.mem_ty, m.mem_vis) with
-                          | ( Hir.Member_fn,
-                              Hir.Ty_fn fn_ty,
-                              (Hir.Pub | Hir.Pub_package) )
+                          | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub
                             when m.mem_name = id.name
                                  || String.ends_with ~suffix:("$" ^ id.name)
                                       m.mem_name -> (
@@ -377,7 +375,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                    When several owners in one module share a method
                    name ([allocator], [reset], [deinit]) the defining
                    functions cannot all carry that name, so a
-                   method-only definition is [pub(package)] and
+                   method-only definition is not [pub] and
                    prefixed by owner ([arena_reset]); the receiver
                    type selects it, here and across modules. The
                    prefixed name is not a public free function. *)
@@ -473,13 +471,8 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                               List.filter_map
                                 (fun (m : Hir.member) ->
                                   match (m.mem_kind, m.mem_ty, m.mem_vis) with
-                                  | ( Hir.Member_fn,
-                                      Hir.Ty_fn fn_ty,
-                                      (Hir.Pub | Hir.Pub_package) )
-                                    when name_matches m
-                                         && (m.mem_vis = Hir.Pub
-                                            || T.is_same_package ctx module_id)
-                                    -> (
+                                  | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub
+                                    when name_matches m -> (
                                       match fn_ty.Hir.params with
                                       | (Some "self", self_ty, _) :: _
                                         when self_matches module_id self_ty ->

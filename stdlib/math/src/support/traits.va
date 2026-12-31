@@ -9,52 +9,52 @@
 /// instantiation, so one generic body serves both widths and a
 /// future width is a new wrapper, not a new algorithm.
 /// Significand bits, not counting the implicit bit.
-pub(package) fn sig_bits(T: type): i32 {
+pub fn sig_bits(T: type): i32 {
     if @size_of(T) == 8 { return 52 }
     return 23
 }
 
 /// Exponent bias.
-pub(package) fn exp_bias(T: type): i32 {
+pub fn exp_bias(T: type): i32 {
     if @size_of(T) == 8 { return 1023 }
     return 127
 }
 
 /// Saturated exponent field value (all ones: infinity or NaN).
-pub(package) fn exp_sat(T: type): i32 {
+pub fn exp_sat(T: type): i32 {
     if @size_of(T) == 8 { return 0x7ff }
     return 0xff
 }
 
-pub(package) fn sign_mask(T: type, I: type): I {
+pub fn sign_mask(T: type, I: type): I {
     const bits = i32(@size_of(T)) * 8
     return I(1) << bits - 1
 }
 
-pub(package) fn sig_mask(T: type, I: type): I {
+pub fn sig_mask(T: type, I: type): I {
     return (I(1) << sig_bits(T)) - 1
 }
 
-pub(package) fn exp_mask(T: type, I: type): I {
+pub fn exp_mask(T: type, I: type): I {
     return I(exp_sat(T)) << sig_bits(T)
 }
 
 /// The implicit leading bit of a normal significand.
-pub(package) fn implicit_bit(T: type, I: type): I {
+pub fn implicit_bit(T: type, I: type): I {
     return I(1) << sig_bits(T)
 }
 
-pub(package) fn to_bits(T: type, I: type, x: T): I {
+pub fn to_bits(T: type, I: type, x: T): I {
     const b: I = @bit_cast(x)
     return b
 }
 
-pub(package) fn from_bits(T: type, I: type, b: I): T {
+pub fn from_bits(T: type, I: type, b: I): T {
     const v: T = @bit_cast(b)
     return v
 }
 
-pub(package) fn is_nan(T: type, x: T): bool {
+pub fn is_nan(T: type, x: T): bool {
     return x != x
 }
 
@@ -62,7 +62,7 @@ pub(package) fn is_nan(T: type, x: T): bool {
 /// patterns: +0 equals -0, NaN equals nothing, everything else
 /// must match bit for bit. The libm algorithms compare exactly
 /// on purpose; this names that intent instead of a tolerance.
-pub(package) fn exact_eq(T: type, I: type, a: T, b: T): bool {
+pub fn exact_eq(T: type, I: type, a: T, b: T): bool {
     const ba = to_bits(T, I, a)
     const bb = to_bits(T, I, b)
     if ba == bb {
@@ -74,47 +74,47 @@ pub(package) fn exact_eq(T: type, I: type, a: T, b: T): bool {
     return ba | bb == sign_mask(T, I)
 }
 
-pub(package) fn exact_ne(T: type, I: type, a: T, b: T): bool {
+pub fn exact_ne(T: type, I: type, a: T, b: T): bool {
     return !exact_eq(T, I, a, b)
 }
 
-pub(package) fn is_sign_negative(T: type, I: type, x: T): bool {
+pub fn is_sign_negative(T: type, I: type, x: T): bool {
     return to_bits(T, I, x) & sign_mask(T, I) != 0
 }
 
-pub(package) fn is_sign_positive(T: type, I: type, x: T): bool {
+pub fn is_sign_positive(T: type, I: type, x: T): bool {
     return !is_sign_negative(T, I, x)
 }
 
 /// Raw exponent field, still biased.
-pub(package) fn ex(T: type, I: type, x: T): i32 {
+pub fn ex(T: type, I: type, x: T): i32 {
     return i32(to_bits(T, I, x) >> sig_bits(T)) & exp_sat(T)
 }
 
 /// Exponent with the bias removed. Subnormals and zero read as
 /// `-exp_bias`, infinities and NaNs as `exp_bias + 1`, matching
 /// upstream `exp_unbiased`.
-pub(package) fn exp_unbiased(T: type, I: type, x: T): i32 {
+pub fn exp_unbiased(T: type, I: type, x: T): i32 {
     return ex(T, I, x) - exp_bias(T)
 }
 
 /// Build a float from sign, biased exponent, and significand
 /// bits, as upstream `from_parts`.
-pub(package) fn from_parts(T: type, I: type, negative: bool, exponent: i32, significand: I): T {
+pub fn from_parts(T: type, I: type, negative: bool, exponent: i32, significand: I): T {
     var bits = I(exponent) << sig_bits(T) | significand
     if negative { bits = bits | sign_mask(T, I) }
     return from_bits(T, I, bits)
 }
 
 /// Machine epsilon: the gap between 1.0 and the next float.
-pub(package) fn epsilon(T: type, I: type): T {
+pub fn epsilon(T: type, I: type): T {
     return from_parts(T, I, false, exp_bias(T) - sig_bits(T), I(0))
 }
 
 /// Best-effort canonicalization, upstream `canonicalize`: one
 /// multiplication by 1.0, which quiets a signaling NaN on
 /// hardware that does so and is otherwise the identity.
-pub(package) fn canonicalize(T: type, x: T): T {
+pub fn canonicalize(T: type, x: T): T {
     const one: T = 1.0
     return x * one
 }

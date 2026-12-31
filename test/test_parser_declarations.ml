@@ -33,7 +33,7 @@ fn inferred(x: i32) {
     x
 }
 pub fn exported(x: i32): i32 { return x }
-pub(package) fn package_visible(x: i32): i32 { return x }
+fn package_visible(x: i32): i32 { return x }
 fn sum(...values: []i64): i64 {
     return 0
 }
@@ -55,7 +55,7 @@ fn pair_sum([a, b]: [i32, str]): i32 {
     (fn private add (sig (param a (ty-name i32)) (param b (ty-name i32)) (ret (ty-name i32))) (block (return (binary + (name a) (name b)))))
     (fn private inferred (sig (param x (ty-name i32)) (ret)) (block (expr-stmt (name x))))
     (fn pub exported (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (return (name x))))
-    (fn pub(package) package_visible (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (return (name x))))
+    (fn private package_visible (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (return (name x))))
     (fn private sum (sig (param rest values (ty-slice (ty-name i64))) (ret (ty-name i64))) (block (return (literal 0))))
     (fn private pow (sig (param comptime base (ty-name i32)) (param exp (ty-name u32)) (ret (ty-name i32))) (block (return (name base))))
     (fn private length (sig (param self (ty-pointer (ty-name Point))) (ret (ty-name f64))) (block (return (field (name self) x))))

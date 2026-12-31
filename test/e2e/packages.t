@@ -1,5 +1,5 @@
 Package fixes: pre-1.0 caret versions, target-specific dependencies,
-pub(package) boundaries, import escapes, SHA-256 lockfile hashes, and
+unmarked-visibility boundaries, import escapes, SHA-256 lockfile hashes, and
 pinned git/tarball dependencies.
 
 Caret versions resolve against a local registry; the lockfile records
@@ -29,10 +29,10 @@ ignored for other targets, and never silently dropped:
 
   $ mkdir -p dep/src app2/src
   $ printf 'name = "dep"\nversion = "0.1.0"\n' > dep/va.toml
-  $ printf 'const inner = @import("./src/inner.va")\npub(package) fn secret(): i32 { return 1 }\npub fn value(): i32 { return inner.helper() }\n' > dep/lib.va
-  $ printf 'pub(package) fn helper(): i32 { return 41 }\n' > dep/src/inner.va
+  $ printf 'const inner = @import("./src/inner.va")\nfn secret(): i32 { return 1 }\npub fn value(): i32 { return inner.helper() }\n' > dep/lib.va
+  $ printf 'pub fn helper(): i32 { return 41 }\n' > dep/src/inner.va
   $ printf 'const dep = @import("dep")\nconst util = @import("util.va")\nfn main(): i32 { return dep.value() + util.one() }\n' > app2/src/main.va
-  $ printf 'pub(package) fn one(): i32 { return 1 }\n' > app2/src/util.va
+  $ printf 'pub fn one(): i32 { return 1 }\n' > app2/src/util.va
   $ cat > app2/va.toml <<'EOF'
   > name = "app2"
   > version = "0.1.0"
@@ -55,11 +55,11 @@ ignored for other targets, and never silently dropped:
   1
   $ sed -i '/dev-dependencies/d; /y = /d' app2/va.toml
 
-pub(package) members work inside their package and are rejected from
+Unmarked members stay in their defining module and are rejected from
 other packages; relative imports cannot leave the package root:
 
   $ printf 'const dep = @import("dep")\nfn main(): i32 { return dep.secret() }\n' > app2/src/main.va
-  $ ../../src/main.exe check app2/src/main.va 2>&1 | grep -c 'pub(package).*only be used inside its own package'; true
+  $ ../../src/main.exe check app2/src/main.va 2>&1 | grep -c 'not `pub` in module'; true
   1
   $ printf 'pub fn value(): i32 { return 99 }\n' > outside.va
   $ printf 'const outside = @import("../../outside.va")\nfn main(): i32 { return outside.value() }\n' > app2/src/main.va

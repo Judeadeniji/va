@@ -10,53 +10,53 @@
 /// wrong. A value just inside the threshold casts directly; a
 /// value at or beyond it saturates, which also matches
 /// truncation for values a fraction past the minimum.
-pub(package) fn trunc_sat_i32(x: f64): i32 {
+pub fn trunc_sat_i32(x: f64): i32 {
     if x != x { return 0 }
     if x >= 2147483648.0 { return 2147483647 }
     if x < -2147483648.0 { return -2147483647 - 1 }
     return i32(x)
 }
 
-pub(package) fn trunc_sat_i32_f32(x: f32): i32 {
+pub fn trunc_sat_i32_f32(x: f32): i32 {
     if x != x { return 0 }
     if x >= f32(2147483648.0) { return 2147483647 }
     if x < f32(-2147483648.0) { return -2147483647 - 1 }
     return i32(x)
 }
 
-pub(package) fn trunc_sat_u32(x: f64): u32 {
+pub fn trunc_sat_u32(x: f64): u32 {
     if x != x || x <= 0.0 { return 0 }
     if x >= 4294967296.0 { return 4294967295 }
     return u32(x)
 }
 
-pub(package) fn trunc_sat_u32_f32(x: f32): u32 {
+pub fn trunc_sat_u32_f32(x: f32): u32 {
     if x != x || x <= f32(0.0) { return 0 }
     if x >= f32(4294967296.0) { return 4294967295 }
     return u32(x)
 }
 
-pub(package) fn trunc_sat_i64(x: f64): i64 {
+pub fn trunc_sat_i64(x: f64): i64 {
     if x != x { return 0 }
     if x >= 9223372036854775808.0 { return 9223372036854775807 }
     if x < -9223372036854775808.0 { return -9223372036854775807 - 1 }
     return i64(x)
 }
 
-pub(package) fn trunc_sat_i64_f32(x: f32): i64 {
+pub fn trunc_sat_i64_f32(x: f32): i64 {
     if x != x { return 0 }
     if x >= f32(9223372036854775808.0) { return 9223372036854775807 }
     if x < f32(-9223372036854775808.0) { return -9223372036854775807 - 1 }
     return i64(x)
 }
 
-pub(package) fn trunc_sat_u64(x: f64): u64 {
+pub fn trunc_sat_u64(x: f64): u64 {
     if x != x || x <= 0.0 { return 0 }
     if x >= 18446744073709551616.0 { return 18446744073709551615 }
     return u64(x)
 }
 
-pub(package) fn trunc_sat_u64_f32(x: f32): u64 {
+pub fn trunc_sat_u64_f32(x: f32): u64 {
     if x != x || x <= f32(0.0) { return 0 }
     if x >= f32(18446744073709551616.0) { return 18446744073709551615 }
     return u64(x)

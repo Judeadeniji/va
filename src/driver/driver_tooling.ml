@@ -364,8 +364,13 @@ let fix_methods config =
               (fun (item : Va_syntax.Ast.item) ->
                 match item.idesc with
                 | Va_syntax.Ast.Item_fn f
-                  when f.fowner = None && f.fvis = Va_syntax.Ast.Pub_package
-                  -> (
+                  when f.fowner = None
+                       && f.fvis = Va_syntax.Ast.Private
+                       && String.starts_with ~prefix:"pub(package)"
+                            (String.sub source item.ispan.Span.start_off
+                               (min 12
+                                  (String.length source
+                                 - item.ispan.Span.start_off))) -> (
                     let self_ty =
                       List.find_map
                         (fun (param : Va_syntax.Ast.param) ->

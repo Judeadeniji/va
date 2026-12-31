@@ -133,7 +133,7 @@ as an integer, including through a generic wrapper:
   7
   exit=1
 
-Struct literals with private or pub(package) fields are rejected,
+Struct literals with unmarked fields are rejected from other packages,
 including through type aliases for generic instantiations:
 
   $ cat > literal_forge.va <<'EOF'
@@ -179,7 +179,7 @@ including through type aliases for generic instantiations:
   > }
   > EOF
   $ ../../src/main.exe check --error-limit=0 literal_forge.va 2>&1 | grep -ac 'error\[E0202\]'; ../../src/main.exe check --error-limit=0 literal_forge.va 2>/dev/null; echo exit=$?
-  32
+  33
   exit=1
 
 Reading or writing a private field of a real value is rejected:

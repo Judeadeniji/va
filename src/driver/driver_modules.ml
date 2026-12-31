@@ -1,7 +1,7 @@
 open Va_base
 
 (* User module resolution and manifest checks: relative imports may
-   not leave the package root, and pub(package) members may only be
+   not leave the package root, and unmarked members may only be
    used inside their own package. *)
 
 let decode_import_literal text =
@@ -135,12 +135,13 @@ let within ~root path =
 let find_manifest from_file = Driver_package_model.nearest_manifest from_file
 let package_root_of_file file = Option.map Filename.dirname (find_manifest file)
 
-(* Which package a file belongs to: its va.toml directory, or its own
-   directory for manifest-less single-file programs. *)
+(* Which package a file belongs to: its va.toml directory. A
+   manifest-less file is its own package, so unmarked fields stay in
+   their defining module there. *)
 let package_identity file =
   match package_root_of_file file with
   | Some root -> canonical root
-  | None -> "loose:" ^ canonical (Filename.dirname file)
+  | None -> "loose:" ^ canonical file
 
 let stdlib_names =
   [
@@ -790,21 +791,20 @@ let read_source path =
   try Some (In_channel.with_open_bin path In_channel.input_all)
   with Sys_error _ -> None
 
-(* Members of a file marked pub(package): visible inside its package,
+(* Unmarked members of a file: visible inside its package,
    rejected from any other package. *)
-let pub_package_members_of_items items =
+let private_members_of_items items =
   List.filter_map
     (fun (item : Va_syntax.Ast.item) ->
       let open Va_syntax.Ast in
       match item.idesc with
-      | Item_fn { fname; fowner = None; fvis = Pub_package; _ } ->
+      | Item_fn { fname; fowner = None; fvis = Private; _ } ->
           Some (fname.name, None)
-      | Item_struct { sname; svis = Pub_package; _ } -> Some (sname.name, None)
-      | Item_enum { ename; evis = Pub_package; _ } -> Some (ename.name, None)
-      | Item_type_alias { tname; tvis = Pub_package; _ } ->
-          Some (tname.name, None)
+      | Item_struct { sname; svis = Private; _ } -> Some (sname.name, None)
+      | Item_enum { ename; evis = Private; _ } -> Some (ename.name, None)
+      | Item_type_alias { tname; tvis = Private; _ } -> Some (tname.name, None)
       | Item_binding
-          { bpattern = { pat_desc = Pat_name id; _ }; bvis = Pub_package; _ } ->
+          { bpattern = { pat_desc = Pat_name id; _ }; bvis = Private; _ } ->
           Some (id.name, None)
       | _ -> None)
     items
@@ -842,7 +842,7 @@ let member_chains source binding_names =
   scan [] tokens
 
 (* Walk the import graph from the entry file checking import escapes
-   and pub(package) use across package boundaries. Dependency
+   and unmarked-member use across package boundaries. Dependency
    manifests met along the way are validated too, so a broken or
    unpinned transitive dependency is not silently carried along. *)
 let check_import_graph ?config ?target ~skip_manifest entry =
@@ -852,7 +852,7 @@ let check_import_graph ?config ?target ~skip_manifest entry =
   in
   (* Per-file facts are computed once per check. Without these
      caches every dotted chain re-parsed its target file (for
-     pub(package) members and import bindings), re-tokenized the
+     private members and import bindings), re-tokenized the
      caller (for member chains), and re-walked directories (for
      package identity), which made manifest validation cost more
      than parsing and typechecking combined on stdlib imports. *)
@@ -888,7 +888,7 @@ let check_import_graph ?config ?target ~skip_manifest entry =
               in
               Some
                 ( parsed,
-                  pub_package_members_of_items parsed.fitems,
+                  private_members_of_items parsed.fitems,
                   import_bindings_of_items parsed.fitems )
         in
         facts_cache := (canonical file, facts) :: !facts_cache;
@@ -936,46 +936,25 @@ let check_import_graph ?config ?target ~skip_manifest entry =
     | member :: rest -> (
         match facts_of target_file with
         | None -> Ok ()
-        | Some (_, pub_members, target_bindings) -> (
-            if
-              package_identity target_file <> caller_package
-              && List.mem_assoc member pub_members
-            then
-              let hint =
-                match List.assoc_opt member pub_members with
-                | Some (Some method_name) ->
-                    Printf.sprintf
-                      " It is a method: call it on its receiver as `%s()`."
-                      method_name
-                | _ -> ""
-              in
-              Error
-                (Printf.sprintf
-                   "error[E0202]: `%s` is marked pub(package) in %s, so it can \
-                    only be used inside its own package, not from %s.%s Mark \
-                    it `pub` there if other packages should use it as a free \
-                    function, or move the caller into that package"
-                   member target_file caller hint)
-            else
-              match rest with
-              | [] -> Ok ()
-              | _ -> (
-                  match
-                    List.find_opt (fun (n, _, _) -> n = member) target_bindings
-                  with
-                  | Some (_, literal, _) -> (
-                      let literal, alias_sanctioned =
-                        match expand_alias ~from_file:target_file literal with
-                        | Ok expanded -> expanded
-                        | Error _ -> (literal, false)
-                      in
-                      match
-                        resolve ~alias_sanctioned ~from_file:target_file literal
-                      with
-                      | Some next ->
-                          check_chain ~caller ~caller_package next rest
-                      | None -> Ok ())
-                  | None -> Ok ())))
+        | Some (_, _private_members, target_bindings) -> (
+            match rest with
+            | [] -> Ok ()
+            | _ -> (
+                match
+                  List.find_opt (fun (n, _, _) -> n = member) target_bindings
+                with
+                | Some (_, literal, _) -> (
+                    let literal, alias_sanctioned =
+                      match expand_alias ~from_file:target_file literal with
+                      | Ok expanded -> expanded
+                      | Error _ -> (literal, false)
+                    in
+                    match
+                      resolve ~alias_sanctioned ~from_file:target_file literal
+                    with
+                    | Some next -> check_chain ~caller ~caller_package next rest
+                    | None -> Ok ())
+                | None -> Ok ())))
   in
   let rec visit file =
     if List.mem (canonical file) !visited then Ok ()

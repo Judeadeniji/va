@@ -32,7 +32,7 @@ pub fn File.fd(self: File): i64 {
     return self.fd
 }
 
-pub(package) fn map_error(code: i64): FsError {
+pub fn map_error(code: i64): FsError {
     const errno = -code
     if errno == 2 { return FsError.NotFound }
     if errno == 13 || errno == 1 { return FsError.PermissionDenied }
@@ -43,7 +43,7 @@ pub(package) fn map_error(code: i64): FsError {
     return FsError.Other
 }
 
-pub(package) fn check_bd(bd: backdrop.Backdrop): void | backdrop.BackdropError {
+pub fn check_bd(bd: backdrop.Backdrop): void | backdrop.BackdropError {
     bd.check()?
     return
 }

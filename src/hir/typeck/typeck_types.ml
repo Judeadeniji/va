@@ -120,7 +120,7 @@ let canonical_of ctx module_id =
 
 (* A generic instantiation keeps its defining module in its name
    ([mutex_state$<module hash>$i64]); its body is that module's code,
-   so private and pub(package) members of that module are in scope
+   so unmarked members of that module are in scope
    there even though the instantiation lives in the importer. This is
    narrower than same-package: private never leaves the defining
    module, so a sibling module in the same package does not qualify. *)
@@ -154,7 +154,7 @@ let is_same_package ctx module_id =
   | _ -> false
 
 (* Field visibility from another module: private fields never leave the
-   defining module; pub(package) fields stay inside the defining package.
+   defining module; unmarked fields stay inside the defining package.
    A bare [name] path is a struct in this module, so always allowed. *)
 (* An imported generic instantiation ([List$<module hash>$i32]) is
    generated into the importer, but its private fields still belong
@@ -256,15 +256,23 @@ let check_field_vis ctx path (field : Hir.field) span =
                  && not (in_instantiation ctx hash)
              | None ->
                  (* Bare name of an imported type (reached through
-                     an entry re-export): not defined here, so its
-                     private fields are not in scope. *)
-                 not (List.exists (fun (n, _, _) -> n = name) ctx.decls.structs)
-        ->
+                     an entry re-export): its unmarked fields are in
+                     scope only inside the defining package. *)
+                 (not
+                    (List.exists (fun (n, _, _) -> n = name) ctx.decls.structs))
+                 && not
+                      (List.exists
+                         (fun (key, _) ->
+                           String.ends_with ~suffix:("\x00" ^ name) key
+                           && is_same_package ctx
+                                (String.sub key 0
+                                   (String.length key - String.length name - 1)))
+                         ctx.imported_structs) ->
           error ctx "E0202" span
             ("field `" ^ field.fname
-           ^ "` is private, so it cannot be used here. Use the \
-              accessor               method if one exists, or mark the field \
-              `pub` in its struct               if it should be shared")
+           ^ "` is not `pub`, so it can only be used inside its own package. \
+              Use the accessor method if one exists, or mark the field `pub` \
+              in its struct if other packages should use it")
       | _ -> ())
   | [ head; _ ] -> (
       let module_id =
@@ -273,24 +281,24 @@ let check_field_vis ctx path (field : Hir.field) span =
         else head
       in
       match field.fvis with
-      | Hir.Private when not (is_instantiation_of ctx module_id) ->
+      | Hir.Private
+        when (not (is_instantiation_of ctx module_id))
+             && not (is_same_package ctx module_id) ->
           let hint =
             match path with
             | [ _; "Allocator" ] ->
                 ". An `Allocator` cannot be forged with a struct literal; \
                  build one with `mem.allocator_from_raw` inside `unsafe`, or \
                  take one from a concrete allocator"
-            | _ -> ". Mark the field `pub` in its struct if it should be shared"
+            | _ ->
+                ". Mark the field `pub` in its struct if other packages should \
+                 use it"
           in
           error ctx "E0202" span
-            ("field `" ^ field.fname ^ "` is private, so it cannot be used here"
-           ^ hint)
-      | Hir.Pub_package when not (is_same_package ctx module_id) ->
-          error ctx "E0202" span
             ("field `" ^ field.fname
-           ^ "` is pub(package), so it can only be used inside its own \
-              package. Mark the field `pub` if other packages need it")
-      | Hir.Private | Hir.Pub | Hir.Pub_package -> ())
+           ^ "` is not `pub`, so it can only be used inside its own package"
+           ^ hint)
+      | Hir.Private | Hir.Pub -> ())
   | _ -> ()
 
 let imported_enum ctx module_id name =
@@ -331,7 +339,7 @@ let is_error_ty ctx = function
 (* Canonical [module; name] path for a written nominal path, following
    re-export chains ([top.m.b.P] -> defining module) and expanding a
    final type alias. Visibility is checked at every step: a private or
-   other-package [pub(package)] re-export or type cannot be reached
+   other-package unmarked re-export or type cannot be reached
    through a chain. [None] when the path does not resolve. *)
 let reexport_type_path ctx canonical (m : Hir.member) =
   match m.mem_kind with
@@ -429,8 +437,8 @@ let resolve_named_path_checked ctx span names =
               ->
                 error ctx "E0202" span
                   ("`" ^ type_name
-                 ^ "` is private to its module, so it cannot be used here. \
-                    Mark it `pub` there if it should be shared");
+                 ^ "` is not `pub`, so it cannot be used outside its package \
+                    here. Mark it `pub` there if it should be shared");
                 None
             | Some { Hir.mem_kind = Hir.Member_alias; mem_ty; _ } -> (
                 match mem_ty with
@@ -448,16 +456,10 @@ let resolve_named_path_checked ctx span names =
           | Hir.Private when not (is_instantiation_of ctx literal) ->
               error ctx "E0202" span
                 ("`" ^ member
-               ^ "` is private to its module, so it cannot be used here. Mark \
-                  it `pub` there if it should be shared");
-              true
-          | Hir.Pub_package when not (is_same_package ctx literal) ->
-              error ctx "E0202" span
-                ("`" ^ member
-               ^ "` is pub(package), so it can only be used inside its own \
+               ^ "` is not `pub`, so it can only be used inside its own \
                   package. Mark it `pub` if other packages need it");
               true
-          | Hir.Private | Hir.Pub | Hir.Pub_package -> false
+          | Hir.Private | Hir.Pub -> false
         in
         let rec walk literal = function
           | [ type_name ] -> (
@@ -666,25 +668,12 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
           in
           let private_error () =
             error ctx "E0202" ty.tspan
-              ("type `" ^ type_name ^ "` is private to module `" ^ alias
+              ("type `" ^ type_name ^ "` is not `pub` in module `" ^ alias
              ^ "`. Mark it `pub` there if it should be shared")
           in
           match member with
           | Some { Hir.mem_vis = Hir.Private; _ } ->
               private_error ();
-              qualified
-          | Some
-              {
-                Hir.mem_vis = Hir.Pub_package;
-                mem_kind = Hir.Member_reexport _;
-                _;
-              }
-            when not (is_same_package ctx module_id) ->
-              error ctx "E0202" ty.tspan
-                ("type `" ^ type_name
-               ^ "` is pub(package), so it can only be used inside its \
-                  own                   package. Mark it `pub` if other \
-                  packages need it");
               qualified
           | Some m -> (
               match reexport_type_path ctx module_id m with
@@ -902,11 +891,7 @@ and resolve_field ctx (f : Ast.field) : Hir.field =
   in
   {
     Hir.fname = f.fname.name;
-    fvis =
-      (match f.fvis with
-      | Ast.Private -> Hir.Private
-      | Ast.Pub -> Hir.Pub
-      | Ast.Pub_package -> Hir.Pub_package);
+    fvis = (match f.fvis with Ast.Private -> Hir.Private | Ast.Pub -> Hir.Pub);
     fty;
     foptional = f.foptional;
     fspan = f.fspan;

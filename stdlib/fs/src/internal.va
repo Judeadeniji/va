@@ -1,21 +1,21 @@
 /// fs package: internal module.
 
-pub(package) extern "c" fn __va_host_open(path: [*]u8, len: i64, flags: i64, mode: i64): i64
-pub(package) extern "c" fn __va_host_close(fd: i64): i64
+pub extern "c" fn __va_host_open(path: [*]u8, len: i64, flags: i64, mode: i64): i64
+pub extern "c" fn __va_host_close(fd: i64): i64
 /// Duplicate a descriptor with close-on-exec set atomically and a
 /// minimum descriptor of 3, so the duplicate never names a standard
 /// stream. Linux only today; other hosted targets return a negative
 /// error code and no descriptor is created. The original descriptor
 /// is untouched on success and on failure.
-pub(package) extern "c" fn __va_host_dup_fd(fd: i64): i64
+pub extern "c" fn __va_host_dup_fd(fd: i64): i64
 extern "c" fn __va_host_read(fd: i64, buf: [*]u8, len: i64): i64
-pub(package) extern "c" fn __va_host_read_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
-pub(package) extern "c" fn __va_host_write_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
-pub(package) extern "c" fn __va_host_flush_bd(node: *u8, fd: i64): i64
+pub extern "c" fn __va_host_read_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
+pub extern "c" fn __va_host_write_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
+pub extern "c" fn __va_host_flush_bd(node: *u8, fd: i64): i64
 extern "c" fn __va_host_write(fd: i64, buf: [*]u8, len: i64): i64
-pub(package) extern "c" fn __va_host_lseek(fd: i64, off: i64, whence: i64): i64
-pub(package) extern "c" fn __va_host_unlink(path: [*]u8, len: i64, flags: i64): i64
-pub(package) extern "c" fn __va_host_mkdir(path: [*]u8, len: i64, mode: i64): i64
-pub(package) extern "c" fn __va_host_rename(from: [*]u8, from_len: i64, to: [*]u8, to_len: i64): i64
-pub(package) extern "c" fn __va_host_exists(path: [*]u8, len: i64): i64
-pub(package) extern "c" fn __va_host_file_size(fd: i64): i64
+pub extern "c" fn __va_host_lseek(fd: i64, off: i64, whence: i64): i64
+pub extern "c" fn __va_host_unlink(path: [*]u8, len: i64, flags: i64): i64
+pub extern "c" fn __va_host_mkdir(path: [*]u8, len: i64, mode: i64): i64
+pub extern "c" fn __va_host_rename(from: [*]u8, from_len: i64, to: [*]u8, to_len: i64): i64
+pub extern "c" fn __va_host_exists(path: [*]u8, len: i64): i64
+pub extern "c" fn __va_host_file_size(fd: i64): i64
