@@ -37,6 +37,8 @@ type manifest = {
   (* [alias] import shorthand: name -> long import target. An alias
      is only a shorter spelling; the target keeps its identity. *)
   mlint : (string * Va_base.Lint_family.level) list;
+  mfiles_include : string list;
+  mfiles_exclude : string list;
   (* [lint] section entries in written order: family name (or the
      [lint] group) to level. Order matters, see Driver_lint_config. *)
   mwarnings : string list;
@@ -243,6 +245,8 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
       mlegacy_package_entry = None;
       maliases = [];
       mlint = [];
+      mfiles_include = [];
+      mfiles_exclude = [];
       mwarnings = warnings;
     }
   in
@@ -272,6 +276,8 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
       let default_target = ref None and supported_targets = ref [] in
       let check_targets = ref None in
       let lint_entries = ref [] in
+      let files_include = ref [] in
+      let files_exclude = ref [] in
       let edit_distance a b =
         let la = String.length a and lb = String.length b in
         let prev = Array.init (lb + 1) (fun j -> j) in
@@ -610,7 +616,8 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
           (fun (key, value) ->
             if not (Va_base.Lint_family.is_known_name key) then
               error
-                "error[E0202]: unknown lint family `%s` in [lint] in va.toml%s. Known families: %s"
+                "error[E0202]: unknown lint family `%s` in [lint] in \
+                 va.toml%s. Known families: %s"
                 key
                 (suggest key Va_base.Lint_family.names)
                 (String.concat ", " Va_base.Lint_family.names)
@@ -622,7 +629,9 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                   | Some level -> lint_entries := (key, level) :: !lint_entries
                   | None ->
                       error
-                        "error[E0202]: [lint] `%s` in va.toml must be \"allow\", \"warn\", \"deny\", or \"forbid\", for example %s = \"warn\""
+                        "error[E0202]: [lint] `%s` in va.toml must be \
+                         \"allow\", \"warn\", \"deny\", or \"forbid\", for \
+                         example %s = \"warn\""
                         key key))
           table.Driver_toml.entries
       in
@@ -713,6 +722,22 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                           k section)
                     table.entries
               | None -> ())
+          | "files", _ -> (
+              match as_table "files" value with
+              | Some table ->
+                  List.iter
+                    (fun (k, v) ->
+                      match k with
+                      | "include" -> files_include := string_array "`include`" v
+                      | "exclude" -> files_exclude := string_array "`exclude`" v
+                      | _ ->
+                          error
+                            "error[E0202]: unknown key `%s` in [files] in \
+                             va.toml. Supported keys are include and exclude, \
+                             for example exclude = [\"fixtures/**\"]"
+                            k)
+                    table.entries
+              | None -> ())
           | "lint", _ -> (
               match as_table "lint" value with
               | Some table -> handle_lint table
@@ -754,6 +779,8 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
           mlegacy_package_entry = !legacy_entry;
           maliases = List.rev !aliases;
           mlint = List.rev !lint_entries;
+          mfiles_include = !files_include;
+          mfiles_exclude = !files_exclude;
           mwarnings = List.rev !warnings;
         },
         List.rev !errors )

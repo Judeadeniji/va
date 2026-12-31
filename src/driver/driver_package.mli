@@ -30,6 +30,8 @@ type manifest = {
   (* [alias] import shorthand: name -> long import target. An alias
      is only a shorter spelling; the target keeps its identity. *)
   mlint : (string * Va_base.Lint_family.level) list;
+  mfiles_include : string list;
+  mfiles_exclude : string list;
   (* [lint] section entries in written order: family name (or the
      [lint] group) to level. Order matters, see Driver_lint_config. *)
   mwarnings : string list;

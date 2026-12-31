@@ -191,6 +191,27 @@ let sections =
       sdeprecated = Some "rename the section to [link]";
     };
     {
+      sname = "files";
+      sdoc =
+        "Which package files va fmt and va check select by default. Patterns \
+         are package-relative globs; exclude wins over include. Naming a file \
+         explicitly always overrides this section.";
+      sexample = "[files]\nexclude = [\"fixtures/**\"]";
+      skeys =
+        [
+          key "include" String_array
+            "Only select files matching one of these globs, for example \
+             src/**. Empty means every eligible file."
+            "include = [\"src/**\", \"main.va\"]";
+          key "exclude" String_array
+            "Never select files matching one of these globs during traversal, \
+             for example fixtures/**. Explicitly named files still process."
+            "exclude = [\"fixtures/**\"]";
+        ];
+      sdynamic = None;
+      sdeprecated = None;
+    };
+    {
       sname = "lint";
       sdoc =
         "Lint levels for this package. Each key is a lint family and \
