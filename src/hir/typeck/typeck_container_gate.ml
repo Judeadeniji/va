@@ -323,7 +323,13 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
         if file_child_only then None
         else Some { display; file_child = false; noun }
       in
-      if is_annotated st names then
+      if
+        is_annotated st names
+        && not
+             (pkg = Some "fs"
+              && List.mem last [ "File"; "FileReader"; "FileWriter" ]
+             || (pkg = Some "process" && last = "Child"))
+      then
         if file_child_only && not (is_user_annotated st names) then
           (* Stdlib annotated payloads keep their existing rules;
              walk inside for a file or child. *)

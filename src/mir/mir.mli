@@ -204,6 +204,7 @@ val is_must_consume_ty : ty -> bool
 
 val decl_key : string list -> string
 val decl_fields : type_decl list -> string list -> ty list option
+val decl_fields_reexport : type_decl list -> string list -> ty list option
 val is_must_consume_ty_in : type_decl list -> ty -> bool
 
 val is_resource_handle_ty : ty -> bool

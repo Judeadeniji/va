@@ -61,7 +61,7 @@ let rec decl_of_ty mc decls module_name ty =
       match found with
       | Some _ as hit -> hit
       | None -> (
-          match Mir.decl_fields decls [ module_id; name ] with
+          match Mir.decl_fields_reexport decls [ module_id; name ] with
           | Some [ target ] -> decl_of_ty mc decls module_name target
           | _ -> None))
   | _ -> None
@@ -80,7 +80,7 @@ let rec contains_annotated mc decls module_name seen ty =
     | Hir.Ty_named path -> (
         if List.mem path seen then false
         else
-          match Mir.decl_fields decls path with
+          match Mir.decl_fields_reexport decls path with
           | Some tys ->
               List.exists
                 (contains_annotated mc decls module_name (path :: seen))
@@ -129,7 +129,7 @@ let resource_like_in mc decls module_name ty =
 let has_nested_obligation mc decls module_name ty =
   match ty with
   | Hir.Ty_named path -> (
-      match Mir.decl_fields decls path with
+      match Mir.decl_fields_reexport decls path with
       | Some tys -> List.exists (must_consume_in mc decls module_name) tys
       | None -> false)
   | _ -> false
@@ -157,7 +157,7 @@ let rec finisher_sigs mc decls module_name seen ty =
       | Hir.Ty_named path ->
           if List.mem path seen then None
           else
-            Option.bind (Mir.decl_fields decls path) (fun tys ->
+            Option.bind (Mir.decl_fields_reexport decls path) (fun tys ->
                 List.find_map
                   (finisher_sigs mc decls module_name (path :: seen))
                   tys)
@@ -317,7 +317,7 @@ let rec contains_retained_form mc decls module_name seen ty =
     | Hir.Ty_named path -> (
         if List.mem path seen then false
         else
-          match Mir.decl_fields decls path with
+          match Mir.decl_fields_reexport decls path with
           | Some tys ->
               List.exists
                 (contains_retained_form mc decls module_name (path :: seen))

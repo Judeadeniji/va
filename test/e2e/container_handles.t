@@ -343,8 +343,18 @@ than once stay legal:
   >     var args: [0]str
   >     var a = PBox { c: process.spawn(backdrop.root(), "/bin/true", args[0..0])? }
   >     var b = a
-  >     _ = process.wait(backdrop.root(), b.c)
-  >     _ = process.wait(backdrop.root(), a.c)
+  >     const o1 = process.wait(backdrop.root(), b.c)?
+  >     switch o1 {
+  >         case process.WaitOutcome.Exited => |code| { _ = code }
+  >         case process.WaitOutcome.Cancelled => |again| { _ = again.kill(9) }
+  >         case process.WaitOutcome.DeadlineExceeded => |again| { _ = again.kill(9) }
+  >     }
+  >     const o2 = process.wait(backdrop.root(), a.c)?
+  >     switch o2 {
+  >         case process.WaitOutcome.Exited => |code| { _ = code }
+  >         case process.WaitOutcome.Cancelled => |again| { _ = again.kill(9) }
+  >         case process.WaitOutcome.DeadlineExceeded => |again| { _ = again.kill(9) }
+  >     }
   >     return
   > }
   > fn slice_copy(s: []thread.JoinHandle(i32)): void {

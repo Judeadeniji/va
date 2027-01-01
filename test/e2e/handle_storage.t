@@ -82,17 +82,29 @@ and an aggregate wrapping the handle in an optional:
   > const fs = @import("fs")
   > const backdrop = @import("backdrop")
   > pub struct Holder { pub f: ?fs.File }
-  > fn take(r: fs.File | fs.FsError): void { _ = r }
+  > const File = fs.File
+  > const FsError = fs.FsError
+  > const BackdropError = backdrop.BackdropError
+  > fn take(r: fs.File | fs.FsError): void {
+  >     switch r {
+  >         case File => |f| { _ = f.close() }
+  >         case FsError => |e| { _ = e }
+  >     }
+  > }
   > fn main(): void | error {
   >     const bd = backdrop.root()
   >     const retained = fs.open(bd, "/etc/hosts")
-  >     _ = retained
+  >     switch retained {
+  >         case File => |f| { _ = f.close() }
+  >         case FsError => |e| { _ = e }
+  >         case BackdropError => |e| { _ = e }
+  >     }
   >     const f = fs.open(bd, "/etc/hosts")?
   >     var maybe: ?fs.File = f
-  >     _ = maybe
+  >     if (maybe) |x| { _ = x.close() }
   >     const g = fs.open(bd, "/etc/hosts")?
   >     const holder = Holder { f: g }
-  >     _ = holder
+  >     if (holder.f) |x| { _ = x.close() }
   >     return
   > }
   > EOF
@@ -165,6 +177,19 @@ spawn and a channel of cancel sources stay legal:
   > }
   > fn finish(f: fs.File): void { _ = f.close() }
   > fn work(): i32 { return 7 }
+  > fn reap(child: process.Child): void | error {
+  >     var current = child
+  >     while true {
+  >         const outcome = process.wait(backdrop.root(), current)?
+  >         switch outcome {
+  >             case process.WaitOutcome.Exited => |code| { _ = code
+  >                 return
+  >             }
+  >             case process.WaitOutcome.Cancelled => |again| { current = again }
+  >             case process.WaitOutcome.DeadlineExceeded => |again| { current = again }
+  >         }
+  >     }
+  > }
   > pub fn chan_ok(c: sync.Channel(backdrop.CancelSource)): void { _ = c }
   > fn main(): void | error {
   >     const bd = backdrop.root()
@@ -182,8 +207,8 @@ spawn and a channel of cancel sources stay legal:
   >     const outcome = process.wait(bd, child)?
   >     switch outcome {
   >         case process.WaitOutcome.Exited => |code| { fmt.println("child {}", [code])? }
-  >         case process.WaitOutcome.Cancelled => |returned| { _ = process.wait(bd, returned) }
-  >         case process.WaitOutcome.DeadlineExceeded => |returned| { _ = process.wait(bd, returned) }
+  >         case process.WaitOutcome.Cancelled => |returned| { reap(returned)? }
+  >         case process.WaitOutcome.DeadlineExceeded => |returned| { reap(returned)? }
   >     }
   >     const h = thread.spawn(work)
   >     const joined = h.join()?
@@ -193,9 +218,9 @@ spawn and a channel of cancel sources stay legal:
   > EOF
   $ ../../src/main.exe run positive.va; echo exit=$?
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> positive.va:39:5
+     --> positive.va:52:5
      |
-  39 |     return
+  52 |     return
      |     ^^^^^^
   child 0
   spawn 7

@@ -184,7 +184,9 @@ with an already-expired deadline.
   >     while true {
   >         const outcome = process.wait(backdrop.root(), current)?
   >         switch outcome {
-  >             case process.WaitOutcome.Exited => { return }
+  >             case process.WaitOutcome.Exited => |code| { _ = code
+  >                 return
+  >             }
   >             case process.WaitOutcome.Cancelled => |again| { current = again }
   >             case process.WaitOutcome.DeadlineExceeded => |again| { current = again }
   >         }

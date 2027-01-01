@@ -318,6 +318,13 @@ let decl_fields_gen ~reexport decls path =
 
 let decl_fields decls path = decl_fields_gen ~reexport:false decls path
 
+(* Fields through a package entry re-export path ([process;
+   WaitOutcome] for a declaration keyed by its defining module).
+   Obligation containment needs this or a conditional hand-back
+   payload obtained through the package entry is invisible. *)
+let decl_fields_reexport decls path =
+  decl_fields_gen ~reexport:true decls path
+
 let rec ty_contains decls seen pred ty =
   if pred ty then true
   else
