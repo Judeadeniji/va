@@ -23,7 +23,7 @@ netpoller are deferred post-v0.1; `v0.1` uses 1:1 OS threads.
 - **Netpoller deferred alongside `net` (D-STD-10):** The integrated OS event reactor (`epoll` on Linux, `kqueue` on macOS/FreeBSD, `IOCP` on Windows) is deferred post-`v0.1` alongside the `net` package and attaches to the explicit `Executor` rather than a hidden global thread.
 - **Structured `thread.scope` and cross-task borrowing (D-CON-8 / D-MEM-14):** `thread.scope` spawns lexically bounded child tasks/threads that join deterministically before scope exit (D-CON-8). Cross-task borrowing of caller lexical/call-frame memory (D-MEM-14) remains forbidden in safe code (D-CON-8); spawned tasks receive owned/value arguments (D-ERR-10) so frame lifetimes never cross thread stacks unsafely.
 - **Task stacks and explicit allocation (D-MEM-7 / D-MEM-10):** `v0.1` OS threads use standard OS-managed thread stacks (with an optional explicit stack-size configuration). Post-`v0.1` M:N task control blocks, task stacks, and work-stealing queues allocate exclusively from the `Executor`'s explicit `mem.Allocator` (never a hidden global allocator), surfacing OOM via `AllocError` (D-MEM-10).
-- **Panic boundaries, data-race freedom, and debug tracking (D-ERR-13 / D-SAF-12 / D-CON-6):** Panics unwind only to the enclosing task/thread boundary with LIFO `defer` execution and surface at `join()` as a `T | E` panic tag (D-ERR-13, D-ERR-4). Safe code cannot construct data races (D-SAF-12, D-CON-6). `heap.debug` (D-MEM-7) detects cross-thread double-frees and frees directed to the wrong allocator.
+- **Panic boundaries, data-race freedom, and debug tracking (D-ERR-13 / D-SAF-12 / D-CON-6):** Panics unwind only to the enclosing task/thread boundary with LIFO `defer` execution and surface at `join()` as a `T | E` panic tag (D-ERR-13, D-ERR-4). Safe code cannot construct data races (D-SAF-12, D-CON-6). `mem.heap.debug` (D-MEM-7) detects cross-thread double-frees and frees directed to the wrong allocator.
 - **Blocking FFI (`#[blocking]` attribute deferred post-`v0.1`):** In `v0.1`'s 1:1 OS thread model, blocking `extern` calls naturally block only their own OS thread without stalling sibling threads. Marking blocking foreign functions at declaration time with `#[blocking]` (using VA's `#[]` attribute syntax; `@` is reserved for compiler intrinsics) so the M:N `Executor` hands off the worker thread before entering C FFI is deferred post-`v0.1` with the `Executor`.
 
 **Options considered:**
@@ -132,7 +132,7 @@ ownership of a pointer".
 - A stack‑linked `Backdrop` (D-CON-15) crossing into `thread.scope` children is the one named exception to "no cross-thread frame references". It is read‑only for children and unlinked by the parent's `defer`.
 - Cost: borrowing a mutable buffer or slice in a scope needs a sync wrapper or `unsafe`.
 
-**Supplemental diagnostics:** lints, `heap.debug` (D-MEM-7, D-MEM-13) and optional race instrumentation. They are not the guarantee.
+**Supplemental diagnostics:** lints, `mem.heap.debug` (D-MEM-7, D-MEM-13) and optional race instrumentation. They are not the guarantee.
 
 **Options:** A (selected) gate shared mutable state behind `unsafe`. B (rejected) races are UB in safe code, violates D-SAF-12. C (rejected) borrow checker and Send/Sync, conflicts with D-VIS-3. D (rejected) races as runtime traps, per-access cost (Pillar 1).
 

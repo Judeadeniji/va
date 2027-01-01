@@ -3,7 +3,7 @@
 **Status:** Working draft. Nothing here is ratified.
 
 Implementation note (2026-12-29): the freestanding core exists as
-real VA packages under `stdlib/` (`mem`, `heap`, `io`, `fmt`
+real VA packages under `stdlib/` (`mem` with the `mem.heap` allocators, `io`, `fmt`
 helpers, `collections`, `math`, `time`, `string`). Collections are
 `List(T)` and `Map(K, V)` type functions rather than the concrete
 containers below, storage is `on_buf` or allocator-backed
@@ -27,8 +27,7 @@ this document is as much about what is *not* included.
 | Package | Contents |
 | --- | --- |
 | `builtin` | compile-time target/build constants (`builtin.os`, `builtin.arch`, `builtin.endian`, `builtin.ptr_bits`, `builtin.simd_bits`, `builtin.abi`, `builtin.optimize`, `builtin.target_name`) |
-| `mem` | unified `Allocator` vtable, copy/set/zeroed, alignment, slice helpers, `size_of` |
-| `heap` | `page`, `arena`, `fixed`, and `debug` allocators |
+| `mem` | unified `Allocator` vtable, copy/set/zeroed, alignment, slice helpers, `size_of`, and the `mem.heap` allocators (`page`, `arena`, `fixed`, `debug`, `gpa`) |
 | `fmt` | full formatting engine, compile-time checked format strings |
 | `io` | unified `Reader`/`Writer` interfaces, adapters, buffered wrappers, combinators, sinks, stdio |
 | `fs` | files, directories, paths, `io.Reader`/`io.Writer`-backed file operations |
@@ -192,7 +191,7 @@ and runs defer normally. Document that buffered output must be flushed before
 
 ### D-STD-10 — Scope of v0.1
 
-**Accepted (user-ratified 2026-12-21, amended).** `v0.1` ships a cohesive, C/`libc`-free (D-CMP-3) core standard library organized under short top-level package paths (D-STD-1, no `std.` root prefix): `builtin`, `mem`, `heap`, `collections`, `string`, `fmt`, `io`, `fs`, `math`, `os`, `time`, `thread`, `sync`, `backdrop`, `testing`, and `debug`. Closes Q-STD-2, Q-STD-3, and Q-STD-5.
+**Accepted (user-ratified 2026-12-21, amended).** `v0.1` ships a cohesive, C/`libc`-free (D-CMP-3) core standard library organized under short top-level package paths (D-STD-1, no `std.` root prefix): `builtin`, `mem` (with the `mem.heap` allocators; the `heap` package merged into `mem` on 2027-01-01 and `@import("heap")` is a hard error naming `mem.heap`), `collections`, `string`, `fmt`, `io`, `fs`, `math`, `os`, `time`, `thread`, `sync`, `backdrop`, `testing`, and `debug`. Closes Q-STD-2, Q-STD-3, and Q-STD-5.
 
 **Amended 2026-12-21: see D-CON-15.**
 
@@ -201,8 +200,7 @@ and runs defer normally. Document that buffered output must be flushed before
 | Package | v0.1 scope and guarantees |
 | --- | --- |
 | `builtin` | Importable compile-time target/build constants (`builtin.os`, `builtin.arch`, `builtin.endian`, `builtin.ptr_bits`, `builtin.simd_bits`, `builtin.abi`, `builtin.optimize`, `builtin.compiler_version`, `builtin.target_name`, `builtin.os.is_unix()`) backed by Level-2 HIR dead-branch pruning and `<stem>_<os>_<arch>.va` / `<stem>_unix.va` file filtering; works identically in hosted and freestanding builds. |
-| `mem` | Unified `Allocator` vtable (context plus `alloc`, `resize`, `remap`, `free`; raw fields behind `unsafe`) returning `T \| AllocError` where fallible (D-MEM-2, D-MEM-10, decision 0081). Typed alloc/create/destroy/dupe/grow/resize/remap/free, `zeroed`/`zero` for zero-valid types, checked alignment helpers, slice search, endian read/write, and safe byte reinterpretation for any-bit-pattern-valid, padding-free types. `copy` needs equal lengths and panics otherwise in every mode. |
-| `heap` | `fixed`, growing `arena`, `page`, `debug`, and general-purpose `gpa` allocators (D-MEM-7, decisions 0081/0083). Page stores its mapping base in a header, trims on Linux, releases at the exact base on Windows; GPA is size-class, locked, thread-safe; debug detects contract violations and leaks. |
+| `mem` | Unified `Allocator` vtable (context plus `alloc`, `resize`, `remap`, `free`; raw fields behind `unsafe`) returning `T \| AllocError` where fallible (D-MEM-2, D-MEM-10, decision 0081). Typed alloc/create/destroy/dupe/grow/resize/remap/free, `zeroed`/`zero` for zero-valid types, checked alignment helpers, slice search, endian read/write, and safe byte reinterpretation for any-bit-pattern-valid, padding-free types. `copy` needs equal lengths and panics otherwise in every mode. The `mem.heap` namespace provides `fixed`, growing `arena`, `page`, `debug`, and general-purpose `gpa` allocators (D-MEM-7, decisions 0081/0083). Page stores its mapping base in a header, trims on Linux, releases at the exact base on Windows; GPA is size-class, locked, thread-safe; debug detects contract violations and leaks. |
 | `collections` | Concrete `Bytes`, `String`, `IntList`, `IdList`, and `StrMap` with `in_frame()`, `on_buf()`, and `init(alloc)` storage modes, non-escaping views, and UTF-8-checked `bytes <-> str` conversions (D-STD-2, D-TYP-21). |
 | `string` | UTF-8 validation, code-point iteration, ASCII case mapping, and substring search (D-STD-3). |
 | `fmt` | Full formatting engine from day 1: `io.Writer` streaming (`write`/`writeln`), zero-alloc `buf_print`, frame-scoped `frame_print`, allocator-backed `alloc_print`, hosted stdio (`print`/`println`/`eprint`/`eprintln`), complete format specifier mini-language with compile-time validation, pure-VA float/int formatting, `Formattable`, and structural `{:?}`/`{:#?}` debug formatting. |
@@ -250,7 +248,7 @@ and runs defer normally. Document that buffered output must be flushed before
 **First-class `testing` framework (`testing`, integrating D-ERR-13, D-MEM-7, and D-MEM-10):**
 
 - **Discovery, tags, and runner:** `test "name" { ... }` declarations discovered via VA's standard package mechanism (Q-STD-2), supporting CLI substring filtering (`--filter`), `#[tag("...")]` selection/exclusion, `testing.skip("reason")`, and human, JSON, and TAP output formats.
-- **Per-test task and memory isolation:** Each test executes in its own isolated task and lexical frame region (D-MEM-14) with a leak- and poison-checked `testing.allocator` (`heap.debug` + D-MEM-13). A panicking test unwinds only to its test task boundary (D-ERR-13) and records a failure with a backtrace without aborting remaining tests; any unfreed `testing.allocator` block at test exit fails the test with allocation traces.
+- **Per-test task and memory isolation:** Each test executes in its own isolated task and lexical frame region (D-MEM-14) with a leak- and poison-checked `testing.allocator` (`mem.heap.debug` + D-MEM-13). A panicking test unwinds only to its test task boundary (D-ERR-13) and records a failure with a backtrace without aborting remaining tests; any unfreed `testing.allocator` block at test exit fails the test with allocation traces.
 - **Rich assertions and diffs:** `expect`, `expect_eq`, `expect_ne`, ordering matchers (`expect_lt`, `expect_le`, `expect_gt`, `expect_ge`), floating-point `expect_approx_eq`, and `expect_str_eq` / `expect_bytes_eq` with byte/line diff formatting on mismatch (polymorphic across primitive, slice, and structural types without user-space v0 generics).
 - **Error-union and panic matchers:** `expect_ok(expr)` (unwraps `T | E` or fails with formatted error), `expect_err(expr, ErrorTag)`, and `expect_panic(fn() ...)` / `expect_panic_msg(fn() ..., "sub")` (spawns an isolated child task and asserts that `join()` observes the D-ERR-13 panic tag).
 - **Deterministic OOM fault injection:** `testing.FailingAllocator` (returns `AllocError.OutOfMemory` on the $N$-th allocation) and `testing.check_oom(fn(alloc) ...)` (exhaustively runs $N = 0, 1, 2, \dots$ until completion) to verify `T | AllocError` (D-MEM-10) cleanup and `defer` paths.
@@ -260,9 +258,9 @@ and runs defer normally. Document that buffered output must be flushed before
 
 **Standard package mechanism (closes Q-STD-2):** Standard library packages use VA's ordinary package/module resolution system (D-STD-1, D-MOD-*) loaded from a built-in toolchain package root, rather than compiler magic. Only compiler-provided `builtin` target constants, low-level compiler intrinsics, and raw syscall primitives use compiler-intrinsic backing.
 
-**Freestanding / `no_std` builds (closes Q-STD-3):** Because VA has no monolithic `std` root (D-STD-1) and no hidden global runtime/allocator, freestanding targets simply import OS-independent packages (`builtin`, `mem`, `heap.fixed`, `heap.arena`, `collections`, `string`, `math`, `io` interfaces/adapters/sinks, `fmt` writer/buffer/frame/allocator formatting, and pure `time` calendar/UTC/buffer-TZ APIs) and omit hosted packages. Compiling with a freestanding target disables hosted `_start` `args`/`env` initialization, switches panics to immediate termination (D-ERR-4), and rejects imports of hosted-only packages/symbols (`os`, `fs`, `io.stdin`/`stdout`/`stderr`, `fmt` stdio helpers, `thread`, `time.Clock`, `heap.page`) at compile time. Cancellation is supported via `backdrop.root()`, `child()`, and `with_cancel(alloc)` (the node storage comes from the caller's allocator and is quarantined there until teardown; only the final `OwnedBackdrop` close cancels); `with_deadline` and `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds.
+**Freestanding / `no_std` builds (closes Q-STD-3):** Because VA has no monolithic `std` root (D-STD-1) and no hidden global runtime/allocator, freestanding targets simply import OS-independent packages (`builtin`, `mem`, `mem.heap.fixed`, `mem.heap.arena`, `collections`, `string`, `math`, `io` interfaces/adapters/sinks, `fmt` writer/buffer/frame/allocator formatting, and pure `time` calendar/UTC/buffer-TZ APIs) and omit hosted packages. Compiling with a freestanding target disables hosted `_start` `args`/`env` initialization, switches panics to immediate termination (D-ERR-4), and rejects imports of hosted-only packages/symbols (`os`, `fs`, `io.stdin`/`stdout`/`stderr`, `fmt` stdio helpers, `thread`, `time.Clock`, `mem.heap.page`) at compile time. Cancellation is supported via `backdrop.root()`, `child()`, and `with_cancel(alloc)` (the node storage comes from the caller's allocator and is quarantined there until teardown; only the final `OwnedBackdrop` close cancels); `with_deadline` and `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds.
 
-**Portable interfaces vs. raw syscalls (closes Q-STD-5):** Public packages (`fs`, `os`, `io`, `time`, `thread`, `sync`, `heap.page`) expose portable, safe VA interfaces. Platform-specific raw syscalls and kernel bindings (D-CMP-3: Linux syscalls, macOS `libSystem`, Windows `ntdll`/`kernel32`) reside in a platform-gated low-level `sys` package behind `unsafe` boundaries (D-SAF-12), organized via `builtin` HIR pruning and `_<os>_<arch>.va` / `_unix.va` files.
+**Portable interfaces vs. raw syscalls (closes Q-STD-5):** Public packages (`fs`, `os`, `io`, `time`, `thread`, `sync`, `mem.heap.page`) expose portable, safe VA interfaces. Platform-specific raw syscalls and kernel bindings (D-CMP-3: Linux syscalls, macOS `libSystem`, Windows `ntdll`/`kernel32`) reside in a platform-gated low-level `sys` package behind `unsafe` boundaries (D-SAF-12), organized via `builtin` HIR pruning and `_<os>_<arch>.va` / `_unix.va` files.
 
 **Explicitly deferred post-v0.1:** Generics (`Vec(T)`, `HashMap(K, V)`, `Deque(T)`), thread pools (D-CON-12), process spawning and OS signals (D-STD-9), networking (`net`), and full Unicode normalization/grapheme segmentation.
 
@@ -278,7 +276,7 @@ and runs defer normally. Document that buffered output must be flushed before
   independently? Independent versioning allows fixes without a language
   release but complicates compatibility promises.
 - **Q-STD-2** (Closed 2026-12-21 by D-STD-10) Does the standard library use the same package mechanism as user code, or is it special-cased in the compiler? Standard packages use ordinary package/module resolution loaded from a built-in toolchain package root, not compiler magic; only `builtin` target constants, compiler intrinsics, and raw syscall primitives use compiler-intrinsic backing.
-- **Q-STD-3** (Closed 2026-12-21 by D-STD-10) Are there `no_std` builds where `std` is absent entirely? Yes — freestanding builds import only OS-independent packages and omit hosted packages; hosted-only imports (`os`, `fs`, `io.stdin`/`stdout`/`stderr`, `fmt` stdio helpers, `thread`, `time.Clock`, `heap.page`) are rejected at compile time.
+- **Q-STD-3** (Closed 2026-12-21 by D-STD-10) Are there `no_std` builds where `std` is absent entirely? Yes — freestanding builds import only OS-independent packages and omit hosted packages; hosted-only imports (`os`, `fs`, `io.stdin`/`stdout`/`stderr`, `fmt` stdio helpers, `thread`, `time.Clock`, `mem.heap.page`) are rejected at compile time.
 - **Q-STD-4** (Closed 2026-12-20 by D-ECO-7) Deprecated items remain for at least one minor release (or until the next edition post-1.0) with a warning naming the replacement or rationale.
   deprecate for one minor release, remove in the next major.)
 - **Q-STD-5** (Closed 2026-12-21 by D-STD-10) Does the library expose raw syscalls, or only portable interfaces? Public packages expose portable, safe VA interfaces; platform-specific raw syscalls and kernel bindings live in a platform-gated low-level `sys` package behind `unsafe` boundaries.

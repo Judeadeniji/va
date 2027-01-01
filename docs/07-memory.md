@@ -20,7 +20,7 @@ checks, no pointer arithmetic on `*T`) rather than proof. Escape analysis and
 compiler analysis for catching double frees and dangling pointers are deferred
 to post-v0 (user note: these are desired but not in scope for 1.0).
 
-**Exact guarantee (decision 0081, 2026-12-29).** Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. The `heap.debug` allocator detects some of these mistakes during development; it does not prevent them or prove a program correct. VA does not
+**Exact guarantee (decision 0081, 2026-12-29).** Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. The `mem.heap.debug` allocator detects some of these mistakes during development; it does not prevent them or prove a program correct. VA does not
 claim zero undefined behavior for safe code while heap ownership is manual
 and untracked.
 
@@ -58,8 +58,8 @@ must be a power of two. Size computations in the helpers are checked, and
 overflow is `AllocError.OutOfMemory`. Ownership is manual: whoever holds
 an allocation frees it with the same allocator, length, and alignment, or
 hands that duty to someone else explicitly. Each allocator declares
-whether it is single-threaded or thread-safe; `heap.fixed` and
-`heap.arena` are single-threaded, and their state must outlive every
+whether it is single-threaded or thread-safe; `mem.heap.fixed` and
+`mem.heap.arena` are single-threaded, and their state must outlive every
 allocation and every `Allocator` copy derived from them.
 
 Functions that allocate take an `Allocator` parameter explicitly:
@@ -70,7 +70,7 @@ fn parse(alloc: Allocator, src: str): Ast | error
 
 **Why.** An explicit parameter means the allocation site and the allocator are
 both visible in the signature, and no function allocates without saying so.
-This is the single biggest difference from languages with a global heap.
+This is the single biggest difference from languages with a global mem.heap.
 
 **Alternatives.** An implicit context allocator (Odin's `context.allocator`).
 Rejected as the default because it hides the dependency; it may be offered as
@@ -136,7 +136,7 @@ accessors? (Proposal: it requires explicit unaligned accessors, because unaligne
 
 ### D-MEM-7 — Allocators shipped in v0
 
-**Accepted (user-ratified 2026-12-21, amended).** `heap` ships four explicit allocators in `v0.1` — `page`, `arena`, `fixed`, and `debug` — all implementing VA's unified four-method `Allocator` interface (`alloc`, `resize`, `remap`, `free`) returning `T | AllocError` where fallible (D-MEM-2, D-MEM-10).
+**Accepted (user-ratified 2026-12-21, amended).** `mem.heap` ships four explicit allocators in `v0.1` — `page`, `arena`, `fixed`, and `debug` — all implementing VA's unified four-method `Allocator` interface (`alloc`, `resize`, `remap`, `free`) returning `T | AllocError` where fallible (D-MEM-2, D-MEM-10).
 
 **Stage note (2026-12-29, decisions 0081 and 0083).** Mem stage 2
 shipped all five allocators: `fixed`, growing `arena`, `page`,
@@ -145,20 +145,20 @@ superseding the earlier post-v0.1 deferral below. `page` stores its
 mapping base in a header before the block (never recomputed from
 length and alignment), trims head/tail pages on Linux, and releases
 at the exact stored base on Windows. `debug` detects and reports;
-it does not prevent. Consumer migration is stage 3, not started.
+it does not prevent. Consumer migration is stage 3, not started. The `heap` package merged into `mem` as the `mem.heap` namespace on 2027-01-01 (shape A): `@import("heap")` is a hard error naming `mem.heap`, there are no flat `mem.gpa()`/`mem.Gpa` aliases, and the name `heap` is free for user packages.
 
 | Allocator | Purpose |
 | --- | --- |
-| `heap.page` | Direct OS virtual-memory page allocator (one OS request per allocation) for bootstrap, large buffers, and tests |
-| `heap.arena` | Explicit bump-allocator wrapper over a backing `Allocator` for dynamic allocations that must outlive a lexical frame (D-MEM-14), including phase-scoped and program-lifetime ("immortal") allocations (D-VIS-5). Individual `free()` calls are no-ops; all memory is reclaimed in bulk via `arena.deinit()` or `arena.reset()` |
-| `heap.fixed` | Bump/slice allocator backed by a caller-supplied buffer with zero OS syscalls, for freestanding/embedded targets, scratch buffers, and deterministic tests |
-| `heap.debug` | Wrapping allocator for development/testing that detects memory leaks, double-frees, and invalid frees, and applies D-MEM-13 memory poisoning on freed regions |
+| `mem.heap.page` | Direct OS virtual-memory page allocator (one OS request per allocation) for bootstrap, large buffers, and tests |
+| `mem.heap.arena` | Explicit bump-allocator wrapper over a backing `Allocator` for dynamic allocations that must outlive a lexical frame (D-MEM-14), including phase-scoped and program-lifetime ("immortal") allocations (D-VIS-5). Individual `free()` calls are no-ops; all memory is reclaimed in bulk via `arena.deinit()` or `arena.reset()` |
+| `mem.heap.fixed` | Bump/slice allocator backed by a caller-supplied buffer with zero OS syscalls, for freestanding/embedded targets, scratch buffers, and deterministic tests |
+| `mem.heap.debug` | Wrapping allocator for development/testing that detects memory leaks, double-frees, and invalid frees, and applies D-MEM-13 memory poisoning on freed regions |
 
-**Unified `Allocator` vtable (D-MEM-2 / D-MEM-10 / D-MEM-4).** Every `heap` allocator exposes the standard four-operation vtable (`alloc`, `resize`, `remap`, `free`). Fallible allocation operations return `T | AllocError`; resize and remap report failure as `false` and `null` so the original block stays usable.
+**Unified `Allocator` vtable (D-MEM-2 / D-MEM-10 / D-MEM-4).** Every `mem.heap` allocator exposes the standard four-operation vtable (`alloc`, `resize`, `remap`, `free`). Fallible allocation operations return `T | AllocError`; resize and remap report failure as `false` and `null` so the original block stays usable.
 
-**Separation from lexical frame regions (D-MEM-14).** Compiler-managed regions (D-MEM-14) are lexical/call frames (hardware stack + escape-checked frame bump-arenas) reclaimed in $O(1)$ on scope exit. `heap` allocators (`page`, `arena`, `fixed`, `debug`) are explicit runtime values used when data must outlive a frame and cannot simply be written into caller-owned memory.
+**Separation from lexical frame regions (D-MEM-14).** Compiler-managed regions (D-MEM-14) are lexical/call frames (hardware stack + escape-checked frame bump-arenas) reclaimed in $O(1)$ on scope exit. `mem.heap` allocators (`page`, `arena`, `fixed`, `debug`) are explicit runtime values used when data must outlive a frame and cannot simply be written into caller-owned memory.
 
-**General-purpose allocator in stage 2.** A multi-size-class general-purpose allocator (`heap.gpa`) was approved for mem stage 2 on 2026-12-29 (decision 0081), superseding the earlier post-v0.1 deferral, and shipped in stage 2 (decision 0083): size classes 16 B to 32 KiB over page chunks, locked, thread-safe.
+**General-purpose allocator in stage 2.** A multi-size-class general-purpose allocator (`mem.heap.gpa`) was approved for mem stage 2 on 2026-12-29 (decision 0081), superseding the earlier post-v0.1 deferral, and shipped in stage 2 (decision 0083): size classes 16 B to 32 KiB over page chunks, locked, thread-safe.
 
 **Arenas are a first-class strategy, not an afterthought.** The vision
 commits to region-based memory for allocations that live until the end of a
@@ -169,8 +169,8 @@ per-request use `arena.allocator()` and need no individual `free`.
 
 **Why.** The four above cover the cases that appear in the first thousand lines
 of any program. A general-purpose allocator is a project of its own and should
-not block the compiler. Renaming `heap.region` to `heap.arena` keeps a
-strict naming boundary between explicit `heap.arena` allocators and
+not block the compiler. Renaming `heap.region` to `heap.arena` (today `mem.heap.arena`) keeps a
+strict naming boundary between explicit `mem.heap.arena` allocators and
 language-level lexical frame regions (D-MEM-14).
 
 ### D-MEM-8 — Allocations are initialized

@@ -85,7 +85,7 @@ Translate verified SSA MIR into textual LLVM 23.1.x IR (`src/codegen/llvm/`) wit
 
 Implement the OS-independent stdlib packages in pure C/`libc`-free VA (`stdlib/`), validating the compiler on real code before touching OS syscalls.
 
-- **`mem` & `heap` (D-MEM-2, D-MEM-7, D-MEM-10, D-MEM-13):** `Allocator` vtable, slice/alignment helpers, `heap.fixed`, `heap.arena`, and `heap.debug` (poisoning, leak tracking, cross-thread mismatch checks).
+- **`mem` & `mem.heap` (D-MEM-2, D-MEM-7, D-MEM-10, D-MEM-13):** `Allocator` vtable, slice/alignment helpers, `mem.heap.fixed`, `mem.heap.arena`, and `mem.heap.debug` (poisoning, leak tracking, cross-thread mismatch checks).
 - **`collections` & `string` (D-STD-2, D-STD-3):** `Bytes`, `String`, `IntList`, `IdList`, and `StrMap` supporting `in_frame()`, `on_buf()`, and `init(alloc)`, plus UTF-8 validation and `bytes <-> str` conversions.
 - **`math` (D-CMP-3):** Integer overflow helpers and pure-VA / LLVM-intrinsic floating-point math (no `libm`).
 - **`io` & `fmt` (D-STD-10):** Unified `io.Reader` / `io.Writer` interfaces, `SliceReader`, `FixedWriter`, `BufReader`/`BufWriter`, `SwitchReader`/`SwitchWriter`, `MultiWriter`, `TeeReader`, `io.sink()`/`empty()`/`zero()`, and the full `fmt` engine (including pure-VA Ryū/Dragonbox float formatting and `{:?}` structural debug).
@@ -96,7 +96,7 @@ Implement the OS-independent stdlib packages in pure C/`libc`-free VA (`stdlib/`
 
 Build the platform-specific `sys` backends (`_linux.va`, `_macos.va`, `_windows.va`, `_unix.va`) and hosted stdlib modules (D-STD-10, D-CON-1/2/6/8/15).
 
-- **`sys` & `heap.page`:** Raw syscalls on Linux (`mmap`, `munmap`, `futex`, `clock_gettime`, `openat`, `read`, `write`, `clone`), `libSystem` bindings on macOS, and `ntdll`/`kernel32` bindings on Windows (`VirtualAlloc`, `WaitOnAddress`, `CreateThread`).
+- **`sys` & `mem.heap.page`:** Raw syscalls on Linux (`mmap`, `munmap`, `futex`, `clock_gettime`, `openat`, `read`, `write`, `clone`), `libSystem` bindings on macOS, and `ntdll`/`kernel32` bindings on Windows (`VirtualAlloc`, `WaitOnAddress`, `CreateThread`).
 - **`os`, `fs` & `time` (hosted):** `os.args()`, `os.env()`, `os.exit()`, `fs.File` implementing `io.Reader`/`io.Writer`, `io.stdin`/`stdout`/`stderr`, `time.Clock`, and IANA `tzdata` parsing (D-STD-8).
 - **`sync`, `thread` & `backdrop` (D-CON-1/2/8/15):**
   - `sync.Mutex`, `sync.RwLock`, `sync.Condvar`, and atomics backed by OS futex/wait primitives and LLVM atomic instructions.
@@ -108,7 +108,7 @@ Build the platform-specific `sys` backends (`_linux.va`, `_macos.va`, `_windows.
 
 Wire the compiler's test and bench entrypoints (`src/driver/test_runner.ml` + `stdlib/testing/`) into a self-contained test harness.
 
-- **Discovery & Execution:** Collect all `test "name"` and `bench "name"` symbols across target-filtered modules, apply `--filter` and `#[tag("...")]` predicates, and run each test in an isolated OS thread/task with its own `heap.debug` `testing.allocator`.
+- **Discovery & Execution:** Collect all `test "name"` and `bench "name"` symbols across target-filtered modules, apply `--filter` and `#[tag("...")]` predicates, and run each test in an isolated OS thread/task with its own `mem.heap.debug` `testing.allocator`.
 - **Fault Injection & Assertions:** Implement `expect_*` diff formatters, `expect_panic` (via isolated child task `join()`), `testing.FailingAllocator` + `testing.check_oom` exhaustive OOM loops, deterministic seeded `testing.Rng` (`--seed`), `tmp_dir()`, and bench timing + allocation counters.
 - **Exit Gate:** `va test` and `va bench` execute the full v0.1 compiler and standard library test suites with human, JSON, and TAP output modes.
 

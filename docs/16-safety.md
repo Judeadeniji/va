@@ -86,7 +86,7 @@ an alias after a successful resize, remap, reset, or deinit, reading
 uninitialized memory obtained through `unsafe`, and forged views can corrupt
 memory or crash when the assertion at the `unsafe` site is wrong, because
 the compiler does not track heap ownership or slice copies. The
-`heap.debug` allocator detects some of these mistakes during development; it
+`mem.heap.debug` allocator detects some of these mistakes during development; it
 does not prevent them or prove a program correct.
 
 **Implementation status.** The unsafe invalidation gate and growth quarantine
@@ -683,8 +683,8 @@ the heap and testing owner reset/deinit methods, container deinit
 `unsafe`; `fs.File.close`, `process.Child.kill`, and `process.wait`
 are not gated, for the reason given above. Quarantine and
 `retained_bytes()` are in `stdlib/collections/lib.va`. Allocator
-owners (`heap.Gpa`, `heap.Fixed`, `heap.Arena`,
-`heap.DebugAllocator`, `testing.FailingAllocator`) are move-only
+owners (`mem.heap.Gpa`, `mem.heap.Fixed`, `mem.heap.Arena`,
+`mem.heap.DebugAllocator`, `testing.FailingAllocator`) are move-only
 must-consume values: transfer moves the deinit obligation, the
 erased `mem.Allocator` view stays copyable, taking a view pins an
 inline owner to its binding (E0519 on a later move, because the
@@ -1157,8 +1157,8 @@ violation reports are development aids; a clean report does not prove a
 program correct (decision 0081).
 
 **Implementation status.** The original text called the debug allocator
-planned; it exists now (`heap.debug` / `DebugAllocator` in
-`stdlib/heap/lib.va`, with `deinit` unsafe-gated like other owners),
+planned; it exists now (`mem.heap.debug` / `DebugAllocator` in
+`stdlib/mem/src/heap/index.va`, with `deinit` unsafe-gated like other owners),
 and `--sanitize` accepts `address`, `leak`, `undefined`, and `thread`
 (`src/driver/cli_help.ml`, validation in `src/driver/driver.ml`). Coverage
 of each sanitizer is not audited here and must not be overstated; in

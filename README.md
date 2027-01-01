@@ -60,7 +60,8 @@ Run `va help` for the full list.
 ## Standard library
 
 Packages under [`stdlib/`](stdlib/) today: backdrop, collections, fmt, fs,
-heap, io, math, mem, os, process, string, sync, testing, thread, and time.
+io, math, mem (with the `mem.heap` allocators), os, process, string, sync,
+testing, thread, and time.
 Young and incomplete, like the rest of the language, and growing in the open.
 
 ## Governance & Security
