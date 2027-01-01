@@ -324,6 +324,13 @@ type ctx = {
 let must_consume ctx ty =
   Flow_check_mc.must_consume_in ctx.mc ctx.decls ctx.module_name ty
 
+let finish_hint ctx ty =
+  match Flow_check_mc.finisher_sigs_of ctx.mc ctx.decls ctx.module_name ty with
+  | Some sigs ->
+      "using one of: "
+      ^ String.concat "; " (List.map (fun sg -> "`" ^ sg ^ "`") sigs)
+  | None -> "exactly once"
+
 let report ctx d =
   if
     ctx.collect
@@ -558,8 +565,11 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         let ss = slot_state st slot.Mir.sid in
         (match ss.oblig with
         | Consumed
-          when Mir.contains_allocator_owner_ty_in ctx.decls slot.Mir.sty
-               && not ss.deferred ->
+          when (Mir.contains_allocator_owner_ty_in ctx.decls slot.Mir.sty
+               || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
+                    ctx.module_name slot.Mir.sty)
+               && (not ss.deferred)
+               && not (List.exists (fun (s, _) -> s = slot.Mir.sid) st.taken) ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
@@ -660,8 +670,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               (diag "E0501" span
                  (Printf.sprintf
                     "`%s` is overwritten before being finished with. Finish \
-                     this %s first, for example with `join()` or `close()`"
-                    o.oname (ty_name o.oty)))
+                     this %s first, %s"
+                    o.oname (ty_name o.oty) (finish_hint ctx o.oty)))
         | No_oblig | Consumed -> ());
         let is_errdefer_snapshot =
           String.ends_with ~suffix:".errdefer" slot.Mir.sname
@@ -1032,9 +1042,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                           (diag "E0501" span
                              (Printf.sprintf
                                 "`%s` is overwritten before being finished \
-                                 with. Finish this %s first, for example with \
-                                 `join()` or `close()`"
-                                o.oname (ty_name o.oty)))
+                                 with. Finish this %s first, %s"
+                                o.oname (ty_name o.oty) (finish_hint ctx o.oty)))
                     | No_oblig | Consumed -> ());
                     let pointee =
                       match arg.Mir.vty with
@@ -1131,9 +1140,10 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         then
           report ctx
             (diag "E0501" span
-               "a handle stored in a mutable global can be forgotten and never \
-                finished. Keep it in a local binding and finish it with \
-                `join()` or `close()`")
+               (Printf.sprintf
+                  "a handle stored in a mutable global can be forgotten and \
+                   never finished. Keep it in a local binding and finish it %s"
+                  (finish_hint ctx v.Mir.vty)))
         else if
           (Flow_check_mc.resource_like_in ctx.mc ctx.decls ctx.module_name
              v.Mir.vty
