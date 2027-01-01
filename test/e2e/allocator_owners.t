@@ -1,5 +1,5 @@
-Allocator owners are move-only must-consume values. `heap.Gpa`,
-`heap.Fixed`, `heap.Arena`, `heap.DebugAllocator`, and
+Allocator owners are move-only must-consume values. `mem.heap.Gpa`,
+`mem.heap.Fixed`, `mem.heap.Arena`, `mem.heap.DebugAllocator`, and
 `testing.FailingAllocator` transfer their deinit obligation on
 assignment, by-value pass, return, and struct store; the erased
 `mem.Allocator` view is the copyable part. Taking a view pins an
@@ -12,9 +12,8 @@ owner pointer, transfer through a helper, extract from a wrapper
 and an optional, and finish every owner exactly once:
 
   $ cat > move_borrow.va <<'EOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
-  > struct Holder { arena: heap.Arena, n: i32 }
+  > struct Holder { arena: mem.heap.Arena, n: i32 }
   > fn allocate(view: mem.Allocator): i32 {
   >     var xs0 = mem.alloc_slice(u8, view, 4)
   >     if @is_error(xs0) { return 1 }
@@ -22,14 +21,14 @@ and an optional, and finish every owner exactly once:
   >     xs[0] = 40
   >     return i32(xs[0])
   > }
-  > fn arena_reserved(arena: *heap.Arena): usize { return arena.reserved() }
-  > fn finish(arena: heap.Arena): i32 {
+  > fn arena_reserved(arena: *mem.heap.Arena): usize { return arena.reserved() }
+  > fn finish(arena: mem.heap.Arena): i32 {
   >     var owned = arena
   >     unsafe { owned.deinit() }
   >     return 2
   > }
   > fn main(): i32 {
-  >     var made = heap.arena(heap.page(), 128)
+  >     var made = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made) { return 1 }
   >     var holder = Holder { arena: made, n: 7 }
   >     var arena = holder.arena
@@ -40,8 +39,8 @@ and an optional, and finish every owner exactly once:
   >     const view = arena.allocator()
   >     const allocated = allocate(view)
   >     unsafe { arena.deinit() }
-  >     var maybe: ?heap.Arena
-  >     var made2 = heap.arena(heap.page(), 128)
+  >     var maybe: ?mem.heap.Arena
+  >     var made2 = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made2) { return 3 }
   >     maybe = made2
   >     if maybe == null { return 4 }
@@ -58,10 +57,9 @@ Defer and errdefer finish the owner's current state, including
 allocations made through views after scheduling:
 
   $ cat > defer_errdefer.va <<'EOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
-  > fn make(fail: bool): heap.Arena | mem.AllocError {
-  >     var made = heap.arena(heap.page(), 128)
+  > fn make(fail: bool): mem.heap.Arena | mem.AllocError {
+  >     var made = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made) { return mem.AllocError.OutOfMemory }
   >     var arena = made
   >     errdefer unsafe { arena.deinit() }
@@ -91,29 +89,28 @@ allocations made through views after scheduling:
   exit=42
 
 Zero owners carry no obligation and report out of memory, except
-zero Gpa, which panics naming `heap.gpa()`:
+zero Gpa, which panics naming `mem.heap.gpa()`:
 
   $ cat > zero_owners.va <<'EOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > const testing = @import("testing")
   > fn main(): i32 {
-  >     var fx: heap.Fixed
+  >     var fx: mem.heap.Fixed
   >     if !@is_error(mem.alloc_bytes(fx.allocator(), 16, 1)) { return 1 }
   >     unsafe { fx.deinit() }
-  >     var ar: heap.Arena
+  >     var ar: mem.heap.Arena
   >     if !@is_error(mem.alloc_bytes(ar.allocator(), 16, 1)) { return 2 }
-  >     var made = heap.arena(heap.page(), 128)
+  >     var made = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made) { return 3 }
   >     ar = made
   >     unsafe { ar.deinit() }
-  >     var dbg: heap.DebugAllocator
+  >     var dbg: mem.heap.DebugAllocator
   >     if !@is_error(mem.alloc_bytes(dbg.allocator(), 16, 1)) { return 4 }
   >     if unsafe { dbg.deinit() } != 0 { return 5 }
   >     var failing: testing.FailingAllocator
   >     if !@is_error(mem.alloc_bytes(failing.allocator(), 16, 1)) { return 6 }
   >     unsafe { failing.deinit() }
-  >     var maybe: ?heap.Arena
+  >     var maybe: ?mem.heap.Arena
   >     _ = maybe
   >     return 42
   > }
@@ -121,14 +118,14 @@ zero Gpa, which panics naming `heap.gpa()`:
   $ ../../src/main.exe run zero_owners.va 2>/dev/null; echo exit=$?
   exit=42
   $ cat > zero_gpa.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): i32 {
-  >     var g: heap.Gpa
+  >     var g: mem.heap.Gpa
   >     _ = g.stats()
   >     return 42
   > }
   > EOF
-  $ ../../src/main.exe run zero_gpa.va 2>&1 | grep -c "create one with heap.gpa()"; ../../src/main.exe run zero_gpa.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe run zero_gpa.va 2>&1 | grep -c "create one with mem.heap.gpa()"; ../../src/main.exe run zero_gpa.va 2>/dev/null; echo exit=$?
   1
   exit=101
 
@@ -136,28 +133,28 @@ Copy use, forgotten owner, overwrite, double deinit, safe deinit,
 and explicit finish after a deferred finish are rejected:
 
   $ cat > rejected.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn copy_use(): i32 {
-  >     var g = heap.gpa()
+  >     var g = mem.heap.gpa()
   >     var moved = g
   >     _ = g.stats()
   >     unsafe { moved.deinit() }
   >     return 1
   > }
   > fn forgotten(): i32 {
-  >     var made = heap.arena(heap.page(), 128)
+  >     var made = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made) { return 1 }
   >     var arena = made
   >     return 2
   > }
   > fn overwrite(): i32 {
-  >     var g = heap.gpa()
-  >     g = heap.gpa()
+  >     var g = mem.heap.gpa()
+  >     g = mem.heap.gpa()
   >     unsafe { g.deinit() }
   >     return 3
   > }
   > fn double_deinit(): i32 {
-  >     var made = heap.arena(heap.page(), 128)
+  >     var made = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made) { return 1 }
   >     var arena = made
   >     unsafe { arena.deinit() }
@@ -165,7 +162,7 @@ and explicit finish after a deferred finish are rejected:
   >     return 4
   > }
   > fn defer_then_finish(): i32 {
-  >     var made = heap.arena(heap.page(), 128)
+  >     var made = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made) { return 1 }
   >     var arena = made
   >     defer unsafe { arena.deinit() }
@@ -179,9 +176,9 @@ and explicit finish after a deferred finish are rejected:
   $ ../../src/main.exe check rejected.va 2>&1 | grep -ac 'error\[E0501\]'
   2
   $ cat > safe_deinit.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): i32 {
-  >     var made = heap.arena(heap.page(), 128)
+  >     var made = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made) { return 1 }
   >     var arena = made
   >     arena.deinit()
@@ -195,25 +192,25 @@ Moving an inline owner after taking a view is E0519, in store,
 return, and struct positions. A Gpa may move after a view:
 
   $ cat > pinned.va <<'EOF'
-  > const heap = @import("heap")
-  > struct Holder { dbg: heap.DebugAllocator }
+  > const mem = @import("mem")
+  > struct Holder { dbg: mem.heap.DebugAllocator }
   > fn store_move(): i32 {
   >     var buf: [256]u8
-  >     var fx = heap.fixed(buf[0..256])
+  >     var fx = mem.heap.fixed(buf[0..256])
   >     _ = fx.allocator()
   >     var moved = fx
   >     unsafe { moved.deinit() }
   >     return 1
   > }
-  > fn return_move(): heap.Arena | i32 {
-  >     var made = heap.arena(heap.page(), 128)
+  > fn return_move(): mem.heap.Arena | i32 {
+  >     var made = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made) { return 1 }
   >     var arena = made
   >     _ = arena.allocator()
   >     return arena
   > }
   > fn struct_move(): i32 {
-  >     var dbg = heap.debug(heap.page())
+  >     var dbg = mem.heap.debug(mem.heap.page())
   >     _ = dbg.allocator()
   >     var holder = Holder { dbg: dbg }
   >     unsafe { holder.dbg.deinit() }
@@ -224,10 +221,9 @@ return, and struct positions. A Gpa may move after a view:
   $ ../../src/main.exe check pinned.va 2>&1 | grep -ac 'error\[E0519\]'
   3
   $ cat > gpa_move_view.va <<'EOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn main(): i32 {
-  >     var g = heap.gpa()
+  >     var g = mem.heap.gpa()
   >     const view = g.allocator()
   >     var moved = g
   >     var xs0 = mem.alloc_slice(u8, view, 8)
@@ -250,14 +246,14 @@ Owners are not container elements or sync payloads:
 
   $ cat > containers.va <<'EOF'
   > const collections = @import("collections")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const sync = @import("sync")
   > const testing = @import("testing")
-  > pub fn a(xs: collections.List(heap.Arena)): void { }
-  > pub fn b(m: collections.Map(i64, heap.Gpa)): void { }
-  > pub fn c(m: sync.Mutex(heap.Fixed)): void { }
+  > pub fn a(xs: collections.List(mem.heap.Arena)): void { }
+  > pub fn b(m: collections.Map(i64, mem.heap.Gpa)): void { }
+  > pub fn c(m: sync.Mutex(mem.heap.Fixed)): void { }
   > pub fn d(xs: collections.List(testing.FailingAllocator)): void { }
-  > pub fn e(xs: collections.List(heap.DebugAllocator)): void { }
+  > pub fn e(xs: collections.List(mem.heap.DebugAllocator)): void { }
   > pub fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check containers.va 2>&1 | grep -ac 'error\[E0517\]'
@@ -268,11 +264,10 @@ through thread-safe views. Single-threaded owners and erased
 views do not cross:
 
   $ cat > threads.va <<'EOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > const thread = @import("thread")
   > fn main(): i32 {
-  >     var g = heap.gpa()
+  >     var g = mem.heap.gpa()
   >     const shared = g.thread_safe_allocator()
   >     var total: i32 = 0
   >     thread.scope {
@@ -290,13 +285,13 @@ views do not cross:
   >         total = if @is_error(r) { 1 } else { r }
   >     }
   >     if unsafe { g.deinit() } != 0 { return 2 }
-  >     var moved = heap.gpa()
+  >     var moved = mem.heap.gpa()
   >     const h2 = thread.spawn(child, [moved])
   >     const r2 = h2.join()
   >     if @is_error(r2) { return 3 }
   >     return total + r2
   > }
-  > fn child(owned_in: heap.Gpa): i32 {
+  > fn child(owned_in: mem.heap.Gpa): i32 {
   >         var owned = owned_in
   >         const view = owned.allocator()
   >         var xs0 = mem.alloc_slice(u8, view, 8)
@@ -315,10 +310,10 @@ views do not cross:
   $ ../../src/main.exe run threads.va 2>/dev/null; echo exit=$?
   exit=42
   $ cat > cross_rejected.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const thread = @import("thread")
   > fn main(): i32 {
-  >     var made = heap.arena(heap.page(), 128)
+  >     var made = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(made) { return 1 }
   >     var arena = made
   >     const view = arena.allocator()

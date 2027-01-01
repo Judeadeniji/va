@@ -227,11 +227,11 @@ def phase_compile(results, quick, only):
         [CLANG, "-O2", "fib.c", "-o", str(BIN / "ct-fib-c")], n=reps)
     print(f"build fib c -O2: {c['build_fib_c_o2'].get('median_ms')} ms",
           flush=True)
-    pkgs = ["mem", "heap", "collections", "io", "fmt", "math", "time",
+    pkgs = ["mem", "collections", "io", "fmt", "math", "time",
             "string", "testing", "fs", "os", "process", "thread",
             "backdrop"]
     for p in pkgs:
-        if quick and p not in ("fmt", "heap", "collections"):
+        if quick and p not in ("fmt", "mem", "collections"):
             continue
         src = f"import_{p}.va"
         c[f"import_{p}_check"] = time_compile([VA, "check", src], n=3)

@@ -451,7 +451,6 @@ let%expect_test "unimported standard library packages do not resolve" =
     [
       "builtin";
       "mem";
-      "heap";
       "collections";
       "string";
       "fmt";
@@ -532,8 +531,6 @@ fn f(): str { return @name_of(side()) }
     E0200: `builtin` is not defined here. Import it first: `const builtin = @import("builtin")`
     mem:
     E0200: `mem` is not defined here. Import it first: `const mem = @import("mem")`
-    heap:
-    E0200: `heap` is not defined here. Import it first: `const heap = @import("heap")`
     collections:
     E0200: `collections` is not defined here. Import it first: `const collections = @import("collections")`
     string:

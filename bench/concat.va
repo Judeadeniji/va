@@ -1,10 +1,10 @@
 const io = @import("io")
 const fmt = @import("fmt")
 
-const heap = @import("heap")
+const mem = @import("mem")
 const collections = @import("collections")
 fn main(): void | error {
-  var state = heap.gpa()
+  var state = mem.heap.gpa()
   defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   var s = collections.String.init(alloc)

@@ -43,13 +43,12 @@ longer parsed.
   struct-kept
   $ cat > usestd.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > const collections = @import("collections")
   > fn main(): i32 {
   >     if !mem.is_power_of_two(16) || mem.is_power_of_two(12) { return 1 }
   >     if mem.align_up(13, 8) != 16 { return 2 }
   >     var storage: [65536]u8
-  >     var fx = heap.fixed(storage[0..65536])
+  >     var fx = mem.heap.fixed(storage[0..65536])
   >     defer unsafe { fx.deinit() }
   >     var xs = collections.List(i32).init(fx.allocator())
   >     var i: i32 = 0

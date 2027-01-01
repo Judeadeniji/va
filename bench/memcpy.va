@@ -2,9 +2,8 @@ const io = @import("io")
 const fmt = @import("fmt")
 
 const mem = @import("mem")
-const heap = @import("heap")
 fn main(): void | error {
-  var state = heap.gpa()
+  var state = mem.heap.gpa()
   defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   var src = mem.alloc_slice(u8, alloc, 65536)?

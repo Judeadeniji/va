@@ -1,5 +1,4 @@
 const fmt = @import("fmt")
-const heap = @import("heap")
 const io = @import("io")
 const mem = @import("mem")
 
@@ -17,7 +16,7 @@ fn count_ge(xs: []const u8, threshold: u8): u64 {
 }
 
 fn main(): void | io.IoError {
-    const alloc = heap.page()
+    const alloc = mem.heap.page()
     const n: usize = 1048576
     const xs0 = mem.alloc_slice(f32, alloc, n)
     const ys0 = mem.alloc_slice(f32, alloc, n)

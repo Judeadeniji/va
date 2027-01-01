@@ -1,5 +1,5 @@
 const fmt = @import("fmt")
-const heap = @import("heap")
+const mem = @import("mem")
 const collections = @import("collections")
 
 // Retained-memory cost of growth quarantine: a view taken before
@@ -7,7 +7,7 @@ const collections = @import("collections")
 // deinit. Prints current capacity bytes and retained bytes at
 // each growth step for a List(i64), then the same for a String.
 fn main(): void | error {
-    var state = heap.gpa()
+    var state = mem.heap.gpa()
     defer unsafe { _ = state.deinit() }
     var alloc = state.allocator()
     var xs: collections.List(i64) = collections.List(i64).init(alloc)

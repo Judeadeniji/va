@@ -165,7 +165,7 @@ missing alias target names the declaration:
 An alias may not shadow a standard library name, repeat, collide
 with a dependency, or refer to itself:
 
-  $ printf 'name = "app6"\nversion = "0.1.0"\n[alias]\nmem = "heap"\n' > app6/va.toml
+  $ printf 'name = "app6"\nversion = "0.1.0"\n[alias]\nmem = "collections"\n' > app6/va.toml
   $ ../../src/main.exe check app6/src/nested/main.va 2>&1 | grep -c 'names a standard library package'; true
   1
   $ printf 'name = "app6"\nversion = "0.1.0"\n[alias]\nloop = "loop"\n' > app6/va.toml

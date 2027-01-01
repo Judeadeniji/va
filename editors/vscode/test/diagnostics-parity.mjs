@@ -212,10 +212,10 @@ const cases = [
     name: "collections nested members",
     files: {
       "main.va": `const collections = @import("collections")
-const heap = @import("heap")
+const mem = @import("mem")
 fn main(): i32 {
     var storage: [8192]u8
-    var fixed = heap.fixed(storage[0..8192])
+    var fixed = mem.heap.fixed(storage[0..8192])
     const alloc = fixed.allocator()
     var xs: collections.List(i32) = collections.List(i32).init(alloc)
     _ = xs.push(40)
@@ -619,13 +619,13 @@ fn main(): void | error {
     name: "unknown method on annotated List from read_file",
     files: {
       "main.va": `const fs = @import("fs")
-const heap = @import("heap")
+const mem = @import("mem")
 const backdrop = @import("backdrop")
 const collections = @import("collections")
 const fmt = @import("fmt")
 fn main(): void | error {
     const bd = backdrop.root()
-    var gpa = heap.gpa()
+    var gpa = mem.heap.gpa()
     const alloc = gpa.allocator()
     var content: collections.List(u8) = fs.read_file(bd, alloc, "./main.va")?
     defer unsafe {
@@ -647,12 +647,12 @@ fn main(): void | error {
     name: "unknown method on inferred List from read_file",
     files: {
       "main.va": `const fs = @import("fs")
-const heap = @import("heap")
+const mem = @import("mem")
 const backdrop = @import("backdrop")
 const fmt = @import("fmt")
 fn main(): void | error {
     const bd = backdrop.root()
-    var gpa = heap.gpa()
+    var gpa = mem.heap.gpa()
     const alloc = gpa.allocator()
     var content = fs.read_file(bd, alloc, "./main.va")?
     defer unsafe {
@@ -673,9 +673,9 @@ fn main(): void | error {
     name: "unknown method on alias-constructed Bytes",
     files: {
       "main.va": `const collections = @import("collections")
-const heap = @import("heap")
+const mem = @import("mem")
 fn main(): void | error {
-    var gpa = heap.gpa()
+    var gpa = mem.heap.gpa()
     var bytes = collections.Bytes.init(gpa.allocator())
     defer unsafe {
         bytes.deinit()

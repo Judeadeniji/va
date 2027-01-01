@@ -6,11 +6,11 @@ container inside the frame stays legal.
 Heap list element:
 
   $ cat > heap_list_elem.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn bad(): collections.List([]i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
-  >     var xs = collections.List([]i32).init(heap.page())
+  >     var xs = collections.List([]i32).init(mem.heap.page())
   >     xs.push(buf[0..2])?
   >     return xs }
   > fn main(): i32 { _ = bad()
@@ -22,12 +22,12 @@ Heap list element:
 Heap list append:
 
   $ cat > list_append.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn bad(): collections.List([]i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
   >     var inner: [1][]i32 = [buf[0..2]]
-  >     var xs = collections.List([]i32).init(heap.page())
+  >     var xs = collections.List([]i32).init(mem.heap.page())
   >     xs.append(inner[0..1])?
   >     return xs }
   > fn main(): i32 { _ = bad()
@@ -39,11 +39,11 @@ Heap list append:
 Heap list set:
 
   $ cat > list_set.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn bad(): collections.List([]i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
-  >     var xs = collections.List([]i32).init(heap.page())
+  >     var xs = collections.List([]i32).init(mem.heap.page())
   >     xs.push(buf[0..0])?
   >     _ = xs.set(0, buf[0..2])
   >     return xs }
@@ -56,11 +56,11 @@ Heap list set:
 Heap map value:
 
   $ cat > heap_map_value.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn bad(): collections.Map(i64, []i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
-  >     var m = collections.Map(i64, []i32).int_init(heap.page())
+  >     var m = collections.Map(i64, []i32).int_init(mem.heap.page())
   >     m.put(1, buf[0..2])?
   >     return m }
   > fn main(): i32 { _ = bad()
@@ -72,11 +72,10 @@ Heap map value:
 Heap struct field through create_init:
 
   $ cat > heap_struct_field.va <<'VAEOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > struct Box { xs: []i32 }
   > fn bad(): *Box | error { var buf: [4]i32 = [40,2,3,4]
-  >     const p = mem.create_init(Box, heap.page(), Box { xs: buf[0..2] })?
+  >     const p = mem.create_init(Box, mem.heap.page(), Box { xs: buf[0..2] })?
   >     return p }
   > fn main(): i32 { const r = bad()
   >     if @is_error(r) { return 0 }
@@ -88,10 +87,9 @@ Heap struct field through create_init:
 alloc_slice_init with a frame value:
 
   $ cat > alloc_slice_init_frame.va <<'VAEOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn bad(): [][]i32 | error { var buf: [4]i32 = [40,2,3,4]
-  >     const xs = mem.alloc_slice_init([]i32, heap.page(), 2, buf[0..2])?
+  >     const xs = mem.alloc_slice_init([]i32, mem.heap.page(), 2, buf[0..2])?
   >     return xs }
   > fn main(): i32 { _ = bad()
   >     return 0 }
@@ -102,11 +100,10 @@ alloc_slice_init with a frame value:
 dupe of slices:
 
   $ cat > dupe_nested.va <<'VAEOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn bad(): [][]i32 | error { var buf: [4]i32 = [40,2,3,4]
   >     var inner: [1][]i32 = [buf[0..2]]
-  >     const xs = mem.dupe([]i32, heap.page(), inner[0..1])?
+  >     const xs = mem.dupe([]i32, mem.heap.page(), inner[0..1])?
   >     return xs }
   > fn main(): i32 { _ = bad()
   >     return 0 }
@@ -117,11 +114,10 @@ dupe of slices:
 mem.copy into a heap slice:
 
   $ cat > mem_copy_heap.va <<'VAEOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn bad(): [][]i32 | error { var buf: [4]i32 = [40,2,3,4]
   >     var inner: [1][]i32 = [buf[0..2]]
-  >     var xs = mem.alloc_slice([]i32, heap.page(), 1)?
+  >     var xs = mem.alloc_slice([]i32, mem.heap.page(), 1)?
   >     mem.copy([]i32, xs, inner[0..1])
   >     return xs }
   > fn main(): i32 { _ = bad()
@@ -133,10 +129,9 @@ mem.copy into a heap slice:
 Slice allocated from a frame fixed allocator:
 
   $ cat > fixed_alloc_slice.va <<'VAEOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn bad(): []i32 | error { var storage: [4096]u8
-  >     var fixed = heap.fixed(storage[0..4096])
+  >     var fixed = mem.heap.fixed(storage[0..4096])
   >     defer unsafe { fixed.deinit() }
   >     const xs = mem.alloc_slice(i32, fixed.allocator(), 2)?
   >     return xs }
@@ -149,11 +144,10 @@ Slice allocated from a frame fixed allocator:
 Helper that boxes into the heap:
 
   $ cat > helper_heap_box.va <<'VAEOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > struct Box { xs: []i32 }
   > fn box_it(xs: []i32): *Box | error {
-  >     const p = mem.create(Box, heap.page())?
+  >     const p = mem.create(Box, mem.heap.page())?
   >     p.xs = xs
   >     return p }
   > fn bad(): *Box | error { var buf: [4]i32 = [40,2,3,4]
@@ -167,10 +161,10 @@ Helper that boxes into the heap:
 Helper that pushes into a list:
 
   $ cat > helper_list_push.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn wrap(xs: []i32): collections.List([]i32) | error {
-  >     var list = collections.List([]i32).init(heap.page())
+  >     var list = collections.List([]i32).init(mem.heap.page())
   >     list.push(xs)?
   >     return list }
   > fn bad(): collections.List([]i32) | error { var buf: [4]i32 = [40,2,3,4]
@@ -203,11 +197,11 @@ Channel send of a frame slice:
 Local container use is legal:
 
   $ cat > list_local_use.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn good(): i32 | error {
   >     var buf: [4]i32 = [40,2,3,4]
-  >     var xs = collections.List([]i32).init(heap.page())
+  >     var xs = collections.List([]i32).init(mem.heap.page())
   >     xs.push(buf[0..2])?
   >     return xs.view()[0][0] }
   > fn main(): i32 { _ = good()
@@ -219,11 +213,11 @@ Local container use is legal:
 Local map use is legal:
 
   $ cat > map_local_use.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn good(): i32 | error {
   >     var buf: [4]i32 = [40,2,3,4]
-  >     var m = collections.Map(i64, []i32).int_init(heap.page())
+  >     var m = collections.Map(i64, []i32).int_init(mem.heap.page())
   >     m.put(1, buf[0..2])?
   >     const got = m.get(1)
   >     if got == null { return 0 }
@@ -237,10 +231,9 @@ Local map use is legal:
 dupe of scalars copies:
 
   $ cat > dupe_scalar_ok.va <<'VAEOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn good(): []i32 | error { var buf: [4]i32 = [40,2,3,4]
-  >     const xs = mem.dupe(i32, heap.page(), buf[0..2])?
+  >     const xs = mem.dupe(i32, mem.heap.page(), buf[0..2])?
   >     return xs }
   > fn main(): i32 { _ = good()
   >     return 0 }
@@ -251,11 +244,10 @@ dupe of scalars copies:
 String push_str copies bytes:
 
   $ cat > string_push_frame2.va <<'VAEOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > const collections = @import("collections")
   > fn good(): collections.String | error { var buf: [4]u8 = [104,105,0,0]
-  >     var s = collections.String.init(heap.page())
+  >     var s = collections.String.init(mem.heap.page())
   >     s.push_str(unsafe { mem.str_from_bytes_unchecked(buf[0..2]) })?
   >     return s }
   > fn main(): i32 { _ = good()
@@ -267,11 +259,11 @@ String push_str copies bytes:
 Defer pushing into a returned list:
 
   $ cat > defer_push_return.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn bad(): collections.List([]i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
-  >     var xs = collections.List([]i32).init(heap.page())
+  >     var xs = collections.List([]i32).init(mem.heap.page())
   >     defer { _ = xs.push(buf[0..2]) }
   >     return xs }
   > fn main(): i32 { _ = bad()
@@ -283,11 +275,11 @@ Defer pushing into a returned list:
 Alias of a list pushing, original returned:
 
   $ cat > alias_push.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn bad(): collections.List([]i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
-  >     var xs = collections.List([]i32).init(heap.page())
+  >     var xs = collections.List([]i32).init(mem.heap.page())
   >     var ys = xs
   >     ys.push(buf[0..2])?
   >     return xs }
@@ -300,12 +292,12 @@ Alias of a list pushing, original returned:
 Callback mutating a captured list:
 
   $ cat > callback_push.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn call_it(f: fn(): void): void { f() }
   > fn bad(): collections.List([]i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
-  >     var xs = collections.List([]i32).init(heap.page())
+  >     var xs = collections.List([]i32).init(mem.heap.page())
   >     call_it(fn(): void { _ = xs.push(buf[0..2])
   >         return })
   >     return xs }
@@ -318,10 +310,10 @@ Callback mutating a captured list:
 Helper aliasing its list before pushing:
 
   $ cat > helper_alias_push.va <<'VAEOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn wrap(xs: []i32): collections.List([]i32) | error {
-  >     var list = collections.List([]i32).init(heap.page())
+  >     var list = collections.List([]i32).init(mem.heap.page())
   >     var alias = list
   >     alias.push(xs)?
   >     return list }

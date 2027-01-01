@@ -1554,7 +1554,7 @@ try {
     // no bare `const name` fallback.
     const matrixText = `const collections = @import("collections")
 const backdrop = @import("backdrop")
-const heap = @import("heap")
+const mem = @import("mem")
 
 enum Color { Red, Green }
 enum(error) ParseError { Empty, Bad }
@@ -1566,7 +1566,7 @@ fn fallible(): i32 | ParseError { return 3 }
 
 fn run(): i32 | error {
     var storage: [512]u8
-    var fixed = heap.fixed(storage[0..512])
+    var fixed = mem.heap.fixed(storage[0..512])
     const i = 42
     const f = 1.5
     const b = true
@@ -2008,7 +2008,7 @@ fn run(): i32 | error {
   // hint; its initializer already spells the type.
   {
     const genericsText = `const collections = @import("collections")
-const heap = @import("heap")
+const mem = @import("mem")
 
 fn id(T: type, value: T): T {
     return value
@@ -2067,7 +2067,7 @@ enum Wrap {
 
 fn run_generics(): i32 | error {
     var storage: [8192]u8
-    var fixed = heap.fixed(storage[0..8192])
+    var fixed = mem.heap.fixed(storage[0..8192])
     var alloc = fixed.allocator()
     var xs = collections.List(i32).init(alloc)
     var buf: [4]i32
@@ -2983,7 +2983,7 @@ test "broken" {
   {
     const compTexts = {
       "comp_members.va": `const collections = @import("collections")
-const heap = @import("heap")
+const mem = @import("mem")
 
 struct Point {
     pub x: i32,
@@ -3016,7 +3016,7 @@ fn main(): i32 {
     const c = Color.Green
     const anon = { x: 1, y: 2 }
     var storage: [64]u8
-    var fixed = heap.fixed(storage[0..64])
+    var fixed = mem.heap.fixed(storage[0..64])
     var alloc = fixed.allocator()
     var list: collections.List(i32) = collections.List(i32).init(alloc)
     var inferred = collections.List(i32).init(alloc)

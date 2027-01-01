@@ -27,12 +27,12 @@ check-only here.
   > const fmt = @import("fmt")
   > const io = @import("io")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const thread = @import("thread")
   > const time = @import("time")
   > fn main(): void | error {
   >     var storage: [512]u8
-  >     var fixed = heap.fixed(storage[0..512])
+  >     var fixed = mem.heap.fixed(storage[0..512])
   >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     const owned = pair.0
@@ -175,7 +175,7 @@ with an already-expired deadline.
   $ cat > sleep_wait.va <<'EOF'
   > const fmt = @import("fmt")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const thread = @import("thread")
   > const time = @import("time")
   > const process = @import("process")
@@ -199,7 +199,7 @@ with an already-expired deadline.
   >         fmt.println("sleep deadline {}", [slept == backdrop.BackdropError.DeadlineExceeded])?
   >     }
   >     var storage: [512]u8
-  >     var fixed = heap.fixed(storage[0..512])
+  >     var fixed = mem.heap.fixed(storage[0..512])
   >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     const owned = pair.0
@@ -275,11 +275,10 @@ backdrop writes nothing.
   > const io = @import("io")
   > const fs = @import("fs")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn main(): void | error {
   >     var storage: [1024]u8
-  >     var fixed = heap.fixed(storage[0..1024])
+  >     var fixed = mem.heap.fixed(storage[0..1024])
   >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     const bd = backdrop.root()
@@ -373,14 +372,14 @@ and precheck without a hosted layer.
   $ cat > freestanding_bd.va <<'EOF'
   > const io = @import("io")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): i32 {
   >     var in_buf: [4]u8 = [104, 105, 33, 33]
   >     var sr = io.slice_reader(in_buf[0..4])
   >     var r = sr.reader()
   >     var got: [4]u8
   >     var storage: [512]u8
-  >     var fixed = heap.fixed(storage[0..512])
+  >     var fixed = mem.heap.fixed(storage[0..512])
   >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())
   >     if @is_error(pair) { return 3 }
@@ -413,11 +412,10 @@ too-small allocator is AllocError rather than a panic.
   $ cat > owned_clone.va <<'EOF'
   > const fmt = @import("fmt")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn main(): void | error {
   >     var storage: [2048]u8
-  >     var fixed = heap.fixed(storage[0..2048])
+  >     var fixed = mem.heap.fixed(storage[0..2048])
   >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     const pair = backdrop.with_cancel(alloc)?
@@ -450,7 +448,7 @@ too-small allocator is AllocError rather than a panic.
   >     owned3.close()
   >     clone3.close()
   >     var tiny_storage: [16]u8
-  >     var tiny = heap.fixed(tiny_storage[0..16])
+  >     var tiny = mem.heap.fixed(tiny_storage[0..16])
   >     defer unsafe { tiny.deinit() }
   >     const failed = backdrop.with_cancel(tiny.allocator())
   >     var oom = false
@@ -487,12 +485,12 @@ here: final owned closure cancels on its own.
   $ cat > owned_wake.va <<'EOF'
   > const fmt = @import("fmt")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const thread = @import("thread")
   > const time = @import("time")
   > fn main(): void | error {
   >     var storage: [512]u8
-  >     var fixed = heap.fixed(storage[0..512])
+  >     var fixed = mem.heap.fixed(storage[0..512])
   >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     const owned = pair.0
@@ -540,7 +538,7 @@ claim #[synchronized].
   $ cat > sync_spawn.va <<'EOF'
   > const fmt = @import("fmt")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const thread = @import("thread")
   > const time = @import("time")
   > const sync = @import("sync")
@@ -566,7 +564,7 @@ claim #[synchronized].
   > }
   > 
   > fn main(): void | error {
-  >     var alloc = heap.page()
+  >     var alloc = mem.heap.page()
   >     // Unscoped capture move: child cancels parent blocked sleep.
   >     const pair = backdrop.with_cancel(alloc)?
   >     const owned = pair.0
@@ -672,7 +670,7 @@ claim #[synchronized].
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
      --> sync_spawn.va:29:9
      |
-  29 |     var alloc = heap.page()
+  29 |     var alloc = mem.heap.page()
      |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_spawn.va:40:9
@@ -700,7 +698,6 @@ stressed over many nodes.
   $ cat > sync_stress.va <<'EOF'
   > const fmt = @import("fmt")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > const thread = @import("thread")
   > const time = @import("time")
@@ -741,7 +738,7 @@ stressed over many nodes.
   > }
   > 
   > fn main(): void | error {
-  >     var alloc = heap.page()
+  >     var alloc = mem.heap.page()
   >     var i: i64 = 0
   >     var ok = true
   >     while i < 120 {
@@ -761,7 +758,7 @@ stressed over many nodes.
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
      --> sync_stress.va:44:9
      |
-  44 |     var alloc = heap.page()
+  44 |     var alloc = mem.heap.page()
      |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_stress.va:52:5
@@ -776,12 +773,12 @@ A moved CancelSource cancels blocked io from another thread.
   $ cat > sync_io.va <<'EOF'
   > const fmt = @import("fmt")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const io = @import("io")
   > const thread = @import("thread")
   > const time = @import("time")
   > fn main(): void | error {
-  >     var alloc = heap.page()
+  >     var alloc = mem.heap.page()
   >     const pair = backdrop.with_cancel(alloc)?
   >     const owned = pair.0
   >     const src = pair.1
@@ -806,7 +803,7 @@ A moved CancelSource cancels blocked io from another thread.
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
     --> sync_io.va:8:9
     |
-  8 |     var alloc = heap.page()
+  8 |     var alloc = mem.heap.page()
     |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_io.va:17:9
@@ -823,10 +820,10 @@ A moved CancelSource cancels blocked io from another thread.
 
   $ cat > neg_capture.va <<'EOF'
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const thread = @import("thread")
   > fn main(): void | error {
-  >     var alloc = heap.page()
+  >     var alloc = mem.heap.page()
   >     const pair = backdrop.with_cancel(alloc)?
   >     const owned = pair.0
   >     const src = pair.1
@@ -855,12 +852,12 @@ A moved CancelSource cancels blocked io from another thread.
   > EOF
   $ cat > neg_view_spawn.va <<'EOF'
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const thread = @import("thread")
   > const time = @import("time")
   > fn main(): i32 {
   >     var storage: [512]u8
-  >     var fixed = heap.fixed(storage[0..512])
+  >     var fixed = mem.heap.fixed(storage[0..512])
   >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())
   >     if @is_error(pair) { return 3 }
@@ -961,12 +958,12 @@ stay legal.
   $ cat > sink_allowed.va <<'EOF'
   > const fmt = @import("fmt")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const thread = @import("thread")
   > struct OwnedHolder { owned: backdrop.OwnedBackdrop }
   > fn read(bd: backdrop.Backdrop): bool { return bd.is_done() }
   > fn main(): void | error {
-  >     var alloc = heap.page()
+  >     var alloc = mem.heap.page()
   >     const pair = backdrop.with_cancel(alloc)?
   >     const owned = pair.0
   >     const src = pair.1
@@ -1000,7 +997,7 @@ stay legal.
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
     --> sink_allowed.va:8:9
     |
-  8 |     var alloc = heap.page()
+  8 |     var alloc = mem.heap.page()
     |         ^^^^^
   warning[W0022]: `input` is declared with `var` but never changed; use `const` so readers know it stays put
      --> sink_allowed.va:23:9

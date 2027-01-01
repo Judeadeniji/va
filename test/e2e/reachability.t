@@ -103,10 +103,10 @@ Allocator vtable dispatch and container growth are reached through
 the values that carry them:
 
   $ cat > app/main.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn main(): i32 {
-  >     var gpa = heap.gpa()
+  >     var gpa = mem.heap.gpa()
   >     defer unsafe { _ = gpa.deinit() }
   >     const alloc = gpa.allocator()
   >     var xs = collections.List(i32).init(alloc)

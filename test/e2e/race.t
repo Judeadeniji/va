@@ -80,10 +80,9 @@ scope captures still run.
 
   $ cat > erased_alloc.va <<'VAEOF'
   > const thread = @import("thread")
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn main(): i32 {
-  >     var alloc: mem.Allocator = heap.page()
+  >     var alloc: mem.Allocator = mem.heap.page()
   >     var total = 0
   >     thread.scope {
   >         const h = thread.spawn(fn(): i32 {
@@ -102,10 +101,9 @@ scope captures still run.
 
   $ cat > join_slice.va <<'VAEOF'
   > const thread = @import("thread")
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn work(): []u8 {
-  >     var alloc = heap.page()
+  >     var alloc = mem.heap.page()
   >     const xs = mem.alloc_slice(u8, alloc, 1)
   >     if @is_error(xs) { return [] }
   >     var ys = xs
@@ -164,10 +162,9 @@ while the parent keeps the owner and its deinit obligation.
 
   $ cat > gpa_copy_scope.va <<'VAEOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > const thread = @import("thread")
   > fn main(): i32 {
-  >     var state = heap.gpa()
+  >     var state = mem.heap.gpa()
   >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var first = mem.alloc_slice(u8, alloc, 16)

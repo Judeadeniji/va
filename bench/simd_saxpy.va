@@ -1,5 +1,4 @@
 const fmt = @import("fmt")
-const heap = @import("heap")
 const io = @import("io")
 const mem = @import("mem")
 
@@ -13,7 +12,7 @@ fn saxpy(xs: []const i32, ys: []i32, a: i32): void {
 }
 
 fn main(): void | io.IoError {
-    const alloc = heap.page()
+    const alloc = mem.heap.page()
     const n: usize = 1048576
     const xs0 = mem.alloc_slice(f32, alloc, n)
     const ys0 = mem.alloc_slice(f32, alloc, n)

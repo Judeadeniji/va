@@ -8,13 +8,12 @@ overlap-safe copy, safe byte reinterpretation, alignment and endian
 helpers, search helpers, []const T, and the validity intrinsics:
   $ cat > memmain.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > struct Tight { a: u32, b: u32 }
   > type Quad = [4]u8
   > enum WithZero { None = 0, Some = 1 }
   > fn main(): i32 {
   >     var storage: [8192]u8
-  >     var fx = heap.fixed(storage[0..8192])
+  >     var fx = mem.heap.fixed(storage[0..8192])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     if !mem.is_valid_allocator(alloc) { return 1 }
@@ -179,10 +178,9 @@ generic wrapper, and writing through a []const T view:
   exit=1
   $ cat > alloc_allocator.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var xs = mem.alloc_slice(mem.Allocator, alloc, 1)
@@ -278,10 +276,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_alloc_uninit.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var xs = mem.alloc_slice_uninit(i32, alloc, 4)
@@ -292,10 +289,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_create_uninit.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var x = mem.create_uninit(i32, alloc)
@@ -306,10 +302,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_alloc_bytes_uninit.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes_uninit(alloc, 16, 8)
@@ -320,10 +315,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_free_bytes.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
@@ -336,10 +330,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_resize_bytes.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
@@ -352,10 +345,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_remap_bytes.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
@@ -368,10 +360,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_vtable_alloc.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.allocator_raw_alloc(alloc, 16, 8)
@@ -382,10 +373,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_vtable_resize.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
@@ -398,10 +388,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_vtable_remap.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
@@ -414,10 +403,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   exit=1
   $ cat > gate_vtable_free.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
@@ -442,10 +430,9 @@ byte helpers, and unchecked view constructors all require unsafe:
 The same operations inside unsafe compile:
   $ cat > unsafe_ok.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = unsafe { mem.allocator_raw_alloc(alloc, 16, 8) }
@@ -485,10 +472,9 @@ Allocators pass by value: the old pointer spelling is a plain type error
 naming both types, with no address-of needed at any call site:
   $ cat > alloc_by_value.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var xs = mem.alloc_slice(i32, &alloc, 4)
@@ -521,18 +507,17 @@ data (GpaStats, DebugConfig) keeps public fields:
   exit=1
   $ cat > raw_allocator_ok.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
   >     var storage: [256]u8
-  >     var fx = heap.fixed(storage[0..256])
+  >     var fx = mem.heap.fixed(storage[0..256])
   >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = unsafe { mem.allocator_raw_alloc(alloc, 16, 8) }
   >     if @is_error(raw) { return 1 }
   >     unsafe { mem.allocator_raw_free(alloc, raw, 16, 8) }
-  >     var stats = heap.GpaStats { live_bytes: 1, live_allocations: 2, pages_held: 3 }
+  >     var stats = mem.heap.GpaStats { live_bytes: 1, live_allocations: 2, pages_held: 3 }
   >     if stats.live_bytes + stats.live_allocations + stats.pages_held != 6 { return 2 }
-  >     var config = heap.DebugConfig { poison: true, canary: false }
+  >     var config = mem.heap.DebugConfig { poison: true, canary: false }
   >     if !config.poison || config.canary { return 3 }
   >     return 42
   > }
@@ -540,9 +525,9 @@ data (GpaStats, DebugConfig) keeps public fields:
   $ ../../src/main.exe run raw_allocator_ok.va 2>/dev/null; echo exit=$?
   exit=42
   $ cat > private_field.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): i32 {
-  >     var dbg = heap.debug(heap.page())
+  >     var dbg = mem.heap.debug(mem.heap.page())
   >     return i32(dbg.violations)
   > }
   > EOF
@@ -550,9 +535,9 @@ data (GpaStats, DebugConfig) keeps public fields:
   1
   exit=1
   $ cat > private_ctx.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): i32 {
-  >     var alloc = heap.page()
+  >     var alloc = mem.heap.page()
   >     var ctx = alloc.ctx
   >     return 42
   > }

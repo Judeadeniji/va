@@ -1,5 +1,4 @@
 const fmt = @import("fmt")
-const heap = @import("heap")
 const io = @import("io")
 const mem = @import("mem")
 
@@ -18,7 +17,7 @@ fn mat4(a: [4]vec(f32, 4), b: [4]vec(f32, 4)): [4]vec(f32, 4) {
 }
 
 fn main(): void | io.IoError {
-    const alloc = heap.page()
+    const alloc = mem.heap.page()
     const n: usize = 1048576
     const xs0 = mem.alloc_slice(f32, alloc, n)
     const ys0 = mem.alloc_slice(f32, alloc, n)

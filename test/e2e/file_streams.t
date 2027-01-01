@@ -20,7 +20,6 @@ partial prefix, and per-call backdrop:
   > const backdrop = @import("backdrop")
   > const fmt = @import("fmt")
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > const FileReader = fs.FileReader
   > const FileWriter = fs.FileWriter
   > const FsError = fs.FsError
@@ -128,7 +127,7 @@ partial prefix, and per-call backdrop:
   >     const exact = short_reader.read_exact(bd, buf8[0..8])
   >     fmt.println("read_exact eof {} prefix {}", [@is_error(exact), text(buf8[0..8], 3)])?
   >     var storage: [1024]u8
-  >     var fixed = heap.fixed(storage[0..1024])
+  >     var fixed = mem.heap.fixed(storage[0..1024])
   >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     const pair = backdrop.with_cancel(alloc)?

@@ -20,12 +20,12 @@ const vaBin = binArg
   ? resolve(binArg)
   : resolve(here, "..", "..", "..", "_build", "default", "src", "main.exe");
 
-// Fixture: a realistic file importing collections/heap/fmt/io with many
+// Fixture: a realistic file importing collections/mem/fmt/io with many
 // functions, so hover/inlay/semantic/references do real work.
 function fixture(seed) {
   const lines = [
     'const collections = @import("collections")',
-    'const heap = @import("heap")',
+    'const mem = @import("mem")',
     'const fmt = @import("fmt")',
     'const io = @import("io")',
     "",
@@ -52,7 +52,7 @@ function fixture(seed) {
   }
   lines.push(
     "fn main(): void | error {",
-    "    var state = heap.gpa()",
+    "    var state = mem.heap.gpa()",
     "    var alloc = state.allocator()",
     "    var xs: collections.List(i64) = collections.List(i64).init(alloc)",
     "    for i in 0..100 {",
@@ -318,7 +318,7 @@ if (jsonOut) {
   console.log(JSON.stringify({ binary: vaBin, reps: REPS, results }, null, 2));
 } else {
   console.log(`va lsp bench  binary=${vaBin}  reps=${REPS}  ` +
-    `fixture=${mainText.split("\n").length} lines importing collections/heap/fmt/io`);
+    `fixture=${mainText.split("\n").length} lines importing collections/mem/fmt/io`);
   for (const r of results) {
     const unit = r.name.includes("(MiB)") ? "MiB" : "ms";
     console.log(`${r.name.padEnd(44)} ${r.ms.toFixed(2).padStart(9)} ${unit}  ${r.extra}`);

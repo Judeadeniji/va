@@ -1,7 +1,7 @@
 Owner-qualified methods, compiler-owned backing, unsafe methods.
 
   $ cat > main.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > const backdrop = @import("backdrop")
   > struct Counter { pub n: i32 }
@@ -15,7 +15,7 @@ Owner-qualified methods, compiler-owned backing, unsafe methods.
   >  var o = Other { n: 1 }
   >  c.bump()
   >  o.bump()
-  >  var g = heap.gpa()
+  >  var g = mem.heap.gpa()
   >  defer unsafe { _ = g.deinit() }
   >  const alloc = g.allocator()
   >  var list: collections.List(i32) = collections.List(i32).init(alloc)
@@ -44,11 +44,11 @@ Owner-qualified methods, compiler-owned backing, unsafe methods.
 Backing names are not module members, same package or cross package:
 
   $ cat > backing.va <<'EOF'
-  > const heap = @import("heap")
-  > fn main(): i32 { var a = heap.arena(heap.page(), 128)
+  > const mem = @import("mem")
+  > fn main(): i32 { var a = mem.heap.arena(mem.heap.page(), 128)
   >  if @is_error(a) { return 1 }
   >  var owned = a
-  >  heap.arena_reset(&owned)
+  >  mem.heap.arena_reset(&owned)
   >  unsafe { owned.deinit() }
   >  return 0 }
   > EOF
@@ -183,12 +183,12 @@ constructor, resolves receiver methods with no annotation.
   $ cat > inferred.va <<'EOF'
   > const fs = @import("fs")
   > const io = @import("io")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const backdrop = @import("backdrop")
   > const collections = @import("collections")
   > fn main(): void | error {
   >     const bd = backdrop.root()
-  >     var gpa = heap.gpa()
+  >     var gpa = mem.heap.gpa()
   >     defer unsafe { _ = gpa.deinit() }
   >     const alloc = gpa.allocator()
   >     var content = fs.read_file(bd, alloc, "./inferred.va")?
@@ -222,9 +222,9 @@ destructured bindings keep their methods.
   > EOF
   $ cat > inferred2.va <<'EOF'
   > const helpers = @import("./helpers")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): void | error {
-  >     var gpa = heap.gpa()
+  >     var gpa = mem.heap.gpa()
   >     defer unsafe { _ = gpa.deinit() }
   >     const alloc = gpa.allocator()
   >     var holder = helpers.make_holder(alloc)
@@ -244,9 +244,9 @@ form, with its package, and no internal hash.
 
   $ cat > inferred_bad.va <<'EOF'
   > const collections = @import("collections")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): void | error {
-  >     var gpa = heap.gpa()
+  >     var gpa = mem.heap.gpa()
   >     defer unsafe { _ = gpa.deinit() }
   >     var xs = collections.Bytes.init(gpa.allocator())
   >     defer unsafe { xs.deinit() }
@@ -261,9 +261,9 @@ arity or argument errors after it.
 
   $ cat > private_call.va <<'EOF'
   > const collections = @import("collections")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): void | error {
-  >     var gpa = heap.gpa()
+  >     var gpa = mem.heap.gpa()
   >     defer unsafe { _ = gpa.deinit() }
   >     const alloc = gpa.allocator()
   >     var xs = collections.Bytes.init(alloc)

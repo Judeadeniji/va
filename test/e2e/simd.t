@@ -68,7 +68,6 @@ elementwise and saturating ops, masks, bit_cast, alignment.
      |        ^^^^^^^^^^^
   exit=42
   $ cat > align.va <<'EOF'
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > const testing = @import("testing")
   > fn check64(alloc: mem.Allocator): bool {
@@ -81,22 +80,22 @@ elementwise and saturating ops, masks, bit_cast, alignment.
   > fn main(): i32 {
   >     if mem.max_align != 64 { return 1 }
   >     var storage: [8192]u8
-  >     var fx = heap.fixed(storage[1..8192])
+  >     var fx = mem.heap.fixed(storage[1..8192])
   >     defer unsafe { fx.deinit() }
   >     if !check64(fx.allocator()) { return 2 }
-  >     if !check64(heap.page()) { return 3 }
-  >     const ar0 = heap.arena(heap.page(), 128)
+  >     if !check64(mem.heap.page()) { return 3 }
+  >     const ar0 = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(ar0) { return 4 }
   >     var arena = ar0
   >     defer unsafe { arena.deinit() }
   >     if !check64(arena.allocator()) { return 5 }
-  >     var gpa = heap.gpa()
+  >     var gpa = mem.heap.gpa()
   >     defer unsafe { _ = gpa.deinit() }
   >     if !check64(gpa.allocator()) { return 6 }
-  >     var dbg = heap.debug(heap.page())
+  >     var dbg = mem.heap.debug(mem.heap.page())
   >     defer unsafe { _ = dbg.deinit() }
   >     if !check64(dbg.allocator()) { return 7 }
-  >     var failing = testing.failing(heap.page(), 100)
+  >     var failing = testing.failing(mem.heap.page(), 100)
   >     defer unsafe { failing.deinit() }
   >     if !check64(failing.allocator()) { return 8 }
   >     return 42

@@ -1,11 +1,10 @@
 Standard library Phase 5 start: real VA packages under stdlib/
-(mem, heap, io, fmt, collections, math, time, string), loaded by
+(mem, io, fmt, collections, math, time, string), loaded by
 the driver with canonical package identity. Printing through the
 compiler-backed fmt print family keeps working alongside them.
 
   $ cat > main.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > const io = @import("io")
   > const fmt = @import("fmt")
   > const collections = @import("collections")
@@ -16,7 +15,7 @@ compiler-backed fmt print family keeps working alongside them.
   > fn main(): void | error {
   >     fmt.println("hello {}", [42])?
   >     var storage: [4096]u8
-  >     var fixed = heap.fixed(storage[0..4096])
+  >     var fixed = mem.heap.fixed(storage[0..4096])
   >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     var xs: collections.List(i32) = collections.List(i32).init(alloc)
@@ -65,9 +64,8 @@ compiler-backed fmt print family keeps working alongside them.
 
 Per-package test blocks run through va test on each package entry:
 
-  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap backdrop io fmt collections math time string testing fs os process thread sync; do ../../src/main.exe test "$root/$p/lib.va" 2>/dev/null || echo "FAIL $p"; done
+  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem backdrop io fmt collections math time string testing fs os process thread sync; do ../../src/main.exe test "$root/$p/lib.va" 2>/dev/null || echo "FAIL $p"; done
   ok mem helpers
-  1 passed, 0 failed
   ok fixed and arena allocators
   ok arena grows, resets, and releases chunks
   ok page allocator alignment, resize, remap, free
@@ -75,7 +73,7 @@ Per-package test blocks run through va test on each package entry:
   ok gpa views share one allocator
   ok debug allocator detects contract violations
   ok debug allocator churn keeps detection
-  7 passed, 0 failed
+  8 passed, 0 failed
   ok backdrop cancel
   ok owned backdrop clones close in any order
   ok cancel source close cancels despite clones
@@ -171,10 +169,10 @@ view is read-only, and building one over a caller buffer requires
 unsafe because the caller keeps a mutable alias to that buffer.
 
   $ cat > string_as_bytes_write.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn main(): void | error {
-  >     var state = heap.gpa()
+  >     var state = mem.heap.gpa()
   >     defer unsafe { _ = state.deinit() }
   >     var s = collections.String.init(state.allocator())
   >     defer unsafe { s.deinit() }
@@ -256,10 +254,10 @@ List view() stays mutable.
   exit=1
   $ cat > map_entries.va <<'EOF'
   > const fmt = @import("fmt")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn main(): void | error {
-  >     var state = heap.gpa()
+  >     var state = mem.heap.gpa()
   >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
@@ -686,9 +684,8 @@ before growth still reads its old contents afterwards.
 
   $ cat > safe_free.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): void | error {
-  >     var state = heap.gpa()
+  >     var state = mem.heap.gpa()
   >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var xs = mem.alloc_slice(i64, alloc, 4)?
@@ -700,10 +697,10 @@ before growth still reads its old contents afterwards.
   1
   exit=1
   $ cat > safe_deinit.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn main(): void | error {
-  >     var state = heap.gpa()
+  >     var state = mem.heap.gpa()
   >     defer unsafe { _ = state.deinit() }
   >     var xs: collections.List(i64) = collections.List(i64).init(state.allocator())
   >     defer unsafe { xs.deinit() }
@@ -717,10 +714,10 @@ before growth still reads its old contents afterwards.
   exit=1
   $ cat > quarantine.va <<'EOF'
   > const fmt = @import("fmt")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn main(): void | error {
-  >     var state = heap.gpa()
+  >     var state = mem.heap.gpa()
   >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var xs: collections.List(i64) = collections.List(i64).init(alloc)

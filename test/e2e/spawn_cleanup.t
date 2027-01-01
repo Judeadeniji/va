@@ -16,7 +16,7 @@ fails. Release builds do not read the variable.
   > const process = @import("process")
   > const sync = @import("sync")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const fmt = @import("fmt")
   > const io = @import("io")
   > const CancelSource = backdrop.CancelSource
@@ -104,7 +104,7 @@ fails. Release builds do not read the variable.
   >     const got = rx.recv(bd)
   >     if @is_error(got) { fmt.println("channel closed")? } else { fmt.println("got {}", [got])? }
   >     var storage: [8192]u8
-  >     var fixed = heap.fixed(storage[0..8192])
+  >     var fixed = mem.heap.fixed(storage[0..8192])
   >     defer unsafe { fixed.deinit() }
   >     const alloc = fixed.allocator()
   >     const cancel_pair = backdrop.with_cancel(alloc)?

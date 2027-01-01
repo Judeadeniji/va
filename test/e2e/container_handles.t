@@ -259,7 +259,7 @@ than once stay legal:
   > const backdrop = @import("backdrop")
   > const fs = @import("fs")
   > const process = @import("process")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > struct JBox { h: thread.JoinHandle(i32) }
   > struct SBox { o: sync.Once }
   > struct CBox { s: backdrop.CancelSource }
@@ -281,7 +281,7 @@ than once stay legal:
   > const backdrop = @import("backdrop")
   > const fs = @import("fs")
   > const process = @import("process")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > struct SBox { o: sync.Once }
   > struct CBox { s: backdrop.CancelSource }
   > struct FBox { f: fs.File }
@@ -322,7 +322,7 @@ than once stay legal:
   > }
   > fn cancel_copy(): void | error {
   >     var storage: [512]u8
-  >     var fixed = heap.fixed(storage[0..512])
+  >     var fixed = mem.heap.fixed(storage[0..512])
   >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     pair.0.close()
@@ -371,12 +371,12 @@ than once stay legal:
   $ cat > agg_move.va <<'EOF'
   > const thread = @import("thread")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > struct JBox { h: thread.JoinHandle(i32), n: i32 }
   > struct CBox { s: backdrop.CancelSource }
   > pub fn borrow_cancel(): void | error {
   >     var storage: [512]u8
-  >     var fixed = heap.fixed(storage[0..512])
+  >     var fixed = mem.heap.fixed(storage[0..512])
   >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     pair.0.close()

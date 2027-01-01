@@ -4,10 +4,10 @@ and sequential spawn/join does not race child teardown.
 
   $ cat > range_len.va <<'EOF'
   > const fmt = @import("fmt")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn main(): void | error {
-  >     var state = heap.gpa()
+  >     var state = mem.heap.gpa()
   >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var xs: collections.List(i64) = collections.List(i64).init(alloc)
@@ -48,10 +48,9 @@ and sequential spawn/join does not race child teardown.
   $ cat > big_fixed.va <<'EOF'
   > const fmt = @import("fmt")
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): void | error {
   >     var storage: [1048576]u8
-  >     var fixed = heap.fixed(storage[0..1048576])
+  >     var fixed = mem.heap.fixed(storage[0..1048576])
   >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     var total: i64 = 0
@@ -318,7 +317,6 @@ lock contention (waiters sleep and wake, stats return to zero).
   $ cat > gpa_threads.va <<'EOF'
   > const fmt = @import("fmt")
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > const thread = @import("thread")
   > fn work(shared: mem.ThreadSafeAllocator): i64 {
   >     var total: i64 = 0
@@ -335,7 +333,7 @@ lock contention (waiters sleep and wake, stats return to zero).
   >     return total
   > }
   > fn main(): void | error {
-  >     var state = heap.gpa()
+  >     var state = mem.heap.gpa()
   >     defer unsafe { _ = state.deinit() }
   >     const shared = state.thread_safe_allocator()
   >     thread.scope {
@@ -470,7 +468,6 @@ an unused function does not appear in the IR at all.
   > const fmt = @import("fmt")
   > const mem = @import("mem")
   > const io = @import("io")
-  > const heap = @import("heap")
   > const collections = @import("collections")
   > const thread = @import("thread")
   > const backdrop = @import("backdrop")
@@ -486,7 +483,7 @@ an unused function does not appear in the IR at all.
   >     var w = fw.writer()
   >     fmt.write_str(backdrop.root(), &w, "via-vtable")?
   >     fmt.println("{} {}", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }, unsafe { va_exported_add(41) }])?
-  >     var gpa_state = heap.gpa()
+  >     var gpa_state = mem.heap.gpa()
   >     defer unsafe { _ = gpa_state.deinit() }
   >     var alloc = gpa_state.allocator()
   >     var xs: collections.List(i32) = collections.List(i32).init(alloc)

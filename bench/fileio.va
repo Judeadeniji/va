@@ -4,10 +4,9 @@ const fmt = @import("fmt")
 const backdrop = @import("backdrop")
 const fs = @import("fs")
 const mem = @import("mem")
-const heap = @import("heap")
 fn main(): void | error {
   const bd = backdrop.root()
-  var state = heap.gpa()
+  var state = mem.heap.gpa()
   defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   var buf = mem.alloc_slice(u8, alloc, 65536)?

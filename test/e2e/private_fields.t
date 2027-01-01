@@ -13,7 +13,6 @@ backdrop, sync type, atomic, or time value:
   > const mem = @import("mem")
   > const fs = @import("fs")
   > const process = @import("process")
-  > const heap = @import("heap")
   > const testing = @import("testing")
   > const collections = @import("collections")
   > const sync = @import("sync")
@@ -26,10 +25,10 @@ backdrop, sync type, atomic, or time value:
   >     var b = mem.zeroed(fs.FileReader)
   >     var c = mem.zeroed(fs.FileWriter)
   >     var d = mem.zeroed(process.Child)
-  >     var e = mem.zeroed(heap.Gpa)
-  >     var f = mem.zeroed(heap.Fixed)
-  >     var g = mem.zeroed(heap.Arena)
-  >     var h = mem.zeroed(heap.DebugAllocator)
+  >     var e = mem.zeroed(mem.heap.Gpa)
+  >     var f = mem.zeroed(mem.heap.Fixed)
+  >     var g = mem.zeroed(mem.heap.Arena)
+  >     var h = mem.zeroed(mem.heap.DebugAllocator)
   >     var i = mem.zeroed(testing.FailingAllocator)
   >     var j = mem.zeroed(collections.List(i64))
   >     var k = mem.zeroed(collections.Map(i64, i64))
@@ -75,7 +74,6 @@ same classification:
   > const fs = @import("fs")
   > const sync = @import("sync")
   > const collections = @import("collections")
-  > const heap = @import("heap")
   > const backdrop = @import("backdrop")
   > fn main(): void | error {
   >     const bd = backdrop.root()
@@ -83,17 +81,17 @@ same classification:
   >     files[0] = fs.open(bd, "/etc/hosts")?
   >     mem.zero(fs.File, files[0..1])
   >     _ = files[0].close()
-  >     var xs = mem.alloc_slice(sync.Mutex(i64), heap.page(), 1)?
-  >     var p = mem.create(collections.List(i64), heap.page())?
+  >     var xs = mem.alloc_slice(sync.Mutex(i64), mem.heap.page(), 1)?
+  >     var p = mem.create(collections.List(i64), mem.heap.page())?
   >     var bytes: [8]u8
   >     var a = mem.bytes_as_slice(fs.File, bytes[0..8])
   >     var b = mem.bytes_as_slice(sync.Mutex(i64), bytes[0..8])
   >     var c = mem.bytes_as_slice(collections.String, bytes[0..8])
   >     var strings: [1]collections.String
-  >     strings[0] = collections.String.init(heap.page())
+  >     strings[0] = collections.String.init(mem.heap.page())
   >     var d = mem.slice_as_bytes(collections.String, strings[0..1])
   >     var lists: [1]collections.List(i64)
-  >     lists[0] = collections.List(i64).init(heap.page())
+  >     lists[0] = collections.List(i64).init(mem.heap.page())
   >     var e = mem.slice_as_bytes(collections.List(i64), lists[0..1])
   >     return
   > }
@@ -139,7 +137,6 @@ including through type aliases for generic instantiations:
   $ cat > literal_forge.va <<'EOF'
   > const fs = @import("fs")
   > const process = @import("process")
-  > const heap = @import("heap")
   > const testing = @import("testing")
   > const collections = @import("collections")
   > const sync = @import("sync")
@@ -156,11 +153,11 @@ including through type aliases for generic instantiations:
   >     const b = fs.FileReader { fd: 1 }
   >     const c = fs.FileWriter { fd: 1 }
   >     const d = process.Child { pid: 1 }
-  >     var e = heap.Gpa { state: &buf[0] }
-  >     var f = heap.Fixed { buf: buf[0..8], offset: 0 }
-  >     var g = heap.Arena { backing: heap.page() }
-  >     var h = heap.DebugAllocator { violations: 0 }
-  >     var i = testing.FailingAllocator { backing: heap.page(), fail_after: 0, allocations: 0, failures: 0 }
+  >     var e = mem.heap.Gpa { state: &buf[0] }
+  >     var f = mem.heap.Fixed { buf: buf[0..8], offset: 0 }
+  >     var g = mem.heap.Arena { backing: mem.heap.page() }
+  >     var h = mem.heap.DebugAllocator { violations: 0 }
+  >     var i = testing.FailingAllocator { backing: mem.heap.page(), fail_after: 0, allocations: 0, failures: 0 }
   >     var j = L { len: 5 }
   >     var k = M { len: 5 }
   >     var l = collections.String { bytes: L { len: 1 } }
@@ -172,7 +169,7 @@ including through type aliases for generic instantiations:
   >     var r = backdrop.CancelSource { node: &buf[0], reserved: &buf[0] }
   >     var s = io.Reader { ctx: &buf[0] }
   >     var t = io.Writer { ctx: &buf[0] }
-  >     var u = mem.ThreadSafeAllocator { inner: heap.page() }
+  >     var u = mem.ThreadSafeAllocator { inner: mem.heap.page() }
   >     var v = io.SliceReader { buf: buf[0..8], offset: 0 }
   >     var w = io.FixedWriter { buf: buf[0..8], len: 0 }
   >     return 42
@@ -188,7 +185,7 @@ Reading or writing a private field of a real value is rejected:
   > const fs = @import("fs")
   > const backdrop = @import("backdrop")
   > const collections = @import("collections")
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const sync = @import("sync")
   > const io = @import("io")
   > fn main(): void | error {
@@ -196,11 +193,11 @@ Reading or writing a private field of a real value is rejected:
   >     var file = fs.open(bd, "/etc/hosts")?
   >     file.fd = 1
   >     _ = file.close()
-  >     var xs = collections.List(i64).init(heap.page())
+  >     var xs = collections.List(i64).init(mem.heap.page())
   >     xs.len = 5
   >     var mutex = sync.Mutex(i64).init_page(0)?
   >     mutex.token = 0
-  >     var gpa = heap.gpa()
+  >     var gpa = mem.heap.gpa()
   >     defer unsafe { _ = gpa.deinit() }
   >     gpa.state = 0
   >     var view = backdrop.root()
@@ -209,7 +206,7 @@ Reading or writing a private field of a real value is rejected:
   >     atomic.value = 7
   >     var writer = io.sink()
   >     const ctx = writer.ctx
-  >     var alloc = heap.page()
+  >     var alloc = mem.heap.page()
   >     const actx = alloc.ctx
   >     return
   > }
@@ -223,7 +220,6 @@ Raw constructors require unsafe in safe code:
   $ cat > raw_forge.va <<'EOF'
   > const mem = @import("mem")
   > const io = @import("io")
-  > const heap = @import("heap")
   > const backdrop = @import("backdrop")
   > fn my_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError { return mem.AllocError.OutOfMemory }
   > fn my_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool { return false }
@@ -237,7 +233,7 @@ Raw constructors require unsafe in safe code:
   >     var a = mem.allocator_from_raw(&buf[0], my_alloc, my_resize, my_remap, my_free)
   >     var b = io.reader_from_raw(&buf[0], my_read)
   >     var c = io.writer_from_raw(&buf[0], my_write, my_flush)
-  >     var d = mem.thread_safe_allocator_unchecked(heap.page())
+  >     var d = mem.thread_safe_allocator_unchecked(mem.heap.page())
   >     return 42
   > }
   > EOF
@@ -286,7 +282,6 @@ false for protected types. Unsafe remains the assertion route:
   > const mem = @import("mem")
   > const fs = @import("fs")
   > const sync = @import("sync")
-  > const heap = @import("heap")
   > const collections = @import("collections")
   > const time = @import("time")
   > struct Wrap { value: i64 }
@@ -300,8 +295,8 @@ false for protected types. Unsafe remains the assertion route:
   >     var c = B { value: 2 }
   >     var d = mem.zeroed(Box(i64))
   >     var entry = mem.zeroed(collections.Entry(i64, i64))
-  >     var stats = heap.GpaStats { live_bytes: 1, live_allocations: 2, pages_held: 3 }
-  >     var config = heap.DebugConfig { poison: true, canary: false }
+  >     var stats = mem.heap.GpaStats { live_bytes: 1, live_allocations: 2, pages_held: 3 }
+  >     var config = mem.heap.DebugConfig { poison: true, canary: false }
   >     var date = time.Date { year: 2026, month: 12, day: 30 }
   >     assert(!@is_zero_valid(fs.File), "file not zero valid")
   >     assert(!@is_zero_valid(sync.Mutex(i64)), "mutex not zero valid")
@@ -336,12 +331,12 @@ false for protected types. Unsafe remains the assertion route:
   warning[W0022]: `stats` is declared with `var` but never changed; use `const` so readers know it stays put
      --> positive.va:18:9
      |
-  18 |     var stats = heap.GpaStats { live_bytes: 1, live_allocations: 2, pages_held: 3 }
+  18 |     var stats = mem.heap.GpaStats { live_bytes: 1, live_allocations: 2, pages_held: 3 }
      |         ^^^^^
   warning[W0022]: `config` is declared with `var` but never changed; use `const` so readers know it stays put
      --> positive.va:19:9
      |
-  19 |     var config = heap.DebugConfig { poison: true, canary: false }
+  19 |     var config = mem.heap.DebugConfig { poison: true, canary: false }
      |         ^^^^^^
   warning[W0022]: `date` is declared with `var` but never changed; use `const` so readers know it stays put
      --> positive.va:20:9

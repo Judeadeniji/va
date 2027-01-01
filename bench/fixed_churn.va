@@ -2,10 +2,9 @@ const io = @import("io")
 const fmt = @import("fmt")
 
 const mem = @import("mem")
-const heap = @import("heap")
 fn main(): void | error {
   var storage: [1048576]u8
-  var fixed = heap.fixed(storage[0..1048576])
+  var fixed = mem.heap.fixed(storage[0..1048576])
   defer unsafe { fixed.deinit() }
   var alloc = fixed.allocator()
   var total: i64 = 0

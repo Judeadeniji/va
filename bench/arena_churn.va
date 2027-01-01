@@ -2,10 +2,9 @@ const io = @import("io")
 const fmt = @import("fmt")
 
 const mem = @import("mem")
-const heap = @import("heap")
 fn main(): void | error {
-  var pages = heap.page()
-  var arena = heap.arena(pages, 1048576)?
+  var pages = mem.heap.page()
+  var arena = mem.heap.arena(pages, 1048576)?
   defer unsafe { arena.deinit() }
   var alloc = arena.allocator()
   var total: i64 = 0

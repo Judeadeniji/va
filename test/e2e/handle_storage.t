@@ -119,12 +119,11 @@ the storage, including a store inside unsafe:
   $ cat > heap_store.va <<'EOF'
   > const fs = @import("fs")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn main(): void | error {
   >     const bd = backdrop.root()
   >     var storage: [4096]u8
-  >     var fixed = heap.fixed(storage[0..4096])
+  >     var fixed = mem.heap.fixed(storage[0..4096])
   >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     var xs = mem.alloc_slice(fs.File, alloc, 1)?
@@ -138,12 +137,11 @@ the storage, including a store inside unsafe:
   $ cat > ptr_store.va <<'EOF'
   > const fs = @import("fs")
   > const backdrop = @import("backdrop")
-  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn main(): void | error {
   >     const bd = backdrop.root()
   >     var storage: [4096]u8
-  >     var fixed = heap.fixed(storage[0..4096])
+  >     var fixed = mem.heap.fixed(storage[0..4096])
   >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     const slot = mem.create(fs.File, alloc)?
