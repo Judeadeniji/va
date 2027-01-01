@@ -27,6 +27,32 @@ let check_direct_only ctx module_name member span =
      ^ "` can only be called directly, for example `" ^ module_name ^ "."
      ^ member ^ "(...)`. It cannot be stored in a variable or passed around")
 
+(* Allocator names are not flat mem members (no flat aliases):
+   [mem.gpa()] and [mem.Gpa] name the [mem.heap] spelling. *)
+let mem_heap_member_hint module_name member =
+  if
+    module_name = "mem"
+    && List.mem member
+         [
+           "fixed";
+           "page";
+           "page_size";
+           "page_thread_safe";
+           "arena";
+           "gpa";
+           "debug";
+           "debug_with_config";
+           "Fixed";
+           "Arena";
+           "Gpa";
+           "GpaStats";
+           "DebugAllocator";
+           "DebugConfig";
+           "DebugViolation";
+         ]
+  then ". The allocators live under `mem.heap`: write `mem.heap." ^ member ^ "`"
+  else ""
+
 let legacy_method_of members id_name =
   List.find_map
     (fun (m : Hir.member) ->
@@ -362,7 +388,8 @@ and check_module_path ctx module_name rest names span =
                           | None ->
                               error ctx "E0202" member_span
                                 ("module `" ^ module_name ^ "` has no member `"
-                               ^ member ^ "`");
+                               ^ member ^ "`"
+                                ^ mem_heap_member_hint module_name member);
                               mk Hir.Ty_invalid (Hir.Expr_name names) span))))
           | None -> (
               match T.module_member_ty module_name member with
@@ -380,7 +407,9 @@ and check_module_path ctx module_name rest names span =
                           optimize, compiler_version, target_name"
                      else
                        "module `" ^ module_name ^ "` has no member `" ^ member
-                       ^ "`. Check the spelling against what that module \
+                       ^ "`"
+                       ^ mem_heap_member_hint module_name member
+                       ^ ". Check the spelling against what that module \
                           provides");
                   mk Hir.Ty_invalid (Hir.Expr_name names) span))
       | member :: (_ :: _ as more) when module_name <> "builtin" -> (
@@ -736,7 +765,8 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                         else
                           error ctx "E0202" span
                             ("module `" ^ module_name ^ "` has no member `"
-                           ^ id.name ^ "`");
+                           ^ id.name ^ "`"
+                            ^ mem_heap_member_hint module_name id.name);
                         Hir.Ty_invalid))
             | None -> (
                 match T.module_member_ty module_name id.name with
@@ -752,7 +782,8 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                     else
                       error ctx "E0202" span
                         ("module `" ^ module_name ^ "` has no member `"
-                       ^ id.name ^ "`");
+                       ^ id.name ^ "`"
+                        ^ mem_heap_member_hint module_name id.name);
                     Hir.Ty_invalid))
         | Hir.Ty_named path -> (
             (* Granular field visibility: imported struct fields are private

@@ -731,6 +731,21 @@ let import_error ?target ?(alias_sanctioned = false) ~from_file literal =
                   then "the standard library package of that name"
                   else "the dependency of that name in va.toml")
                  literal)
+        | Not_found
+          when (literal = "heap" || literal = "mem/heap")
+               && dep_base ?target ~from_file literal = None ->
+            (* The heap package merged into mem (shape A): name the
+               new spelling instead of a bare unknown import. The
+               name heap itself is freed: a user dependency or local
+               module named heap resolves above and never lands here. *)
+            Some
+              (Printf.sprintf
+                 "error[E0202]: unknown import \"%s\": there is no standard \
+                  library package \"heap\". The allocators live under `mem`: \
+                  import it with const mem = @import(\"mem\") and write \
+                  `mem.heap`, for example `mem.heap.gpa()`, \
+                  `mem.heap.fixed(buf)`, `mem.heap.page()`"
+                 literal)
         | Resolved _ | Not_found -> (
             match manifest_ambiguous ?target ~from_file literal with
             | Some (first, second) ->

@@ -1,10 +1,9 @@
-Mem stage 2: heap allocators (page, growing arena, GPA, debug),
+Mem stage 2: mem.heap allocators (page, growing arena, GPA, debug),
 testing.failing, thread sharing, and the runtime-field pruning
 regression (xs.len == 0 must not fold as a compile-time scalar).
 
   $ cat > heapmain.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > const testing = @import("testing")
   > const thread = @import("thread")
   > fn maybe(xs: []i32): ?[]i32 {
@@ -30,8 +29,8 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   > fn main(): i32 {
   >     var empty: []i32
   >     if maybe(empty) != null { return 1 }
-  >     var pages = heap.page()
-  >     const ps = heap.page_size()
+  >     var pages = mem.heap.page()
+  >     const ps = mem.heap.page_size()
   >     if ps < 4096 { return 2 }
   >     var over0 = mem.alloc_bytes(pages, 64, ps * 16)
   >     if @is_error(over0) { return 3 }
@@ -43,7 +42,7 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >     if !mem.ptr_is_aligned(u8, moved.?, ps * 16) { return 19 }
   >     if unsafe { moved.?[0] } != 7 { return 6 }
   >     unsafe { mem.free_bytes(pages, moved.?, ps * 4, ps * 16) }
-  >     var ar0 = heap.arena(pages, 64)
+  >     var ar0 = mem.heap.arena(pages, 64)
   >     if @is_error(ar0) { return 7 }
   >     var ar = ar0
   >     var aview = ar.allocator()
@@ -60,7 +59,7 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >     }
   >     unsafe { ar.reset() }
   >     unsafe { ar.deinit() }
-  >     var g = heap.gpa()
+  >     var g = mem.heap.gpa()
   >     var alloc = g.allocator()
   >     var total: i32 = 0
   >     thread.scope {
@@ -85,7 +84,7 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >         _ = unsafe { g.deinit() }
   >         return 10
   >     }
-  >     var dbg = heap.debug(alloc)
+  >     var dbg = mem.heap.debug(alloc)
   >     var dalloc = dbg.allocator()
   >     var xs0 = mem.alloc_slice(i32, dalloc, 4)
   >     if @is_error(xs0) {
@@ -102,7 +101,7 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >         _ = unsafe { g.deinit() }
   >         return 12
   >     }
-  >     if dbg.last_violation() != heap.DebugViolation.DoubleFree {
+  >     if dbg.last_violation() != mem.heap.DebugViolation.DoubleFree {
   >         _ = unsafe { dbg.deinit() }
   >         _ = unsafe { g.deinit() }
   >         return 13
@@ -154,10 +153,9 @@ Loop fresh processes so address placement varies:
 
   $ cat > overalign.va <<'EOF'
   > const mem = @import("mem")
-  > const heap = @import("heap")
   > fn main(): i32 {
-  >     var pages = heap.page()
-  >     const ps = heap.page_size()
+  >     var pages = mem.heap.page()
+  >     const ps = mem.heap.page_size()
   >     var over0 = mem.alloc_bytes(pages, 64, ps * 16)
   >     if @is_error(over0) { return 3 }
   >     var over = over0
@@ -178,9 +176,9 @@ Loop fresh processes so address placement varies:
 
 Freestanding builds reject the hosted page and GPA allocators:
   $ cat > freestanding_heap.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): i32 {
-  >     var pages = heap.page()
+  >     var pages = mem.heap.page()
   >     return 42
   > }
   > EOF
@@ -192,12 +190,12 @@ Owner operations are receiver methods. The old prefixed free-function
 spellings are package-internal definitions, rejected from user code with
 the method form named:
   $ cat > prefixed.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > fn main(): i32 {
-  >     var arena = heap.arena(heap.page(), 128)
+  >     var arena = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(arena) { return 1 }
   >     var owned = arena
-  >     heap.arena_reset(&owned)
+  >     mem.heap.arena_reset(&owned)
   >     return 42
   > }
   > EOF
@@ -205,15 +203,15 @@ the method form named:
   1
   exit=1
   $ cat > prefixed_method.va <<'EOF'
-  > const heap = @import("heap")
+  > const mem = @import("mem")
   > const testing = @import("testing")
   > fn main(): i32 {
-  >     var owned = heap.arena(heap.page(), 128)
+  >     var owned = mem.heap.arena(mem.heap.page(), 128)
   >     if @is_error(owned) { return 1 }
   >     var arena = owned
   >     unsafe { arena.reset() }
   >     unsafe { arena.deinit() }
-  >     var failing = testing.failing(heap.page(), 0)
+  >     var failing = testing.failing(mem.heap.page(), 0)
   >     _ = failing.allocator()
   >     unsafe { failing.deinit() }
   >     return 42
@@ -221,3 +219,84 @@ the method form named:
   > EOF
   $ ../../src/main.exe run prefixed_method.va 2>/dev/null; echo exit=$?
   exit=42
+
+The heap package merged into mem: the old import is a hard error
+naming the mem.heap spelling, flat mem aliases do not exist, and
+owner obligations still fire through mem.heap:
+  $ cat > old_heap_import.va <<'EOF'
+  > const heap = @import("heap")
+  > fn main(): i32 {
+  >     var g = heap.gpa()
+  >     _ = unsafe { g.deinit() }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check old_heap_import.va 2>&1 | grep -c 'no standard library package "heap".*mem.heap.gpa'; ../../src/main.exe check old_heap_import.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > mem_slash_heap.va <<'EOF'
+  > const h = @import("mem/heap")
+  > fn main(): i32 {
+  >     _ = h
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check mem_slash_heap.va 2>&1 | grep -c 'write `mem.heap`'; ../../src/main.exe check mem_slash_heap.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > flat_alias.va <<'EOF'
+  > const mem = @import("mem")
+  > fn main(): i32 {
+  >     var g: mem.Gpa = mem.gpa()
+  >     _ = unsafe { g.deinit() }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check flat_alias.va 2>&1 | grep -c 'write `mem.heap.Gpa`'; ../../src/main.exe check flat_alias.va 2>&1 | grep -c 'write `mem.heap.gpa`'; ../../src/main.exe check flat_alias.va 2>/dev/null; echo exit=$?
+  1
+  1
+  exit=1
+  $ cat > forgotten_gpa.va <<'EOF'
+  > const mem = @import("mem")
+  > fn main(): i32 {
+  >     var g = mem.heap.gpa()
+  >     _ = g.allocator()
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check forgotten_gpa.va 2>&1 | grep -c 'never finished.*mem.heap.Gpa'; ../../src/main.exe check forgotten_gpa.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > double_gpa.va <<'EOF'
+  > const mem = @import("mem")
+  > fn main(): i32 {
+  >     var g = mem.heap.gpa()
+  >     _ = unsafe { g.deinit() }
+  >     _ = unsafe { g.deinit() }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check double_gpa.va 2>&1 | grep -c 'already moved or finished.*mem.heap.Gpa'; ../../src/main.exe check double_gpa.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > freestanding_gpa.va <<'EOF'
+  > const mem = @import("mem")
+  > fn main(): i32 {
+  >     var g = mem.heap.gpa()
+  >     _ = unsafe { g.deinit() }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check --freestanding freestanding_gpa.va 2>&1 | grep -c "needs a hosted runtime"; ../../src/main.exe check --freestanding freestanding_gpa.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+
+The name heap is freed for user packages: a dependency named heap
+resolves as an ordinary package, not the removed stdlib one:
+  $ mkdir -p userheap/heap userheap/app
+  $ printf 'name = "heap"\nversion = "0.1.0"\nentry = "lib.va"\n' > userheap/heap/va.toml
+  $ printf 'pub fn answer(): i32 {\n    return 42\n}\n' > userheap/heap/lib.va
+  $ printf 'name = "app"\nversion = "0.1.0"\nentry = "main.va"\n[dependencies]\nheap = { path = "../heap" }\n' > userheap/app/va.toml
+  $ printf 'const heap = @import("heap")\nfn main(): i32 {\n    return heap.answer()\n}\n' > userheap/app/main.va
+  $ ../../src/main.exe check userheap/app/main.va; echo exit=$?
+  exit=0

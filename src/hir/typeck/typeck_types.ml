@@ -538,6 +538,49 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
   | Ast.Ty_name path -> (
       let names = List.map (fun (id : Ast.ident) -> id.name) path in
       match names with
+      | [ alias; type_name ]
+        when List.assoc_opt alias ctx.import_aliases = Some "mem"
+             && List.mem type_name
+                  [
+                    "Fixed";
+                    "Arena";
+                    "Gpa";
+                    "GpaStats";
+                    "DebugAllocator";
+                    "DebugConfig";
+                    "DebugViolation";
+                  ]
+             && not (in_stdlib_package ctx "mem") ->
+          (* No flat aliases: identity [mem; Gpa] would otherwise
+             make [mem.Gpa] silently resolve through the imported
+             declaration lists. Name the [mem.heap] spelling. *)
+          error ctx "E0320" ty.tspan
+            ("module `" ^ alias ^ "` has no type `" ^ type_name
+           ^ "`. The allocators live under `" ^ alias ^ ".heap`: write `"
+           ^ alias ^ ".heap." ^ type_name ^ "`");
+          Hir.Ty_named [ "mem"; type_name ]
+      | [ "\x00mem"; type_name ]
+        when List.mem type_name
+               [
+                 "Fixed";
+                 "Arena";
+                 "Gpa";
+                 "GpaStats";
+                 "DebugAllocator";
+                 "DebugConfig";
+                 "DebugViolation";
+               ]
+             && ty.tspan <> Va_base.Span.dummy
+             && not (in_stdlib_package ctx "mem") ->
+          (* Generic expansion qualifies a written [mem.Gpa] (any
+             alias) to the internal [mem] head. A dummy span marks a
+             type rebuilt from HIR (an imported signature), where
+             [mem; Gpa] is the legitimate canonical identity. *)
+          error ctx "E0320" ty.tspan
+            ("module `mem` has no type `" ^ type_name
+           ^ "`. The allocators live under `mem.heap`: write `mem.heap."
+           ^ type_name ^ "`");
+          Hir.Ty_named [ "mem"; type_name ]
       | [ name ] -> (
           match primitive_of_name name with
           | Some t -> t
