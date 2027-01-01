@@ -18,7 +18,10 @@ type local_reexport = {
   lr_member : Hir.member;
 }
 
-type narrowing_fact = string * Hir.ty option * Hir.ty option * Span.t
+type narrowing_fact =
+  string * Hir.ty option * Hir.ty option * Span.t * string list * string list
+(** (place, then-type, else-type, binding span, then-excluded variants,
+    else-excluded variants) *)
 
 type ctx = {
   target : Target.t;
@@ -36,6 +39,9 @@ type ctx = {
   in_comptime : bool;
   loops : (string option * Hir.ty option ref) list;
   narrowing : (string * Hir.ty * bool ref * Span.t) list;
+  excluded_variants : (string * string * bool ref * Span.t) list;
+      (** Enum/bool variants flow has ruled out for a place, so a later
+          switch need not cover them again. *)
   aliases : (string * string * Span.t * Span.t) list ref;
   user_modules : (string * Hir.member list) list;
   module_ids : (string * string) list;

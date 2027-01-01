@@ -410,20 +410,28 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
       | Ast.Expr_type ty -> T.resolve_ty ctx ty
       | _ -> Hir.Ty_invalid
     in
-    let is_member =
-      match ha.ety with
+    (* [is] names a member at any layer: [v is i32] on [?i32 | E]
+       tests success, present, and i32 in one check, the composed
+       form of the chained checks. *)
+    let rec is_member ty =
+      match ty with
       | Hir.Ty_union members ->
           (not
              (List.for_all
                 (function Hir.Ty_literal _ -> true | _ -> false)
                 members))
-          && List.exists (T.ty_equal member) members
+          && List.exists
+               (fun m -> T.ty_equal member m || is_member m)
+               members
       | Hir.Ty_error_union (success, set) ->
           T.ty_equal member success || member = Hir.Ty_error
           || List.exists (fun path -> T.ty_equal member (Hir.Ty_named path)) set
-      | Hir.Ty_optional inner -> T.ty_equal member inner || member = Hir.Ty_null
+          || is_member success
+      | Hir.Ty_optional inner ->
+          T.ty_equal member inner || member = Hir.Ty_null || is_member inner
       | _ -> false
     in
+    let is_member = is_member ha.ety in
     if not is_member then
       error ctx "E0305" span
         ("`is " ^ Hir_pp.ty_to_string member ^ "` does not apply to "

@@ -253,12 +253,15 @@ let elem_ty_of = function
 (* Runtime tag test for a union member: general unions compare the
    member index tag, error unions compare against the error tag, and
    optionals test presence. *)
-let union_member_test st (v : Mir.value) member span =
+let rec union_member_test st (v : Mir.value) member span =
   let bool_value name desc =
     B.emit_value st name Hir.Ty_bool Mir.Prov_unknown desc span
   in
+  let both a b =
+    bool_value "is_type_both" (Mir.Binary (Va_syntax.Ast.And, a, b, false))
+  in
   match v.Mir.vty with
-  | Hir.Ty_union members ->
+  | Hir.Ty_union members when List.exists (fun m -> m = member) members ->
       let idx =
         let rec go i = function
           | [] -> 0
@@ -268,15 +271,69 @@ let union_member_test st (v : Mir.value) member span =
       in
       bool_value "is_type"
         (Mir.Discriminant (v, [ "$union"; string_of_int idx ]))
-  | Hir.Ty_error_union (success, _) ->
+  | Hir.Ty_union members -> (
+      (* Member of a nested layer, e.g. [i32] inside [(?i32 | E) | str]:
+         test the containing member, then its payload. Extraction is
+         representation-only; the tag test gates the answer. *)
+      match
+        List.find_opt
+          (fun m ->
+            match m with
+            | Hir.Ty_error_union (success, _) ->
+                success = member
+                ||
+                (match success with
+                | Hir.Ty_optional inner -> inner = member
+                | _ -> false)
+            | Hir.Ty_optional inner -> inner = member
+            | _ -> false)
+          members
+      with
+      | Some containing ->
+          let tag = union_member_test st v containing span in
+          let payload =
+            B.emit_value st "is_type_payload" containing Mir.Prov_unknown
+              (Mir.Convert (v, containing))
+              span
+          in
+          both tag (union_member_test st payload member span)
+      | None ->
+          bool_value "is_type" (Mir.Const (Hir.Lit_bool, "false")))
+  | Hir.Ty_error_union (success, set) ->
       let is_error = bool_value "is_error" (Mir.Is_error v) in
       if member = success then
         bool_value "is_success" (Mir.Unary (Va_syntax.Ast.Not, is_error))
-      else is_error
-  | Hir.Ty_optional _ ->
+      else if
+        member = Hir.Ty_error
+        || List.exists (fun path -> Hir.Ty_named path = member) set
+      then is_error
+      else
+        (* [v is i32] on [?i32 | E]: not an error, and the success
+           payload passes the inner test. *)
+        let not_error =
+          bool_value "is_success" (Mir.Unary (Va_syntax.Ast.Not, is_error))
+        in
+        let payload =
+          B.emit_value st "is_type_payload" success Mir.Prov_unknown
+            (Mir.Unwrap_error v)
+            span
+        in
+        both not_error (union_member_test st payload member span)
+  | Hir.Ty_optional inner ->
       let is_null = bool_value "is_null" (Mir.Is_null v) in
       if member = Hir.Ty_null then is_null
-      else bool_value "is_present" (Mir.Unary (Va_syntax.Ast.Not, is_null))
+      else if member = inner then
+        bool_value "is_present" (Mir.Unary (Va_syntax.Ast.Not, is_null))
+      else
+        let present =
+          bool_value "is_present" (Mir.Unary (Va_syntax.Ast.Not, is_null))
+        in
+        let payload =
+          B.emit_value st "is_type_payload" inner Mir.Prov_unknown
+            (Mir.Unwrap_optional v)
+            span
+        in
+        both present (union_member_test st payload member span)
   | _ ->
       bool_value "is_type"
         (Mir.Const (Hir.Lit_bool, if v.Mir.vty = member then "true" else "false"))

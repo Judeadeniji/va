@@ -175,7 +175,7 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
     | Some _, Hir.Ty_optional inner -> (Some inner, true)
     | Some _, Hir.Ty_error_union (success, _) -> (Some success, true)
     | Some _, t
-      when match Typeck_narrow.place_of ctx env ife.if_cond with
+      when match Typeck_narrow.declared_place_of ctx env ife.if_cond with
            | Some (key, declared, _) -> (
                narrowing_active ctx env key
                &&
@@ -254,6 +254,17 @@ let check_switch_value checker ctx env ~expected scrut arms span ~check_expr
   let seen_variants = ref [] in
   let seen_types = ref [] in
   let has_catchall = ref false in
+  (* Cases flow already ruled out for this place (an earlier variant
+     check that returned, a diverging switch arm) do not need an arm
+     here again: exhaustiveness is about what can still arrive. *)
+  let excluded =
+    match Typeck_narrow.place_of ctx env scrut with
+    | Some (key, _, span) -> Typeck_narrow.excluded_for ctx key span
+    | None -> []
+  in
+  let covered variant =
+    List.mem variant !seen_variants || List.mem variant excluded
+  in
   let harms =
     List.map
       (fun (arm : Ast.arm) ->
@@ -408,9 +419,7 @@ let check_switch_value checker ctx env ~expected scrut arms span ~check_expr
       match T.enum_variants ctx path with
       | Some (_, variants) ->
           let missing =
-            List.filter
-              (fun v -> not (List.mem v.Hir.vname !seen_variants))
-              variants
+            List.filter (fun v -> not (covered v.Hir.vname)) variants
           in
           if missing <> [] && not !has_catchall then
             error ctx "E0316" span
@@ -423,7 +432,7 @@ let check_switch_value checker ctx env ~expected scrut arms span ~check_expr
           match builtin_variants path with
           | Some variants ->
               let missing =
-                List.filter (fun v -> not (List.mem v !seen_variants)) variants
+                List.filter (fun v -> not (covered v)) variants
               in
               if missing <> [] && not !has_catchall then
                 error ctx "E0316" span
@@ -435,8 +444,7 @@ let check_switch_value checker ctx env ~expected scrut arms span ~check_expr
   | Hir.Ty_bool ->
       if
         (not !has_catchall)
-        && not
-             (List.mem "true" !seen_variants && List.mem "false" !seen_variants)
+        && not (covered "true" && covered "false")
       then error ctx "E0316" span "non-exhaustive switch over bool"
   | Hir.Ty_union members
     when List.for_all (function Hir.Ty_literal _ -> true | _ -> false) members
@@ -740,6 +748,7 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
       returns = ref [];
       loops = [];
       narrowing = [];
+      excluded_variants = [];
       in_fn_body = true;
       callback_place = false;
       callback_params =

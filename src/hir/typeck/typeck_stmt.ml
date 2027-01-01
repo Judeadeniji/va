@@ -367,6 +367,77 @@ let rec check_block checker ctx env ~expected (block : Ast.block) : Hir.block =
         Typeck_narrow.apply ctx
           (Typeck_narrow.facts_of ctx env cond.Ast.arg_expr)
           ~then_side:true
+    | Ast.Stmt_expr { Ast.edesc = Ast.Expr_switch (scrut, arms); _ } -> (
+        (* Arms that diverge rule their variant out for the rest of
+           the block: after [switch s { case S.A { return } case
+           S.B {} }] only B can still arrive, so a later switch over
+           s needs no A arm. A diverging else arm rules out every
+           variant no fallthrough arm can still produce. Guarded arms
+           never rule anything out on their own. *)
+        match Typeck_narrow.place_of ctx env scrut with
+        | Some (key, declared, span) -> (
+            match Typeck_narrow.case_names ctx declared with
+            | Some all ->
+                let arm_variant (arm : Ast.arm) =
+                  match arm.Ast.arm_pat with
+                  | Some { Ast.pat_desc = Ast.Pat_path path; _ } ->
+                      let names =
+                        List.map (fun (id : Ast.ident) -> id.name) path
+                      in
+                      Some (List.hd (List.rev names))
+                  | Some
+                      {
+                        Ast.pat_desc =
+                          Ast.Pat_literal { Ast.lkind = Ast.Lit_bool; ltext; _ };
+                        _;
+                      } ->
+                      Some ltext
+                  | _ -> None
+                in
+                let is_catchall (arm : Ast.arm) =
+                  match arm.Ast.arm_pat with
+                  | None | Some { Ast.pat_desc = Ast.Pat_wildcard; _ } -> true
+                  | _ -> false
+                in
+                let fallthrough_variants =
+                  List.filter_map
+                    (fun arm ->
+                      if block_diverges env arm.Ast.arm_body then None
+                      else arm_variant arm)
+                    arms
+                in
+                let catchall_diverges =
+                  List.exists
+                    (fun arm ->
+                      is_catchall arm && arm.Ast.arm_guard = None
+                      && block_diverges env arm.Ast.arm_body)
+                    arms
+                in
+                let excluded =
+                  if catchall_diverges then
+                    List.filter
+                      (fun v -> not (List.mem v fallthrough_variants))
+                      all
+                  else
+                    List.filter_map
+                      (fun arm ->
+                        match arm_variant arm with
+                        | Some v
+                          when arm.Ast.arm_guard = None
+                               && block_diverges env arm.Ast.arm_body
+                               && not (List.mem v fallthrough_variants) ->
+                            Some v
+                        | _ -> None)
+                      arms
+                in
+                {
+                  ctx with
+                  excluded_variants =
+                    List.map (fun v -> (key, v, ref true, span)) excluded
+                    @ ctx.excluded_variants;
+                }
+            | None -> ctx)
+        | None -> ctx)
     | Ast.Stmt_expr { Ast.edesc = Ast.Expr_while (_, cond, _, body); _ } ->
         (* After [while <check> { ... }] the check is false, unless the
            body can break out while it still holds. *)

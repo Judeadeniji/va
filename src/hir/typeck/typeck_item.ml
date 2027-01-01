@@ -117,6 +117,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                 returns = ref [];
                 loops = [];
                 narrowing = [];
+                excluded_variants = [];
                 in_fn_body = true;
                 allowed_warnings =
                   List.concat_map

@@ -186,3 +186,76 @@ uses, for both @is_error and null, on either side.
   > EOF
   $ ../../src/main.exe check narrow_redundant_plain.va 2>&1 | head -1
   error[E0318]: @is_error on non-error-union type i32
+
+Combined conditions intersect too, and `is` names a member at any
+layer: `v is i32` on `?i32 | E` tests success, present, and i32.
+
+  $ cat > narrow_compose.va <<'EOF'
+  > enum(error) E { Bad }
+  > fn get(n: i32): ?i32 | E {
+  >     if n == 0 { return E.Bad }
+  >     if n == 1 { return null }
+  >     return n
+  > }
+  > fn main(): i32 {
+  >     const a = get(10)
+  >     if @is_error(a) || a == null { return 1 }
+  >     const b = get(10)
+  >     if @is_error(b) || b == null { return 2 }
+  >     const c = get(10)
+  >     if !(c is i32) { return 3 }
+  >     const d = get(0)
+  >     if d is i32 { return 4 }
+  >     const e = get(1)
+  >     if e is i32 { return 5 }
+  >     const g = get(0)
+  >     const ok = !@is_error(g) && g != null
+  >     if ok { return 6 }
+  >     return a + b + c + 12
+  > }
+  > EOF
+  $ ../../src/main.exe run narrow_compose.va; echo "exit=$?"
+  exit=42
+
+Switch exhaustiveness follows flow: a variant an earlier check or a
+diverging arm already ruled out needs no arm again. Assignment puts
+the variant back.
+
+  $ cat > narrow_switch.va <<'EOF'
+  > enum Color { Red, Green, Blue }
+  > fn early(c: Color): i32 {
+  >     if c == Color.Red { return 1 }
+  >     return switch c { case Color.Green { 10 } case Color.Blue { 2 } }
+  > }
+  > fn arm(c: Color): i32 {
+  >     switch c {
+  >         case Color.Red { return 1 }
+  >         case Color.Green { return 2 }
+  >         case Color.Blue { _ = 0 }
+  >     }
+  >     return switch c { case Color.Blue { 20 } }
+  > }
+  > fn other(c: Color): i32 {
+  >     if c != .Red {
+  >         return switch c { case Color.Green { 10 } case Color.Blue { 2 } }
+  >     }
+  >     return 1
+  > }
+  > fn main(): i32 {
+  >     return early(Color.Green) + arm(Color.Blue) + other(Color.Green) + 2
+  > }
+  > EOF
+  $ ../../src/main.exe run narrow_switch.va; echo "exit=$?"
+  exit=42
+
+  $ cat > narrow_switch_reset.va <<'EOF'
+  > enum Color { Red, Green, Blue }
+  > fn main(): i32 {
+  >     var c = Color.Green
+  >     if c == Color.Red { return 1 }
+  >     c = Color.Red
+  >     return switch c { case Color.Green { 2 } case Color.Blue { 3 } }
+  > }
+  > EOF
+  $ ../../src/main.exe check narrow_switch_reset.va 2>&1 | head -1
+  error[E0316]: non-exhaustive switch over Color: missing Red

@@ -12,6 +12,19 @@ val apply :
   then_side:bool ->
   Typeck_state.ctx
 
+val excluded_for : Typeck_state.ctx -> string -> Va_base.Span.t -> string list
+(** Enum/bool variants flow has ruled out for a place key and binding span. *)
+
+val case_names : Typeck_state.ctx -> Hir.ty -> string list option
+(** Fixed case set of an enum or bool type, for exhaustiveness. *)
+
+val declared_place_of :
+  Typeck_state.ctx ->
+  Name_res.env ->
+  Va_syntax.Ast.expr ->
+  (string * Hir.ty * Va_base.Span.t) option
+(** Like [place_of], but with the declared type, not the narrowed one. *)
+
 val place_of :
   Typeck_state.ctx ->
   Name_res.env ->
@@ -30,9 +43,3 @@ val is_null_known :
 (** Known answer for a redundant null check on a place already narrowed past (or
     onto) null in its declared type. *)
 
-val declared_place_of :
-  Typeck_state.ctx ->
-  Name_res.env ->
-  Va_syntax.Ast.expr ->
-  (string * Hir.ty * Va_base.Span.t) option
-(** The place with its declared (unnarrowed) type. *)

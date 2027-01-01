@@ -15,9 +15,13 @@ type local_reexport = {
 (** A single-item re-export declared in this module: bare uses of [lr_name]
     resolve to the original declaration. *)
 
-type narrowing_fact = string * Hir.ty option * Hir.ty option * Va_base.Span.t
-(** (place, then-type, else-type, binding span); [None] means that side does not
-    narrow. *)
+type narrowing_fact =
+  string * Hir.ty option * Hir.ty option * Va_base.Span.t * string list
+  * string list
+(** (place, then-type, else-type, binding span, then-excluded variants,
+    else-excluded variants); [None] type means that side does not narrow.
+    Excluded variants are enum (or bool) cases flow has ruled out on that
+    side, so switch exhaustiveness can skip them. *)
 
 type ctx = {
   target : Target.t;
@@ -35,6 +39,7 @@ type ctx = {
   in_comptime : bool;
   loops : (string option * Hir.ty option ref) list;
   narrowing : (string * Hir.ty * bool ref * Va_base.Span.t) list;
+  excluded_variants : (string * string * bool ref * Va_base.Span.t) list;
   aliases : (string * string * Va_base.Span.t * Va_base.Span.t) list ref;
   user_modules : (string * Hir.member list) list;
   module_ids : (string * string) list;
@@ -114,6 +119,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     in_comptime = false;
     loops = [];
     narrowing = [];
+    excluded_variants = [];
     aliases = ref [];
     user_modules;
     module_ids = [];
@@ -173,7 +179,7 @@ let invalidate_narrowing_name ctx name =
     (fun (_, _, facts, valid) ->
       if
         List.exists
-          (fun (n, _, _, _) ->
+          (fun (n, _, _, _, _, _) ->
             n = name || String.starts_with ~prefix:(name ^ ".") n)
           facts
       then valid := false)
@@ -182,7 +188,12 @@ let invalidate_narrowing_name ctx name =
     (fun (n, _, valid, _) ->
       if n = name || String.starts_with ~prefix:(name ^ ".") n then
         valid := false)
-    ctx.narrowing
+    ctx.narrowing;
+  List.iter
+    (fun (n, _, valid, _) ->
+      if n = name || String.starts_with ~prefix:(name ^ ".") n then
+        valid := false)
+    ctx.excluded_variants
 
 (* Binding-identity narrowing: an entry applies only while the innermost
    symbol for the name is the narrowed binding itself, so shadowing hides
@@ -195,7 +206,7 @@ let invalidate_narrowing ctx env name =
         (fun (_, _, facts, valid) ->
           if
             List.exists
-              (fun (n, _, _, span) ->
+              (fun (n, _, _, span, _, _) ->
                 (n = name || String.starts_with ~prefix:(name ^ ".") n)
                 && span = sym.Name_res.sspan)
               facts
@@ -207,7 +218,14 @@ let invalidate_narrowing ctx env name =
             (n = name || String.starts_with ~prefix:(name ^ ".") n)
             && span = sym.Name_res.sspan
           then valid := false)
-        ctx.narrowing
+        ctx.narrowing;
+      List.iter
+        (fun (n, _, valid, span) ->
+          if
+            (n = name || String.starts_with ~prefix:(name ^ ".") n)
+            && span = sym.Name_res.sspan
+          then valid := false)
+        ctx.excluded_variants
   | None -> invalidate_narrowing_name ctx name
 
 (* Exact-entry invalidation, for address-of a subplace: taking [&h.u.inner]
@@ -224,11 +242,18 @@ let invalidate_narrowing_exact ctx env name =
       List.iter
         (fun (n, _, valid, span) ->
           if n = name && span = sym.Name_res.sspan then valid := false)
-        ctx.narrowing
+        ctx.narrowing;
+      List.iter
+        (fun (n, _, valid, span) ->
+          if n = name && span = sym.Name_res.sspan then valid := false)
+        ctx.excluded_variants
   | None ->
       List.iter
         (fun (n, _, valid, _) -> if n = name then valid := false)
-        ctx.narrowing
+        ctx.narrowing;
+      List.iter
+        (fun (n, _, valid, _) -> if n = name then valid := false)
+        ctx.excluded_variants
 
 let narrowing_ty ctx env name =
   match Name_res.lookup env name with
