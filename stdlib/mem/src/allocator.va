@@ -84,7 +84,7 @@ pub const max_align: usize = 64
 /// An allocator whose thread-safety class is in the type: it may be
 /// shared across threads and freed from a different thread than the
 /// one that allocated. Only thread-safe concrete allocators can
-/// construct one (`heap.page_thread_safe()`,
+/// construct one (`mem.heap.page_thread_safe()`,
 /// `gpa.thread_safe_allocator()`); the fields are private, so safe
 /// code cannot forge one from a fixed or arena allocator. The
 /// concrete allocator state must outlive every allocation, as with

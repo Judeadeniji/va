@@ -231,7 +231,6 @@ let canonical_segment name =
           "debug";
           "fmt";
           "fs";
-          "heap";
           "io";
           "math";
           "mem";
@@ -250,13 +249,19 @@ let canonical_segment name =
       | _ :: rest -> after_stdlib rest
       | [] -> None
     in
-    match after_stdlib segments with
-    | Some _ as pkg -> pkg
-    | None -> (
-        match List.rev segments with
-        | _file :: "src" :: pkg :: _ when known pkg -> Some pkg
-        | ("lib.va" | "index.va") :: pkg :: _ when known pkg -> Some pkg
-        | _ -> None)
+    match segments with
+    | pkg :: "src" :: _ :: _ when known pkg ->
+        (* Canonical identity of an implementation module, nested
+           ones included: [mem/src/heap/gpa.va] is [mem]. *)
+        Some pkg
+    | _ -> (
+        match after_stdlib segments with
+        | Some _ as pkg -> pkg
+        | None -> (
+            match List.rev segments with
+            | _file :: "src" :: pkg :: _ when known pkg -> Some pkg
+            | ("lib.va" | "index.va") :: pkg :: _ when known pkg -> Some pkg
+            | _ -> None))
   in
   if String.length name > 0 && name.[0] = '\x00' then
     let identity = String.sub name 1 (String.length name - 1) in
@@ -414,7 +419,6 @@ let qualify_path st names =
                [
                  "builtin";
                  "mem";
-                 "heap";
                  "collections";
                  "string";
                  "fmt";

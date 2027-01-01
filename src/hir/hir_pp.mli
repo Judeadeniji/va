@@ -3,6 +3,10 @@
     for HIR tests; not VA source. Spans are omitted. *)
 
 val ty_to_string : Hir.ty -> string
+
+(** Display form of a canonical named-type path, as diagnostics
+    spell it: [mem.heap.Gpa], not the defining-module identity. *)
+val path : string list -> string
 val mismatch_pair : Hir.ty -> Hir.ty -> string * string
 val expr_to_string : Hir.expr -> string
 val stmt_to_string : Hir.stmt -> string

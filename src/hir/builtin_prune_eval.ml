@@ -159,7 +159,6 @@ let stdlib_package_names =
   [
     "builtin";
     "mem";
-    "heap";
     "collections";
     "string";
     "fmt";

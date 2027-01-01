@@ -1,7 +1,6 @@
 /// sync package: condvar module.
 
 const mem = @import("mem")
-const heap = @import("heap")
 const handle = @import("./handle")
 
 
@@ -16,7 +15,7 @@ pub fn Condvar.init(alloc: mem.ThreadSafeAllocator): Condvar | mem.AllocError {
 }
 
 pub fn Condvar.init_page(): Condvar | mem.AllocError {
-    return Condvar.init(heap.page_thread_safe())
+    return Condvar.init(mem.heap.page_thread_safe())
 }
 
 pub fn Condvar.share(self: Condvar): Condvar {

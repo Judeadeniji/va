@@ -1,7 +1,6 @@
 /// sync package: semaphore module.
 
 const mem = @import("mem")
-const heap = @import("heap")
 const backdrop = @import("backdrop")
 const handle = @import("./handle")
 
@@ -25,7 +24,7 @@ pub fn Semaphore.init(alloc: mem.ThreadSafeAllocator, permits: i64, max: i64): S
 }
 
 pub fn Semaphore.init_page(permits: i64, max: i64): Semaphore | mem.AllocError {
-    return Semaphore.init(heap.page_thread_safe(), permits, max)
+    return Semaphore.init(mem.heap.page_thread_safe(), permits, max)
 }
 
 pub fn Semaphore.share(self: Semaphore): Semaphore {

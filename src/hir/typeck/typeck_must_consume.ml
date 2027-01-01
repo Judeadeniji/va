@@ -422,7 +422,6 @@ let is_annotated_named ctx path =
                "debug";
                "fmt";
                "fs";
-               "heap";
                "io";
                "math";
                "mem";

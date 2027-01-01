@@ -147,7 +147,6 @@ type module_ = {
 let stdlib_packages =
   [
     "mem";
-    "heap";
     "collections";
     "string";
     "fmt";
@@ -229,16 +228,16 @@ let is_package_ty package name = function
       type_name = name && identity_in_package package identity
   | _ -> false
 
-(* Allocator owners: the heap and testing types that own allocator
+(* Allocator owners: the mem.heap and testing types that own allocator
    state. They are move-only and must-consume: transfer moves the
    obligation to finish with [deinit], and the erased
    [mem.Allocator] view, not a copy of the owner, is how other code
    allocates through one. *)
 let is_allocator_owner_ty ty =
-  is_package_ty "heap" "Gpa" ty
-  || is_package_ty "heap" "Fixed" ty
-  || is_package_ty "heap" "Arena" ty
-  || is_package_ty "heap" "DebugAllocator" ty
+  is_package_ty "mem" "Gpa" ty
+  || is_package_ty "mem" "Fixed" ty
+  || is_package_ty "mem" "Arena" ty
+  || is_package_ty "mem" "DebugAllocator" ty
   || is_package_ty "testing" "FailingAllocator" ty
 
 let rec is_must_consume_ty ty =
@@ -322,8 +321,7 @@ let decl_fields decls path = decl_fields_gen ~reexport:false decls path
    WaitOutcome] for a declaration keyed by its defining module).
    Obligation containment needs this or a conditional hand-back
    payload obtained through the package entry is invisible. *)
-let decl_fields_reexport decls path =
-  decl_fields_gen ~reexport:true decls path
+let decl_fields_reexport decls path = decl_fields_gen ~reexport:true decls path
 
 let rec ty_contains decls seen pred ty =
   if pred ty then true

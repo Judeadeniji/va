@@ -147,7 +147,6 @@ let stdlib_names =
   [
     "builtin";
     "mem";
-    "heap";
     "collections";
     "string";
     "fmt";

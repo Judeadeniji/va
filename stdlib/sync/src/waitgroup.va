@@ -1,7 +1,6 @@
 /// sync package: waitgroup module.
 
 const mem = @import("mem")
-const heap = @import("heap")
 const backdrop = @import("backdrop")
 const handle = @import("./handle")
 
@@ -17,7 +16,7 @@ pub fn WaitGroup.init(alloc: mem.ThreadSafeAllocator): WaitGroup | mem.AllocErro
 }
 
 pub fn WaitGroup.init_page(): WaitGroup | mem.AllocError {
-    return WaitGroup.init(heap.page_thread_safe())
+    return WaitGroup.init(mem.heap.page_thread_safe())
 }
 
 pub fn WaitGroup.share(self: WaitGroup): WaitGroup {

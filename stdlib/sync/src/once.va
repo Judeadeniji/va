@@ -1,7 +1,6 @@
 /// sync package: once module.
 
 const mem = @import("mem")
-const heap = @import("heap")
 const backdrop = @import("backdrop")
 const handle = @import("./handle")
 
@@ -17,7 +16,7 @@ pub fn Once.init(alloc: mem.ThreadSafeAllocator): Once | mem.AllocError {
 }
 
 pub fn Once.init_page(): Once | mem.AllocError {
-    return Once.init(heap.page_thread_safe())
+    return Once.init(mem.heap.page_thread_safe())
 }
 
 pub fn Once.share(self: Once): Once {
@@ -155,7 +154,7 @@ pub fn OnceValue(T: type).init(alloc: mem.ThreadSafeAllocator): OnceValue(T) | m
 }
 
 pub fn OnceValue(T: type).init_page(): OnceValue(T) | mem.AllocError {
-    return OnceValue(T).init( heap.page_thread_safe())
+    return OnceValue(T).init( mem.heap.page_thread_safe())
 }
 
 pub fn OnceValue(T: type).share(self: OnceValue(T)): OnceValue(T) {

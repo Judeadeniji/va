@@ -12,7 +12,6 @@ let stdlib_pkgs =
     "debug";
     "fmt";
     "fs";
-    "heap";
     "io";
     "math";
     "mem";
@@ -40,18 +39,26 @@ let pkg_of_identity identity =
       | _ :: rest -> after_stdlib rest
       | [] -> None
     in
-    match after_stdlib segments with
-    | Some _ as pkg -> pkg
-    | None -> (
-        (* An implementation module reached through a standard library
-           directory that is not spelled [stdlib] (for example a
-           [VA_STDLIB_DIR] override): [collections/src/list.va] and
-           [sync/lib.va] still name their package. *)
-        match List.rev segments with
-        | _file :: "src" :: pkg :: _ when List.mem pkg stdlib_pkgs -> Some pkg
-        | ("lib.va" | "index.va") :: pkg :: _ when List.mem pkg stdlib_pkgs ->
-            Some pkg
-        | _ -> None)
+    match segments with
+    | pkg :: "src" :: _ :: _ when List.mem pkg stdlib_pkgs ->
+        (* Canonical identity of an implementation module, nested
+           ones included: [mem/src/heap/gpa.va] is [mem]. *)
+        Some pkg
+    | _ -> (
+        match after_stdlib segments with
+        | Some _ as pkg -> pkg
+        | None -> (
+            (* An implementation module reached through a standard library
+               directory that is not spelled [stdlib] (for example a
+               [VA_STDLIB_DIR] override): [collections/src/list.va] and
+               [sync/lib.va] still name their package. *)
+            match List.rev segments with
+            | _file :: "src" :: pkg :: _ when List.mem pkg stdlib_pkgs ->
+                Some pkg
+            | ("lib.va" | "index.va") :: pkg :: _ when List.mem pkg stdlib_pkgs
+              ->
+                Some pkg
+            | _ -> None))
 
 let template_pkg (t : template) =
   match t.tmodule with
@@ -372,13 +379,16 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
             noun = "child process";
           }
       else if
-        pkg = Some "heap"
+        pkg = Some "mem"
         && List.mem last [ "Gpa"; "Fixed"; "Arena"; "DebugAllocator" ]
         || (pkg = Some "testing" && last = "FailingAllocator")
       then
         bare_handle
           (handle_display st
-             (match pkg with Some p -> p | None -> "heap")
+             (match pkg with
+             | Some "mem" -> "mem.heap"
+             | Some p -> p
+             | None -> "mem.heap")
              last ty)
           "allocator owner"
       else if pkg = Some "backdrop" && last = "CancelSource" then

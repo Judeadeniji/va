@@ -16,12 +16,16 @@ type local_reexport = {
     resolve to the original declaration. *)
 
 type narrowing_fact =
-  string * Hir.ty option * Hir.ty option * Va_base.Span.t * string list
+  string
+  * Hir.ty option
+  * Hir.ty option
+  * Va_base.Span.t
+  * string list
   * string list
 (** (place, then-type, else-type, binding span, then-excluded variants,
     else-excluded variants); [None] type means that side does not narrow.
-    Excluded variants are enum (or bool) cases flow has ruled out on that
-    side, so switch exhaustiveness can skip them. *)
+    Excluded variants are enum (or bool) cases flow has ruled out on that side,
+    so switch exhaustiveness can skip them. *)
 
 type ctx = {
   target : Target.t;
@@ -68,6 +72,10 @@ type ctx = {
   synchronized_types : string list list;
   must_consume_decls : Hir.must_consume_decl list;
   local_reexports : local_reexport list;
+  namespace_aliases : (string * string) list;
+      (** Local [const heap = mem.heap] bindings: name to the canonical module
+          identity the namespace re-export names, so a type written [heap.Gpa]
+          is the defining module's type. *)
   guards : (string * int * Hir.ty) list;
       (** User type guards declared in this module: function name, parameter
           index, narrowed type. #[narrows(param, Type)] *)
@@ -148,6 +156,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     synchronized_types = [];
     must_consume_decls = [];
     local_reexports = [];
+    namespace_aliases = [];
     guards = [];
     guard_aliases = [];
   }

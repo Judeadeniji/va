@@ -40,9 +40,22 @@ let module_member_ty module_name member =
     | pkg :: _ :: _
       when List.mem pkg
              [
-               "backdrop"; "collections"; "debug"; "fmt"; "fs"; "heap"; "io";
-               "math"; "mem"; "os"; "process"; "string"; "sync"; "sys";
-               "testing"; "thread"; "time";
+               "backdrop";
+               "collections";
+               "debug";
+               "fmt";
+               "fs";
+               "io";
+               "math";
+               "mem";
+               "os";
+               "process";
+               "string";
+               "sync";
+               "sys";
+               "testing";
+               "thread";
+               "time";
              ] ->
         pkg
     | _ -> module_name

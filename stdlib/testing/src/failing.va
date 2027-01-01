@@ -1,6 +1,5 @@
 /// testing package: failing module.
 
-const heap = @import("heap")
 
 const mem = @import("mem")
 
@@ -128,7 +127,7 @@ pub fn FailingAllocator.deinit(self: *FailingAllocator): void {
 
 test "failing allocator injects out of memory" {
     var storage: [4096]u8
-    var fx = heap.fixed(storage[0..4096])
+    var fx = mem.heap.fixed(storage[0..4096])
     var state = failing(fx.allocator(), 2)
     const alloc = state.allocator()
     const a = mem.alloc_slice(u8, alloc, 16)

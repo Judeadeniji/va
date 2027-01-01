@@ -1,7 +1,6 @@
 /// sync package: rwlock module.
 
 const mem = @import("mem")
-const heap = @import("heap")
 const backdrop = @import("backdrop")
 const handle = @import("./handle")
 
@@ -27,7 +26,7 @@ pub fn RwLock(T: type).init(alloc: mem.ThreadSafeAllocator, value: T): RwLock(T)
 }
 
 pub fn RwLock(T: type).init_page(value: T): RwLock(T) | mem.AllocError {
-    return RwLock(T).init( heap.page_thread_safe(), value)
+    return RwLock(T).init( mem.heap.page_thread_safe(), value)
 }
 
 pub fn RwLock(T: type).share(self: RwLock(T)): RwLock(T) {

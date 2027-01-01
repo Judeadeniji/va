@@ -1,7 +1,6 @@
 /// sync package: channel module.
 
 const mem = @import("mem")
-const heap = @import("heap")
 const backdrop = @import("backdrop")
 const handle = @import("./handle")
 
@@ -94,7 +93,7 @@ pub fn Channel(T: type).init(alloc: mem.ThreadSafeAllocator, capacity: usize): [
 }
 
 pub fn Channel(T: type).init_page(capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
-    return Channel(T).init( heap.page_thread_safe(), capacity)
+    return Channel(T).init( mem.heap.page_thread_safe(), capacity)
 }
 
 pub fn Sender(T: type).share(self: Sender(T)): Sender(T) {
@@ -366,7 +365,7 @@ pub fn unbounded_channel_init(T: type, alloc: mem.ThreadSafeAllocator): [Sender(
 }
 
 pub fn unbounded_channel_init_page(T: type): [Sender(T), Receiver(T)] | mem.AllocError {
-    return unbounded_Channel(T).init( heap.page_thread_safe())
+    return unbounded_Channel(T).init( mem.heap.page_thread_safe())
 }
 
 pub enum BytesSendError {
@@ -428,7 +427,7 @@ pub fn BytesChannel.init(alloc: mem.ThreadSafeAllocator, capacity: usize, max_me
 }
 
 pub fn BytesChannel.init_page(capacity: usize, max_message: usize): [BytesSender, BytesReceiver] | mem.AllocError {
-    return BytesChannel.init(heap.page_thread_safe(), capacity, max_message)
+    return BytesChannel.init(mem.heap.page_thread_safe(), capacity, max_message)
 }
 
 pub fn BytesSender.share(self: BytesSender): BytesSender {

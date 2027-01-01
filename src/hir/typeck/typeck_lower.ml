@@ -266,6 +266,40 @@ let lower_file checker ~target ~name ?(user_modules = [])
         | _ -> None)
       items
   in
+  (* Local namespace aliases: [const heap = mem.heap] binds a name
+     to a re-exported module, so types written through it
+     ([heap.Gpa]) resolve to the defining module. *)
+  let namespace_aliases_of items imported import_aliases =
+    List.filter_map
+      (fun (item : Ast.item) ->
+        match item.idesc with
+        | Ast.Item_binding
+            {
+              bkind = Ast.Bind_const | Ast.Bind_comptime_const;
+              bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
+              binit = Some init;
+              _;
+            } -> (
+            let rec path_of (e : Ast.expr) =
+              match e.Ast.edesc with
+              | Ast.Expr_name path ->
+                  Some (List.map (fun (i : Ast.ident) -> i.name) path)
+              | Ast.Expr_field (recv, field) ->
+                  Option.map (fun p -> p @ [ field.Ast.name ]) (path_of recv)
+              | _ -> None
+            in
+            match path_of init with
+            | None -> None
+            | Some names ->
+                Option.map
+                  (fun canonical -> (id.name, canonical))
+                  (Typeck_module_meta.resolve_namespace_path_qualified
+                     ~user_modules:imported.Typeck_module_meta.user_modules
+                     ~import_aliases
+                     ~module_ids:imported.Typeck_module_meta.module_ids names))
+        | _ -> None)
+      items
+  in
   let local_layouts =
     List.filter_map
       (fun (item : Ast.item) ->
@@ -291,6 +325,8 @@ let lower_file checker ~target ~name ?(user_modules = [])
         List.sort_uniq compare
           (imported.must_consume_decls @ imported_must_consume);
       local_reexports = local_reexports_of pruned.fitems imported import_aliases;
+      namespace_aliases =
+        namespace_aliases_of pruned.fitems imported import_aliases;
     }
   in
   let comptime_fns = comptime_fns_of pruned.fitems in
@@ -437,6 +473,12 @@ let lower_file checker ~target ~name ?(user_modules = [])
   in
   let imported_template_paths, alias_paths =
     Typeck_module_meta.imported_templates ~user_modules ~import_aliases
+  in
+  let alias_paths =
+    List.map
+      (fun (name, canonical) -> ([ name ], canonical))
+      ctx_base.namespace_aliases
+    @ alias_paths
   in
   let imported_template_paths =
     List.filter_map
@@ -636,6 +678,8 @@ let lower_file checker ~target ~name ?(user_modules = [])
       imported_aliases = imported.imported_aliases;
       import_aliases;
       local_reexports = local_reexports_of pruned.fitems imported import_aliases;
+      namespace_aliases =
+        namespace_aliases_of pruned.fitems imported import_aliases;
       synchronized_types =
         imported.synchronized_types
         @ List.concat_map

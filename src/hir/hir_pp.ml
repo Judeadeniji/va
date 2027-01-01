@@ -63,7 +63,28 @@ let display_segment segment =
         String.sub base 0 (String.length base - 3)
       else demangle base
 
-let path p = String.concat "." (List.map display_segment p)
+(* The allocator types are defined in the [mem] package and reached
+   as [mem.heap.Gpa] and siblings; their canonical identity is
+   [mem] plus the type name, which is not a spelling a user can
+   write, so diagnostics name the namespace. *)
+let heap_type_names =
+  [
+    "Fixed";
+    "Arena";
+    "Gpa";
+    "GpaStats";
+    "DebugAllocator";
+    "DebugConfig";
+    "DebugViolation";
+  ]
+
+let path = function
+  | [ "mem"; name ] when List.mem name heap_type_names -> "mem.heap." ^ name
+  | [ identity; name ]
+    when String.starts_with ~prefix:"mem/src/heap/" identity
+         && List.mem name heap_type_names ->
+      "mem.heap." ^ name
+  | p -> String.concat "." (List.map display_segment p)
 
 let int_width = function
   | I8 -> "i8"

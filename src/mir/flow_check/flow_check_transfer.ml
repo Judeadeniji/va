@@ -358,19 +358,19 @@ type owner_method = {
 
 let owner_methods =
   [
-    ( "heap",
+    ( "mem",
       "Fixed",
       true,
       [ "allocator"; "used"; "remaining"; "owns"; "reset"; "deinit" ] );
-    ( "heap",
+    ( "mem",
       "Arena",
       true,
       [ "allocator"; "reserved"; "reset"; "reset_free"; "deinit" ] );
-    ( "heap",
+    ( "mem",
       "Gpa",
       false,
       [ "allocator"; "thread_safe_allocator"; "stats"; "deinit" ] );
-    ( "heap",
+    ( "mem",
       "DebugAllocator",
       true,
       [

@@ -194,9 +194,10 @@ val is_package_ty : string -> string -> ty -> bool
     reached (direct import, re-export, or alias). *)
 
 val is_allocator_owner_ty : ty -> bool
-(** [heap.Gpa], [heap.Fixed], [heap.Arena], [heap.DebugAllocator], and
-    [testing.FailingAllocator]: move-only allocator owners that must be finished
-    with [deinit] exactly once or transferred. *)
+(** [mem.heap.Gpa], [mem.heap.Fixed], [mem.heap.Arena],
+    [mem.heap.DebugAllocator], and [testing.FailingAllocator]: move-only
+    allocator owners that must be finished with [deinit] exactly once or
+    transferred. *)
 
 val is_must_consume_ty : ty -> bool
 (** [thread.JoinHandle(T)] and [backdrop.CancelSource] (D-CTL-9, D-MEM-9): the

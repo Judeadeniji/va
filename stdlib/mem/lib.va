@@ -44,12 +44,16 @@
 /// memory. Manual contract violations (double free, use after
 /// free, mismatched allocator, length, or alignment, reading
 /// uninitialized memory through an unsafe path, forged views) can
-/// still corrupt memory. `heap.debug` detects some of these
+/// still corrupt memory. `mem.heap.debug` detects some of these
 /// during development; detection is not prevention or proof.
 
 const allocator = @import("./src/allocator")
 const allocation = @import("./src/allocation")
 const slice = @import("./src/slice")
+
+/// The concrete allocators: `mem.heap.fixed`, `mem.heap.arena`,
+/// `mem.heap.page`, `mem.heap.gpa`, and `mem.heap.debug`.
+pub const heap = @import("./src/heap/index")
 
 pub const AllocError = allocator.AllocError
 pub const Allocator = allocator.Allocator

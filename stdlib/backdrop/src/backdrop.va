@@ -145,7 +145,7 @@ pub fn CancelSource.close(self: CancelSource): void {
 
 }
 
-// Test support: this package cannot import `heap` without making
+// Test support: this package cannot import `mem.heap` without making
 // every backdrop user depend on it, so the tests build a minimal
 // bump allocator over a caller buffer through the raw vtable.
 struct TestBump {

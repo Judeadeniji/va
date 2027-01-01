@@ -1,7 +1,6 @@
 /// sync package: mutex module.
 
 const mem = @import("mem")
-const heap = @import("heap")
 const backdrop = @import("backdrop")
 const condvar = @import("./condvar")
 const handle = @import("./handle")
@@ -28,7 +27,7 @@ pub fn Mutex(T: type).init(alloc: mem.ThreadSafeAllocator, value: T): Mutex(T) |
 }
 
 pub fn Mutex(T: type).init_page(value: T): Mutex(T) | mem.AllocError {
-    return Mutex(T).init( heap.page_thread_safe(), value)
+    return Mutex(T).init( mem.heap.page_thread_safe(), value)
 }
 
 pub fn Mutex(T: type).share(self: Mutex(T)): Mutex(T) {

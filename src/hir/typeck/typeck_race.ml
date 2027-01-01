@@ -34,7 +34,7 @@ let is_named ctx path names =
   List.exists (fun n -> suffix n p) names
 
 (* Types exempt by name: internally synchronized, class in the type.
-   [heap.Gpa] is locked; a frame [backdrop.Backdrop] may be read by
+   [mem.heap.Gpa] is locked; a frame [backdrop.Backdrop] may be read by
    scope children only (checked by the caller via [in_scope]). *)
 let atomic_names =
   [
@@ -88,7 +88,7 @@ let is_synchronized ctx path =
 let exempt ctx ~in_scope path =
   is_synchronized ctx path
   || is_named ctx path
-       ([ [ "heap"; "Gpa" ]; [ "mem"; "ThreadSafeAllocator" ] ] @ atomic_names)
+       ([ [ "mem"; "Gpa" ]; [ "mem"; "ThreadSafeAllocator" ] ] @ atomic_names)
   || is_sync_handle_path (canonical ctx path)
   || (in_scope && is_named ctx path [ [ "backdrop"; "Backdrop" ] ])
 
@@ -118,26 +118,26 @@ let handle_names =
 
 let owner_names =
   [
-    [ "heap"; "Gpa" ];
-    [ "heap"; "Fixed" ];
-    [ "heap"; "Arena" ];
-    [ "heap"; "DebugAllocator" ];
+    [ "mem"; "Gpa" ];
+    [ "mem"; "Fixed" ];
+    [ "mem"; "Arena" ];
+    [ "mem"; "DebugAllocator" ];
     [ "testing"; "FailingAllocator" ];
   ]
 
-(* Allocator owners other than [heap.Gpa] keep their state in the
+(* Allocator owners other than [mem.heap.Gpa] keep their state in the
    owner value and are not synchronized: they stay in one thread.
-   [heap.Gpa] may move once, and sharing goes through
+   [mem.heap.Gpa] may move once, and sharing goes through
    [mem.ThreadSafeAllocator] views while one thread keeps the
    owner and its deinit obligation. *)
 let single_thread_owner_names =
-  List.filter (fun name -> name <> [ "heap"; "Gpa" ]) owner_names
+  List.filter (fun name -> name <> [ "mem"; "Gpa" ]) owner_names
 
 let owner_reason path =
-  "it contains a `" ^ String.concat "." path
+  "it contains a `" ^ Hir_pp.path path
   ^ "` allocator owner, which is single-threaded: its state lives in the owner \
      value and allocator views point at that binding. Keep the owner in one \
-     thread and send plain data, or share a `heap.Gpa` through \
+     thread and send plain data, or share a `mem.heap.Gpa` through \
      `gpa.thread_safe_allocator()` views while one thread keeps the owner"
 
 let is_must_consume_named ctx path =
@@ -681,8 +681,7 @@ let rec payload_classify ctx kind ~seen ty : string option =
       then bad "it contains an erased allocator or reader/writer"
       else if
         is_named ctx path
-          ([ [ "heap"; "Gpa" ]; [ "mem"; "ThreadSafeAllocator" ] ]
-          @ atomic_names)
+          ([ [ "mem"; "Gpa" ]; [ "mem"; "ThreadSafeAllocator" ] ] @ atomic_names)
       then
         match kind with
         | Deep_copyable -> bad "it contains an allocator or atomic"

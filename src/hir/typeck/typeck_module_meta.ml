@@ -196,6 +196,49 @@ let resolve_reexport_path_qualified ~user_modules ~import_aliases ~module_ids
           walk canonical rest)
   | _ -> None
 
+(* The canonical module a written path names as a namespace:
+   [mem] through an import alias, [mem.heap] through a module
+   re-export chain. [None] when the path names a declaration or
+   nothing. For local [const heap = mem.heap] bindings. *)
+let resolve_namespace_path_qualified ~user_modules ~import_aliases ~module_ids
+    path =
+  match path with
+  | [] -> None
+  | alias :: rest -> (
+      let canonical_opt =
+        match List.assoc_opt alias import_aliases with
+        | Some literal ->
+            Some
+              (Option.value
+                 (List.assoc_opt literal module_ids)
+                 ~default:literal)
+        | None -> if List.mem_assoc alias user_modules then Some alias else None
+      in
+      match canonical_opt with
+      | None -> None
+      | Some canonical ->
+          let rec walk canonical = function
+            | [] -> Some canonical
+            | member :: more -> (
+                match List.assoc_opt canonical user_modules with
+                | None -> None
+                | Some members -> (
+                    match
+                      List.find_opt
+                        (fun (m : Hir.member) -> m.Hir.mem_name = member)
+                        members
+                    with
+                    | Some
+                        {
+                          Hir.mem_kind =
+                            Hir.Member_binding { breexport = Some target; _ };
+                          _;
+                        } ->
+                        walk target more
+                    | _ -> None))
+          in
+          walk canonical rest)
+
 let path_of_hir_init (e : Hir.expr) =
   let rec go (e : Hir.expr) =
     match e.Hir.edesc with
@@ -398,7 +441,6 @@ let rec qualify_ty module_id type_names ty =
       when List.mem pkg
              [
                "mem";
-               "heap";
                "collections";
                "string";
                "fmt";
@@ -456,7 +498,6 @@ let rec qualify_ty module_id type_names ty =
         when List.mem pkg
                [
                  "mem";
-                 "heap";
                  "collections";
                  "string";
                  "fmt";

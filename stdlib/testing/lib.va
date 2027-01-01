@@ -13,7 +13,7 @@
 ///
 /// The intended use is exhaustive: run the code under test with
 /// `n = 0, 1, 2, ...` until it succeeds, and check that every
-/// failure path cleans up (a `heap.debug` wrapper underneath makes
+/// failure path cleans up (a `mem.heap.debug` wrapper underneath makes
 /// leaks visible). Counters are exposed so a test can assert how
 /// many allocations a path makes.
 

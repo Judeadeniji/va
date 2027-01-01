@@ -34,6 +34,15 @@ val resolve_reexport_path_qualified :
   string list ->
   reexport_target option
 
+val resolve_namespace_path_qualified :
+  user_modules:(string * Hir.member list) list ->
+  import_aliases:(string * string) list ->
+  module_ids:(string * string) list ->
+  string list ->
+  string option
+(** The canonical module a written path names as a namespace, following module
+    re-export chains ([mem.heap]). *)
+
 val path_of_hir_init : Hir.expr -> string list option
 
 val exports_of_items :

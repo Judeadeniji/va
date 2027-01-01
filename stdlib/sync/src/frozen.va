@@ -3,7 +3,6 @@
 const atomics = @import("./atomics")
 
 const mem = @import("mem")
-const heap = @import("heap")
 const handle = @import("./handle")
 
 
@@ -44,7 +43,7 @@ pub fn Frozen(T: type).freeze(alloc: mem.ThreadSafeAllocator, value: T): Frozen(
 }
 
 pub fn Frozen(T: type).freeze_page(value: T): Frozen(T) | handle.FreezeError {
-    return Frozen(T).freeze( heap.page_thread_safe(), value)
+    return Frozen(T).freeze( mem.heap.page_thread_safe(), value)
 }
 
 pub fn Frozen(T: type).share(self: Frozen(T)): Frozen(T) {

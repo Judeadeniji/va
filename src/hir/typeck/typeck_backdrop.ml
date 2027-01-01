@@ -166,7 +166,6 @@ let in_stdlib_instantiation ctx =
           "collections";
           "fmt";
           "fs";
-          "heap";
           "io";
           "math";
           "mem";

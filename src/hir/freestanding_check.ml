@@ -15,7 +15,7 @@ let hosted_members =
     ("fmt", [ "print"; "println"; "eprint"; "eprintln" ]);
     ("io", [ "stdin"; "stdout"; "stderr" ]);
     ("time", [ "now_monotonic"; "now_wall" ]);
-    ("heap", [ "page"; "page_size"; "gpa" ]);
+    ("mem.heap", [ "page"; "page_size"; "gpa" ]);
     ("backdrop", [ "with_deadline"; "with_timeout" ]);
   ]
 
@@ -29,48 +29,55 @@ let import_literal (e : Ast.expr) =
   | _ -> None
 
 let check (file : Ast.file) : Diagnostic.t list =
-  (* alias name -> stdlib package literal, following const aliases. *)
+  (* alias name -> dotted stdlib path, following const aliases:
+     [const mem = @import("mem")] binds [mem], and
+     [const heap = mem.heap] binds [mem.heap], so hosted members
+     are caught under either spelling. *)
   let aliases = ref [] in
-  let rec resolve name =
-    match List.assoc_opt name !aliases with
-    | Some pkg -> Some pkg
-    | None -> None
-  in
+  let resolve name = List.assoc_opt name !aliases in
   let errors = ref [] in
   let report span msg =
     errors := Diagnostic.error ~code:"E0513" ~span msg :: !errors
   in
+  (* The dotted stdlib path an expression names, when it is rooted
+     at an import alias: [mem.heap.page], [heap.page] through a
+     namespace alias, and the parenthesized field form. *)
+  let rec dotted_path (e : Ast.expr) =
+    match e.edesc with
+    | Ast.Expr_name (head :: rest) -> (
+        match resolve head.name with
+        | Some prefix ->
+            Some
+              (String.split_on_char '.' prefix
+              @ List.map (fun id -> id.Ast.name) rest)
+        | None -> None)
+    | Ast.Expr_field (base, member) ->
+        Option.map (fun path -> path @ [ member.name ]) (dotted_path base)
+    | _ -> None
+  in
+  let check_path span path =
+    let rec go prefix = function
+      | [] -> ()
+      | member :: rest -> (
+          let dotted = String.concat "." prefix in
+          match List.assoc_opt dotted hosted_members with
+          | Some members when List.mem member members ->
+              report span
+                (Printf.sprintf
+                   "`%s.%s` needs a hosted runtime, so it cannot be used in a \
+                    freestanding build. Drop `--freestanding`, or move this \
+                    behind your platform layer"
+                   dotted member)
+          | _ -> go (prefix @ [ member ]) rest)
+    in
+    match path with [] -> () | head :: rest -> go [ head ] rest
+  in
   let rec walk_expr (e : Ast.expr) =
     (match e.edesc with
-    | Ast.Expr_name (head :: member :: _) -> (
-        match resolve head.name with
-        | Some pkg -> (
-            match List.assoc_opt pkg hosted_members with
-            | Some members when List.mem member.name members ->
-                report e.espan
-                  (Printf.sprintf
-                     "`%s.%s` needs a hosted runtime, so it cannot be used in \
-                      a freestanding build. Format into a buffer instead (for \
-                      example `fmt.format_i64`), or drop `--freestanding`"
-                     pkg member.name)
-            | _ -> ())
+    | Ast.Expr_name (_ :: _ :: _) | Ast.Expr_field _ -> (
+        match dotted_path e with
+        | Some path -> check_path e.espan path
         | None -> ())
-    | Ast.Expr_field (base, member) -> (
-        match base.edesc with
-        | Ast.Expr_name [ head ] -> (
-            match resolve head.name with
-            | Some pkg -> (
-                match List.assoc_opt pkg hosted_members with
-                | Some members when List.mem member.name members ->
-                    report e.espan
-                      (Printf.sprintf
-                         "`%s.%s` needs a hosted runtime, so it cannot be used \
-                          in a freestanding build. Drop `--freestanding`, or \
-                          move this behind your platform layer"
-                         pkg member.name)
-                | _ -> ())
-            | None -> ())
-        | _ -> ())
     | _ -> ());
     match e.edesc with
     | Ast.Expr_literal _ | Ast.Expr_null | Ast.Expr_name _
@@ -156,12 +163,11 @@ let check (file : Ast.file) : Diagnostic.t list =
                         drop `--freestanding`"
                        literal)
             | Ast.Pat_name name, None -> (
-                match init.edesc with
-                | Ast.Expr_name [ head ] -> (
-                    match resolve head.name with
-                    | Some pkg -> aliases := (name.name, pkg) :: !aliases
-                    | None -> ())
-                | _ -> walk_expr init)
+                match dotted_path init with
+                | Some path ->
+                    check_path init.espan path;
+                    aliases := (name.name, String.concat "." path) :: !aliases
+                | None -> walk_expr init)
             | _ -> walk_expr init)
         | None -> ())
     | Ast.Item_test { test_body; _ } -> walk_block test_body

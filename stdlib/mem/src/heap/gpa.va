@@ -1,0 +1,377 @@
+/// mem package: heap gpa module.
+
+const allocator = @import("../allocator")
+const allocation = @import("../allocation")
+const internal = @import("./internal")
+const page = @import("./page")
+
+
+/// The shared GPA state behind every copy of a `Gpa` handle.
+/// Copies of the handle point at this one state, so they share
+/// the lock and the free lists instead of duplicating them over
+/// the same chunks.
+struct GpaState {
+    lock_word: i32,
+    free_lists: [12][*]u8,
+    empty_chunks: [12]usize,
+    chunks: [*]u8,
+    live_bytes: usize,
+    live_allocations: usize,
+    pages_held: usize,
+    dead: bool
+}
+
+/// A general-purpose allocator owner. The state behind the
+/// handle is shared and locked, so allocator views taken from it
+/// may be used concurrently and across threads through
+/// `thread_safe_allocator()`. The zero value is not an
+/// allocator: taking a view, reading stats, or deiniting a zero
+/// `Gpa` panics with a message naming `mem.heap.gpa()`, in every
+/// build mode.
+pub struct Gpa {
+    state: *GpaState
+}
+
+/// Live counters for a `Gpa`: bytes and allocations currently
+/// handed out, and OS pages held in carved chunks.
+pub struct GpaStats {
+    pub live_bytes: usize,
+    pub live_allocations: usize,
+    pub pages_held: usize
+}
+
+/// A fresh general-purpose allocator. The shared state is one
+/// small allocation from the page.page allocator, retained after
+/// `deinit()` so a copied handle can never dangle into freed
+/// state; `deinit()` returns the carved chunks and reports how
+/// many allocations were still live.
+pub fn gpa(): Gpa {
+    var zero: GpaState
+    const created = allocation.create_init(GpaState, page.page(), zero)
+    assert(!@is_error(created), "mem.heap.gpa could not allocate its shared state")
+    return Gpa { state: created }
+}
+
+fn gpa_state(self: *Gpa): *GpaState {
+    const addr: usize = unsafe { @ptr_cast(self.state) }
+    if addr == 0 {
+        panic("mem.heap.Gpa zero value is not an allocator; create one with mem.heap.gpa()")
+    }
+    return self.state
+}
+
+// Size classes are powers of two from 16 (index 0) to 32 KiB
+// (index 11), so the index is one bit count, not a search loop
+// on every alloc and free.
+fn gpa_class_index_for_len(len: usize): usize {
+    if len <= 16 { return 0 }
+    return 60 - @clz(len - 1)
+}
+
+fn gpa_class_index(class: usize): usize {
+    if class <= 16 { return 0 }
+    const index = @ctz(class) - 4
+    if index >= internal.GPA_CLASSES { return internal.GPA_CLASSES - 1 }
+    return index
+}
+
+fn gpa_page_path(len: usize, align: usize): bool {
+    return len > internal.GPA_MAX_CLASS || align > 16
+}
+
+fn gpa_chunk_pages(): usize {
+    const ps = page.page_size()
+    if ps == 0 { return 16 }
+    return internal.GPA_CHUNK / ps
+}
+
+fn gpa_alloc_locked(self: *GpaState, len: usize, align: usize): [*]u8 | allocator.AllocError {
+    if gpa_page_path(len, align) {
+        const pages = page.page()
+        const raw = unsafe { allocator.allocator_raw_alloc(pages, len, align) }
+        if @is_error(raw) { return raw }
+        self.live_bytes = self.live_bytes + len
+        self.live_allocations = self.live_allocations + 1
+        return raw
+    }
+    const index = gpa_class_index_for_len(len)
+    const class = usize(16) << index
+    if self.free_lists[index] != null {
+        const slot = self.free_lists[index]
+        self.free_lists[index] = internal.ptr_of(internal.load_usize(internal.addr_of(slot)))
+        const chunk = allocator.align_down(internal.addr_of(slot), internal.GPA_CHUNK)
+        const live = internal.load_usize(chunk + 8)
+        if live == 0 { self.empty_chunks[index] = self.empty_chunks[index] - 1 }
+        internal.store_usize(chunk + 8, live + 1)
+        self.live_bytes = self.live_bytes + len
+        self.live_allocations = self.live_allocations + 1
+        return slot
+    }
+    const pages = page.page()
+    const raw = unsafe { allocator.allocator_raw_alloc(pages, internal.GPA_CHUNK, internal.GPA_CHUNK) }
+    if @is_error(raw) { return raw }
+    const base = internal.addr_of(raw)
+    internal.store_usize(base, class)
+    internal.store_usize(base + 8, 1)
+    internal.store_usize(base + 16, internal.addr_of(self.chunks))
+    self.chunks = raw
+    self.pages_held = self.pages_held + gpa_chunk_pages()
+    // Push every slot after the first onto the free list.
+    var offset = internal.GPA_HEADER + class
+    while offset + class <= internal.GPA_CHUNK {
+        const slot = base + offset
+        internal.store_usize(slot, internal.addr_of(self.free_lists[index]))
+        self.free_lists[index] = internal.ptr_of(slot)
+        offset = offset + class
+    }
+    self.live_bytes = self.live_bytes + len
+    self.live_allocations = self.live_allocations + 1
+    return internal.ptr_of(base + internal.GPA_HEADER)
+}
+
+fn gpa_release_chunk(self: *GpaState, chunk: usize, index: usize): void {
+    // Remove this chunk's slots from the class free list.
+    var kept: [*]u8 = internal.ptr_of(0)
+    var slot = self.free_lists[index]
+    while slot != null {
+        const next = internal.ptr_of(internal.load_usize(internal.addr_of(slot)))
+        if allocator.align_down(internal.addr_of(slot), internal.GPA_CHUNK) != chunk {
+            internal.store_usize(internal.addr_of(slot), internal.addr_of(kept))
+            kept = slot
+        }
+        slot = next
+    }
+    self.free_lists[index] = kept
+    // Unlink from the chunk chain.
+    var link = internal.addr_of(self.chunks)
+    var previous: usize = 0
+    while link != 0 {
+        const next = internal.load_usize(link + 16)
+        if link == chunk {
+            if previous == 0 {
+                self.chunks = internal.ptr_of(next)
+            } else {
+                internal.store_usize(previous + 16, next)
+            }
+            break
+        }
+        previous = link
+        link = next
+    }
+    self.pages_held = self.pages_held - gpa_chunk_pages()
+    page.page_free(internal.null_ctx(), internal.ptr_of(chunk), internal.GPA_CHUNK, internal.GPA_CHUNK)
+
+}
+
+fn gpa_free_locked(self: *GpaState, buf: [*]u8, len: usize, align: usize): void {
+    if len == 0 { return }
+    if self.live_bytes >= len { self.live_bytes = self.live_bytes - len } else { self.live_bytes = 0 }
+    if self.live_allocations > 0 { self.live_allocations = self.live_allocations - 1 }
+    if gpa_page_path(len, align) {
+        page.page_free(internal.null_ctx(), buf, len, align)
+        return
+    }
+    const chunk = allocator.align_down(internal.addr_of(buf), internal.GPA_CHUNK)
+    const class = internal.load_usize(chunk)
+    const index = gpa_class_index(class)
+    internal.store_usize(internal.addr_of(buf), internal.addr_of(self.free_lists[index]))
+    self.free_lists[index] = buf
+    const live = internal.load_usize(chunk + 8)
+    if live <= 1 {
+        internal.store_usize(chunk + 8, 0)
+        self.empty_chunks[index] = self.empty_chunks[index] + 1
+        if self.empty_chunks[index] > 1 {
+            self.empty_chunks[index] = self.empty_chunks[index] - 1
+            gpa_release_chunk(self, chunk, index)
+        }
+    } else {
+        internal.store_usize(chunk + 8, live - 1)
+    }
+
+}
+
+fn gpa_resize_locked(self: *GpaState, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if gpa_page_path(old, align) {
+        if !gpa_page_path(new, align) { return false }
+        if !page.page_resize(internal.null_ctx(), buf, old, new, align) { return false }
+    } else {
+        if new > internal.GPA_MAX_CLASS { return false }
+        const chunk = allocator.align_down(internal.addr_of(buf), internal.GPA_CHUNK)
+        const class = internal.load_usize(chunk)
+        if new > class { return false }
+    }
+    if new >= old {
+        self.live_bytes = self.live_bytes + (new - old)
+    } else {
+        self.live_bytes = self.live_bytes - (old - new)
+    }
+    return true
+}
+
+fn gpa_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | allocator.AllocError {
+    if !allocator.is_power_of_two(align) { return allocator.AllocError.InvalidAlignment }
+    if len == 0 {
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    var state: *GpaState = unsafe { @ptr_cast(ctx) }
+    internal.lock_word(&state.lock_word)
+    if state.dead {
+        internal.unlock_word(&state.lock_word)
+        return allocator.AllocError.OutOfMemory
+    }
+    const result = gpa_alloc_locked(state, len, align)
+    internal.unlock_word(&state.lock_word)
+    return result
+}
+
+fn gpa_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if !allocator.is_power_of_two(align) { return false }
+    if old == 0 { return new == 0 }
+    var state: *GpaState = unsafe { @ptr_cast(ctx) }
+    internal.lock_word(&state.lock_word)
+    if state.dead {
+        internal.unlock_word(&state.lock_word)
+        return false
+    }
+    const result = gpa_resize_locked(state, buf, old, new, align)
+    internal.unlock_word(&state.lock_word)
+    return result
+}
+
+fn gpa_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    if !allocator.is_power_of_two(align) { return null }
+    var state: *GpaState = unsafe { @ptr_cast(ctx) }
+    if new == 0 {
+        if old > 0 { gpa_free(ctx, buf, old, align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    internal.lock_word(&state.lock_word)
+    if state.dead {
+        internal.unlock_word(&state.lock_word)
+        return null
+    }
+    if old > 0 && gpa_resize_locked(state, buf, old, new, align) {
+        internal.unlock_word(&state.lock_word)
+        return buf
+    }
+    const fresh = gpa_alloc_locked(state, new, align)
+    if @is_error(fresh) {
+        internal.unlock_word(&state.lock_word)
+        return null
+    }
+    if old > 0 {
+        var keep = old
+    if new < old { keep = new }
+        internal.copy_bytes(fresh, buf, keep)
+        gpa_free_locked(state, buf, old, align)
+    }
+    internal.unlock_word(&state.lock_word)
+    return fresh
+}
+
+fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
+    if len == 0 { return }
+    var state: *GpaState = unsafe { @ptr_cast(ctx) }
+    internal.lock_word(&state.lock_word)
+    if !state.dead { gpa_free_locked(state, buf, len, align) }
+    internal.unlock_word(&state.lock_word)
+
+}
+
+/// The `mem.Allocator` view of this GPA. The view borrows the
+/// owner: the owner must stay alive and not be deinited for as
+/// long as the view, any copy of it, or any allocation made
+/// through it may still be used. Allocation through the view is
+/// thread-safe, and allocations may be freed on a different
+/// thread than they were made on; sharing the view itself across
+/// threads goes through `thread_safe_allocator()`, because the
+/// plain view type does not carry the thread-safety class. Resize succeeds when
+/// the new size fits the same size class (or the page.page mapping);
+/// remap moves otherwise, and `null` leaves the original valid.
+pub fn Gpa.allocator(self: *Gpa): allocator.Allocator {
+    const ctx: *u8 = unsafe { @ptr_cast(gpa_state(self)) }
+    return unsafe { allocator.allocator_from_raw(ctx, gpa_alloc, gpa_resize, gpa_remap, gpa_free) }
+}
+
+/// This GPA as a `mem.ThreadSafeAllocator`. The GPA state must
+/// outlive every allocation made through it.
+pub fn Gpa.thread_safe_allocator(self: *Gpa): allocator.ThreadSafeAllocator {
+    return unsafe { allocator.thread_safe_allocator_unchecked(self.allocator()) }
+}
+
+/// Current live bytes, live allocations, and OS pages held.
+pub fn Gpa.stats(self: *Gpa): GpaStats {
+    var state = gpa_state(self)
+    internal.lock_word(&state.lock_word)
+    const stats = GpaStats { live_bytes: state.live_bytes, live_allocations: state.live_allocations, pages_held: state.pages_held }
+    internal.unlock_word(&state.lock_word)
+    return stats
+}
+
+/// Return every carved chunk to the operating system and report
+/// how many allocations were still live. Live size-class
+/// allocations are invalidated; live page.page-path allocations (above
+/// 32 KiB or over-aligned) are not tracked by chunk and remain the
+/// caller's to free before deinit. The shared state itself is
+/// retained and marked dead, so allocator values made earlier
+/// fail definedly (allocation reports out of memory, free is a
+/// no-op) instead of dangling. That defined failure is a safety
+/// net, not a license: deinit still asserts no view or live
+/// allocation will be used afterwards. The owner binding is dead
+/// afterwards.
+pub fn Gpa.deinit(self: *Gpa): usize {
+    var state = gpa_state(self)
+    internal.lock_word(&state.lock_word)
+    if state.dead {
+        internal.unlock_word(&state.lock_word)
+        return usize(0)
+    }
+    state.dead = true
+    const leaked = state.live_allocations
+    var chunk = state.chunks
+    while chunk != null {
+        const next = internal.ptr_of(internal.load_usize(internal.addr_of(chunk) + 16))
+        page.page_free(internal.null_ctx(), chunk, internal.GPA_CHUNK, internal.GPA_CHUNK)
+        chunk = next
+    }
+    var index: usize = 0
+    while index < internal.GPA_CLASSES {
+        state.free_lists[index] = internal.ptr_of(0)
+        state.empty_chunks[index] = 0
+        index = index + 1
+    }
+    state.chunks = internal.ptr_of(0)
+    state.live_bytes = 0
+    state.live_allocations = 0
+    state.pages_held = 0
+    internal.unlock_word(&state.lock_word)
+    return leaked
+}
+
+// ---------------------------------------------------------------------
+// Debug allocator
+//
+// A wrapper that records every live allocation and checks the
+// allocator contract on the way back in. It detects double free,
+// foreign free, length and alignment mismatch, resize/remap of a
+// freed or foreign block, and canary corruption, and reports
+// leaks at deinit. A detected violation is counted, remembered in
+// `last_violation()`, and the offending operation is refused
+// or completed with the recorded values, so the backing allocator
+// is not corrupted by the mistake being reported. Poison fills
+// fresh allocations with 0xCD (before the safe helpers zero them,
+// catching reliance on uninitialized reads through unsafe paths)
+// and freed allocations with 0xAA. Canaries guard both ends.
+//
+// This is detection, not prevention, and not proof: use after
+// free through a stale slice is only caught when the poisoned
+// bytes are noticed, and a clean run proves nothing about other
+// inputs. Records are retained until deinit so double frees stay
+// detectable; long-running debug builds pay memory for that. A
+// hash index from pointer to its latest record keeps lookup
+// constant-time instead of scanning every retained record on
+// each free, resize, and remap.
+// ---------------------------------------------------------------------
+
