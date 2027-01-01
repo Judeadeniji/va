@@ -51,6 +51,15 @@ error[E0202]: unknown import "nosuchpkg" from casc.va: no such file, manifest de
   |                     ^^^^^^^^^^^
 ```
 
+One unknown import names its fix directly: `@import("heap")` (and the
+path guess `@import("mem/heap")`) reports that there is no standard
+library package `heap` and that the allocators live under `mem`, so
+import `mem` and write `mem.heap.gpa()`, `mem.heap.fixed(buf)`, and
+so on. The flat guesses `mem.gpa()` and `mem.Gpa` get the same
+pointer to `mem.heap`. A user package or dependency of your own named
+`heap` is fine: the name is free, and only an unresolved `heap`
+import gets this diagnostic.
+
 Notice what did not happen: the code that used the missing module did not
 produce a second, cascading error. First error first, no cascades, is a
 design rule. When the compiler reports several errors, they are independent

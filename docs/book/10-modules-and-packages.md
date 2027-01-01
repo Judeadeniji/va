@@ -28,9 +28,9 @@ Imports are resolved at compile time, so the binding is a compile-time
 constant like any other `const`.
 
 Standard library packages use short top-level paths. It is
-`@import("fmt")`, `@import("collections")`, `@import("thread")`. Fifteen
-packages exist, all toured in chapter 11. Eleven can be imported in a
-freestanding build (`mem`, `heap`, `collections`, `sync`, `backdrop`,
+`@import("fmt")`, `@import("collections")`, `@import("thread")`. Fourteen
+packages exist, all toured in chapter 11. Ten can be imported in a
+freestanding build (`mem`, `collections`, `sync`, `backdrop`,
 `io`, `fmt`, `math`, `time`, `string`, and `testing`), although some
 operations inside them, such as the page allocator and the clocks, are
 hosted. Four are hosted only and are rejected in a freestanding build:
@@ -699,8 +699,8 @@ becomes an error.
   too, including through re-exports: `helper.max(i32, ...)`,
   `helper.List(i32)`, and methods, ordinary and generic, with dot
   syntax (Chapters 6 and 9).
-- All fifteen standard library packages import by short name with no
-  `std.` prefix: eleven import in freestanding builds, and `fs`, `os`,
+- All fourteen standard library packages import by short name with no
+  `std.` prefix: ten import in freestanding builds, and `fs`, `os`,
   `process`, and `thread` are hosted only (chapter 11).
 - `va new` and `va init` create packages: `va.toml`, entry beside it,
   code in `src/`. The manifest carries name, version, edition,

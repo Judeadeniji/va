@@ -130,12 +130,12 @@ error[E0510]: `data` points into the current function call and cannot escape via
 Putting a frame slice inside a heap container does not launder it. The container becomes frame-bound the moment the slice goes in, so returning the container is rejected, while using it inside the call is fine:
 
 ```va-fragment
-const heap = @import("heap")
+const mem = @import("mem")
 const collections = @import("collections")
 
 fn leak(): collections.List([]i32) | error {
     var data = [1, 2, 3]
-    var xs = collections.List([]i32).init(heap.page())
+    var xs = collections.List([]i32).init(mem.heap.page())
     xs.push(data[0..3])?
     return xs
 }
@@ -164,20 +164,20 @@ backing allocator dispatches through `mem.allocator_raw_alloc`,
 `mem.allocator_raw_resize`, `mem.allocator_raw_remap`, and
 `mem.allocator_raw_free`, also inside `unsafe`. Safe code uses the `mem`
 package helpers,
-which initialize what they return, and the `heap` package provides the
-allocators themselves: `heap.fixed(buf)` bumps through a caller-provided
+which initialize what they return, and the `mem.heap` namespace provides the
+allocators themselves: `mem.heap.fixed(buf)` bumps through a caller-provided
 buffer and rewinds it whole with `unsafe { fixed.reset() }`,
-`heap.arena(backing, capacity)` bumps through growing chunks from
+`mem.heap.arena(backing, capacity)` bumps through growing chunks from
 another allocator and returns `Arena | mem.AllocError`, because
-taking the first chunk can fail, `heap.page()` asks the operating
-system for whole pages, `heap.gpa()` is the thread-safe
-general-purpose allocator over those pages, and `heap.debug(backing)`
+taking the first chunk can fail, `mem.heap.page()` asks the operating
+system for whole pages, `mem.heap.gpa()` is the thread-safe
+general-purpose allocator over those pages, and `mem.heap.debug(backing)`
 wraps an allocator and detects contract violations during
 development. Owner state is private and reached through receiver
 methods: `fixed.allocator()`, `arena.allocator()`, `gpa.allocator()`,
 and `debug.allocator()` hand out the `mem.Allocator` value. Where an
 allocator must be shared across threads, the type says so:
-`heap.page_thread_safe()` and `gpa.thread_safe_allocator()` produce a
+`mem.heap.page_thread_safe()` and `gpa.thread_safe_allocator()` produce a
 `mem.ThreadSafeAllocator`, whose fields are private so a
 single-threaded allocator cannot be dressed up as one in safe code,
 and `.allocator()` on it gives the plain `mem.Allocator` view. There is still no global heap: every
@@ -195,11 +195,10 @@ through a fixed buffer:
 
 ```va
 const mem = @import("mem")
-const heap = @import("heap")
 
 fn main(): i32 {
     var storage: [4096]u8
-    var fixed = heap.fixed(storage[0..4096])
+    var fixed = mem.heap.fixed(storage[0..4096])
     defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
     var xs = mem.alloc_slice(i32, alloc, 4)
@@ -270,8 +269,8 @@ This program exits with code 42. The rules that matter:
   original slice is still valid and still yours. Grown elements are
   zeroed, or filled with the value in the `_init` forms. `grow_slice`
   returns an error union instead of an optional and falls back to
-  allocate, copy, and free when in-place growth fails. On `heap.fixed`
-  and `heap.arena`, resize and remap only work on the most recent
+  allocate, copy, and free when in-place growth fails. On `mem.heap.fixed`
+  and `mem.heap.arena`, resize and remap only work on the most recent
   allocation; anything older reports failure and stays valid.
 - Empty allocations are dangling, never null: `mem.alloc_slice(T, alloc, 0)`
   succeeds with a zero-length slice whose pointer is aligned but points
@@ -288,14 +287,14 @@ This program exits with code 42. The rules that matter:
   individual frees do nothing and `unsafe { fixed.reset() }` or
   `unsafe { arena.reset() }` is the real reclamation, invalidating
   everything allocated so far at once.
-- Allocator owners move, views borrow. `heap.Gpa`, `heap.Fixed`,
-  `heap.Arena`, `heap.DebugAllocator`, and
+- Allocator owners move, views borrow. `mem.heap.Gpa`, `mem.heap.Fixed`,
+  `mem.heap.Arena`, `mem.heap.DebugAllocator`, and
   `testing.FailingAllocator` are owners: assigning one to another
   binding, passing it by value, returning it, or storing it in a
   struct field transfers the obligation to finish it, and the old
   binding cannot be used again. There is no owner copy. The erased
   `mem.Allocator` view from `owner.allocator()` is the copyable
-  part: pass views to code that only allocates, pass `*heap.Arena`
+  part: pass views to code that only allocates, pass `*mem.heap.Arena`
   (or the other owner pointer types) to code that must operate on
   the owner itself, and pass the owner by value only when the
   callee takes over finishing it. `unsafe { owner.deinit() }`
@@ -314,7 +313,7 @@ This program exits with code 42. The rules that matter:
   the arena cannot move to another binding, into a struct, into a
   closure, or back to the caller; finish it where it stands, or
   move it before taking the view (error E0519 names both fixes).
-  `heap.Gpa` state lives behind a shared locked handle, so a Gpa
+  `mem.heap.Gpa` state lives behind a shared locked handle, so a Gpa
   may move after a view is taken and the view keeps working.
   Sharing a Gpa across threads goes through
   `gpa.thread_safe_allocator()` views while one thread keeps the
@@ -336,15 +335,15 @@ This program exits with code 42. The rules that matter:
   behavior, and the blame site is this reset or deinit. Tear down
   in reverse order: containers first, then the owner they
   allocated through.
-- A zero owner is not an owner. `var arena: heap.Arena` with no
+- A zero owner is not an owner. `var arena: mem.heap.Arena` with no
   constructor carries no obligation: forgetting it, deiniting it,
   or overwriting it with a constructed owner are all defined,
   and allocating through its view reports out of memory. The
   same holds for zero `Fixed`, `DebugAllocator`, and
-  `FailingAllocator`. A zero `heap.Gpa` is different because its
+  `FailingAllocator`. A zero `mem.heap.Gpa` is different because its
   state handle is null: using its view, stats, or deinit panics
-  with a message naming `heap.gpa()`, in every build mode.
-  `heap.fixed(buf)` has a caller-alias contract: you keep a
+  with a message naming `mem.heap.gpa()`, in every build mode.
+  `mem.heap.fixed(buf)` has a caller-alias contract: you keep a
   mutable alias of `buf`, the buffer must outlive the owner, its
   views, and its allocations, and writing through your alias
   while allocations are live writes into those allocations.
@@ -622,7 +621,7 @@ const value = unsafe { *p }
 
 A codebase can be audited by grepping for `unsafe`, and each hit should answer one question in its comment: why is this sound? If the answer needs a paragraph, the block is probably too big or the design is hiding a slice, an optional, or a parameter that would make it safe. The intrinsics that bypass individual checks, such as unchecked indexing, are listed in [Appendix B: Intrinsics](appendix-b-intrinsics.md) and carry the same comment obligation.
 
-Here is the exact guarantee. Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. Safe VA code can still double free and use freed memory: resetting a fixed buffer or arena inside `unsafe` while a list still views its storage, then reading through that view in ordinary code, is use-after-free. The language's answer is structure (explicit allocators, arenas that free in bulk, teardown in reverse declaration order) rather than proof. The `heap.debug` allocator detects some of these mistakes during development (double free, foreign free, mismatched length or alignment, canary corruption, leaks), and detection is not prevention. Frame memory, by contrast, is fully checked today, which is one more reason to prefer it.
+Here is the exact guarantee. Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. Safe VA code can still double free and use freed memory: resetting a fixed buffer or arena inside `unsafe` while a list still views its storage, then reading through that view in ordinary code, is use-after-free. The language's answer is structure (explicit allocators, arenas that free in bulk, teardown in reverse declaration order) rather than proof. The `mem.heap.debug` allocator detects some of these mistakes during development (double free, foreign free, mismatched length or alignment, canary corruption, leaks), and detection is not prevention. Frame memory, by contrast, is fully checked today, which is one more reason to prefer it.
 
 ## Declaring a must-consume type
 
@@ -661,7 +660,7 @@ Only the listed finishers discharge the obligation. An unlisted method defined w
 - **Reaching for a global to avoid a parameter.** The `unsafe` tax on every access is the language telling you the dependency belongs in the signature.
 - **Wrapping an `unsafe` block around a whole function.** It permits nothing extra beyond the listed operations, and it destroys the audit value. Shrink it to the dereference or the global access.
 - **Assuming `unsafe` disables checks.** Overflow, bounds, and escape analysis all still apply. If you want wrapping arithmetic, write `+%`; if you want unchecked indexing, use the named intrinsic and comment why.
-- **Sharing a single-threaded allocator across threads.** `heap.fixed` and `heap.arena` have no locking; sharing one across threads without synchronization of your own is a data race. `heap.page` and `heap.gpa` are the thread-safe pair, and `mem.ThreadSafeAllocator` is how that class is carried in a type.
+- **Sharing a single-threaded allocator across threads.** `mem.heap.fixed` and `mem.heap.arena` have no locking; sharing one across threads without synchronization of your own is a data race. `mem.heap.page` and `mem.heap.gpa` are the thread-safe pair, and `mem.ThreadSafeAllocator` is how that class is carried in a type.
 - **Using the old slice after a successful resize or remap.** The returned slice replaces it; the old value may point at moved or released memory. After a failed resize or remap, the original is still valid.
 - **Copying between different lengths.** `mem.copy` panics on unequal lengths in every mode. Slice the longer side down first.
 - **Zeroing a type whose zero bytes are not a value.** Pointers, function values, and enums with no zero variant are rejected at compile time. Use an `_init` form with an explicit value.
@@ -671,7 +670,7 @@ Only the listed finishers discharge the obligation. An unlisted method defined w
 - Memory is explicit: no garbage collector, no hidden allocator, no reference counting. Locals live in a per-call frame region that is reclaimed whole on return.
 - Arrays and structs copy by value. Slices `[]T` and strings `str` are pointer-plus-length views that alias their backing memory.
 - Passing views downward into a call is always fine. Letting a view of frame memory escape, by return, by store, or inside a closure, is a compile error (E0510). The fixes are returning a copy, writing into caller-provided memory, or allocating.
-- Allocators are explicit `mem.Allocator` values passed by value, with private vtable fields; raw construction and dispatch require `unsafe`, and safe code uses the initializing `mem` helpers. Allocator owner state (`Fixed`, `Arena`, `Gpa`, `DebugAllocator`, `FailingAllocator`) is private too, reached through receiver methods; plain data such as `heap.GpaStats` and `heap.DebugConfig` keeps public fields. Allocation failure is `mem.AllocError`, an error value. `heap` provides fixed, growing arena, page, general-purpose, and debug allocators, and the collections in chapter 11 grow through whichever one you pass. Container growth quarantines the replaced buffer until `unsafe { xs.deinit() }`, so an older view stays valid with stale contents; invalidation itself always requires `unsafe`.
+- Allocators are explicit `mem.Allocator` values passed by value, with private vtable fields; raw construction and dispatch require `unsafe`, and safe code uses the initializing `mem` helpers. Allocator owner state (`Fixed`, `Arena`, `Gpa`, `DebugAllocator`, `FailingAllocator`) is private too, reached through receiver methods; plain data such as `mem.heap.GpaStats` and `mem.heap.DebugConfig` keeps public fields. Allocation failure is `mem.AllocError`, an error value. `mem.heap` provides fixed, growing arena, page, general-purpose, and debug allocators, and the collections in chapter 11 grow through whichever one you pass. Container growth quarantines the replaced buffer until `unsafe { xs.deinit() }`, so an older view stays valid with stale contents; invalidation itself always requires `unsafe`.
 - `resize_slice` and `remap_slice` return `?[]T`: after success the old slice is dead, after failure the original is still valid. Empty allocations are dangling, never null. Overflow is `OutOfMemory`. `mem.copy` needs equal lengths and panics otherwise in every mode.
 - Closures capture copies and are passed downward. `fn[alloc]` is the intended escaping form and is not yet implemented.
 - `&x` is safe; `*p` needs `unsafe`. `*T` cannot be offset and is never null in safe code; absence is `?*T`.

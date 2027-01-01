@@ -396,8 +396,8 @@ const helper = @import("./helper")  // sibling file, relative path
 `const` at file scope. There is no `import` keyword and no `std.` prefix.
 Only `pub` items are visible across modules, and nothing is imported
 implicitly: every package a file names needs its own `@import` in that
-file. The fifteen standard library packages that exist today are `mem`,
-`heap`, `collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`, `math`,
+file. The fourteen standard library packages that exist today are `mem`,
+`collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`, `math`,
 `os`, `process`, `string`, `testing`, `thread`, and `time`, each a real
 package with its own `va.toml` and `lib.va` entry (chapters 11 and 12).
 There is no `net` or `debug` package. A package declares `entry` (the

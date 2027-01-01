@@ -819,7 +819,7 @@ not advisory: importing a hosted package (`os`, `fs`, `thread`,
 `process`) in a freestanding build is error E0513 naming the import,
 and so is using a hosted member of an otherwise freestanding package,
 such as `fmt.println` (stdio), `io.stdout`, `time.now_wall` (the
-host clock), or `heap.page`. Formatting into a buffer with
+host clock), or `mem.heap.page`. Formatting into a buffer with
 `fmt.format_i64` is fine; printing it is not. The hosted runtime
 helpers are omitted from the binary, and `main`'s return value exits
 through the architecture's exit syscall where one is known, so a

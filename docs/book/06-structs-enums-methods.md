@@ -180,7 +180,7 @@ An alias names the same type, so it shares the method set by identity. If `Bytes
 
 ### Associated definitions, owners, and visibility
 
-A definition without `self` is an associated definition, reached through the type: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. Calling an associated definition on a value, or a receiver method on the type, is an error naming the other form. Plain module constructors stay ordinary functions where the module name already says it, such as `heap.arena(backing, capacity)` and `heap.gpa()`.
+A definition without `self` is an associated definition, reached through the type: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. Calling an associated definition on a value, or a receiver method on the type, is an error naming the other form. Plain module constructors stay ordinary functions where the module name already says it, such as `mem.heap.arena(backing, capacity)` and `mem.heap.gpa()`.
 
 Methods may be defined on structs, enums, primitives, and generic owners. Records keep plain-function sugar: a free function whose first parameter is a record value can be called with dot syntax, but there is no owner head for a record. Union owners are not supported yet: narrow the union first, then call the method on the payload. A method cannot be `extern`, cannot be variadic, and cannot return a type from a receiver method: make that an associated definition or a plain type function. Assigning to `self` is an error: mutate through it, `self.n = 0`, or bind a local copy.
 

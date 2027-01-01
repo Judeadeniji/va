@@ -242,9 +242,9 @@ apart from companion files the prose names.
   keyword. Standard library packages use short paths (`"fmt"`, `"io"`,
   `"thread"`, `"backdrop"`); there is no `std.` prefix. Local files import
   by relative path: `@import("./helper")`. Only `pub` items cross modules.
-- The standard library is fifteen real packages of VA source, each
+- The standard library is fourteen real packages of VA source, each
   with its own `va.toml` and `lib.va` entry under `stdlib/`: `mem`,
-  `heap`, `collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`,
+  `collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`,
   `math`, `os`, `process`, `string`, `testing`, `thread`, and `time`.
   There is no `net` or `debug` package, and `testing` is only the
   failing allocator. Chapter 11 is the tour, chapter 12 the
@@ -252,7 +252,7 @@ apart from companion files the prose names.
   library: use the method surface (`len()`, `view()`, `written()`,
   `share()`, `deinit()`) and never construct a library type by naming
   its fields or read storage behind a method's back. Patterns that work:
-  `var fixed = heap.fixed(storage[0..N])`, `var alloc =
+  `var fixed = mem.heap.fixed(storage[0..N])`, `var alloc =
   fixed.allocator()`, `var xs: collections.List(i32) =
   collections.List(i32).init(alloc)`, `xs.push(v)?`, `unsafe { xs.deinit() }`;
   `collections.List(T).on_buf(buf)` and
@@ -265,9 +265,9 @@ apart from companion files the prose names.
   (`collections.List(i32)`, `collections.Map(str, i32)`). Unannotated,
   method calls do not resolve in the current compiler. Annotate
   `collections.Bytes.init(alloc)` results as `collections.List(u8)`.
-- Allocators: `heap.fixed` over your buffer, `heap.arena` growing over a
-  backing allocator, `heap.page()` for OS pages, `heap.gpa()` the locked
-  thread-safe general-purpose allocator, `heap.debug(backing)` for
+- Allocators: `mem.heap.fixed` over your buffer, `mem.heap.arena` growing over a
+  backing allocator, `mem.heap.page()` for OS pages, `mem.heap.gpa()` the locked
+  thread-safe general-purpose allocator, `mem.heap.debug(backing)` for
   contract detection, and `testing.failing(backing, n)` for OOM
   injection. No global allocator. Owners (`Gpa`, `Fixed`, `Arena`,
   `DebugAllocator`, `FailingAllocator`) are move-only and must be
@@ -278,10 +278,10 @@ apart from companion files the prose names.
   `defer unsafe { owner.deinit() }` and the errdefer form finish
   the owner's current state at that exit. Zero owners carry no
   obligation and report out of memory, except zero `Gpa`, which
-  panics naming `heap.gpa()`. `fixed`/`arena`/`debug`/`failing`
+  panics naming `mem.heap.gpa()`. `fixed`/`arena`/`debug`/`failing`
   owners are single-threaded and do not cross threads; share a
   `gpa` through `thread_safe_allocator()` views while one thread
-  keeps the owner. `heap.fixed` and the collections `on_buf`
+  keeps the owner. `mem.heap.fixed` and the collections `on_buf`
   constructors keep a caller alias of the buffer, which must
   outlive the owner or container and its views. Freestanding builds
   reject `page`/`page_size`/`gpa`. Allocation failure is `mem.AllocError`. Use the typed `mem`

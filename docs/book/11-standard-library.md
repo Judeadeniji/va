@@ -6,13 +6,13 @@ and so on. There is no `std.` prefix and no prelude. If a program uses a
 package, the import line at the top says so, which is the same honesty rule
 the rest of the language follows: dependencies are visible in the source.
 
-Fifteen packages exist today, each one a real package with its own
+Fourteen packages exist today, each one a real package with its own
 `va.toml` manifest and `lib.va` entry beside it, implementation
 modules in `src/`, importing its siblings as
-path dependencies (Chapter 10). Eleven can be imported in a
-freestanding build: `mem`, `heap`, `collections`, `sync`, `backdrop`,
+path dependencies (Chapter 10). Ten can be imported in a
+freestanding build: `mem`, `collections`, `sync`, `backdrop`,
 `io`, `fmt`, `math`, `time`, `string`, and `testing`. Some operations
-inside those eleven are still hosted, such as the page allocator, the
+inside those ten are still hosted, such as the page allocator, the
 clocks, and parking a thread on a lock. Four packages are hosted only
 and are rejected in a freestanding build: `fs`, `os`, `process`, and
 `thread`. None of them links against libc or libm by default,
@@ -25,8 +25,7 @@ error value in the signature.
 
 | Package | What it provides |
 | --- | --- |
-| `mem` | The `Allocator` interface, allocation helpers, slice copy/fill/compare |
-| `heap` | Allocators: fixed, growing arena, page, GPA, debug |
+| `mem` | The `Allocator` interface, allocation helpers, slice copy/fill/compare, and the `mem.heap` allocators: fixed, growing arena, page, GPA, debug |
 | `testing` | Failing allocator for out-of-memory tests, with allocation counters |
 | `collections` | `List(T)` and `Map(K, V)` type functions, plus `String` and the `Bytes` alias |
 | `io` | `Reader` and `Writer` interfaces, in-memory adapters, stream helpers |
@@ -49,7 +48,7 @@ near the end, so the table above is the complete list either way.
 Packages that do not exist yet are listed at the end of this chapter,
 so you do not go looking for them.
 
-## Allocators: `mem` and `heap`
+## Allocators: `mem` and `mem.heap`
 
 Chapter 8 introduced the allocator idea: a function that allocates takes a
 `mem.Allocator` parameter, so allocation is visible in the signature and
@@ -65,10 +64,10 @@ which initialize: `mem.alloc_bytes` zeroes what it returns, and the typed
 helpers (`alloc_slice`, `create`, `dupe`, `grow_slice`, `resize_slice`,
 `remap_slice`, `free_slice`, `destroy`) manage element types for you.
 
-The `heap` package provides five allocators. There is still no global
+The `mem.heap` namespace provides five allocators, reached through the one `mem` import: there is no separate `heap` package to import, and no flat `mem.gpa()` spelling. There is still no global
 heap to fall back on: each one is a value you create and keep alive.
 
-- `heap.fixed(buf)` returns a `Fixed` owner that bumps through a
+- `mem.heap.fixed(buf)` returns a `Fixed` owner that bumps through a
   caller-provided byte buffer. Individual frees do nothing; `reset()`
   rewinds the whole buffer at once, invalidating everything allocated from
   it, and `deinit()` finishes the owner without freeing the buffer.
@@ -77,7 +76,7 @@ heap to fall back on: each one is a value you create and keep alive.
   allocations, and writing through your alias while allocations are
   live writes into those allocations. After deinit the buffer may
   be reused.
-- `heap.arena(backing, capacity)` bumps through chunks from another
+- `mem.heap.arena(backing, capacity)` bumps through chunks from another
   allocator, growing by adding chunks (doubling up to 1 MiB) when one
   fills, so `capacity` is a starting size, not a limit.
   `reset()` rewinds and keeps the chunks for reuse and
@@ -85,13 +84,13 @@ heap to fall back on: each one is a value you create and keep alive.
   `deinit()` consumes the owner and returns every chunk to the
   backing allocator.
   `reserved()` reports bytes held.
-- `heap.page()` asks the operating system for whole pages, one mapping
+- `mem.heap.page()` asks the operating system for whole pages, one mapping
   per allocation, rounded up to a page multiple. It is stateless and
   thread-safe, and alignment above the page size works: the mapping base
   is stored in a header before the block, never recomputed from the
-  length and alignment you pass back. `heap.page_size()` reports the OS
+  length and alignment you pass back. `mem.heap.page_size()` reports the OS
   page size. Hosted only; a freestanding build rejects it.
-- `heap.gpa()` is the general-purpose allocator: size-class free lists
+- `mem.heap.gpa()` is the general-purpose allocator: size-class free lists
   from 16 bytes to 32 KiB carved out of page chunks, with larger or
   over-aligned requests going straight to the page allocator. It is
   locked and thread-safe, so one GPA can serve every thread in a
@@ -104,8 +103,8 @@ heap to fall back on: each one is a value you create and keep alive.
   one set of free lists while one thread keeps the owner.
   Allocating through a view after deinit reports out-of-memory
   instead of handing out stale slots. The zero `Gpa` value is not
-  an owner and panics with a message pointing at `heap.gpa()`.
-- `heap.debug(backing)` wraps another allocator and checks the contract
+  an owner and panics with a message pointing at `mem.heap.gpa()`.
+- `mem.heap.debug(backing)` wraps another allocator and checks the contract
   on the way back in: double free, foreign free, length or alignment
   mismatch, resize or remap of a freed block, and canary corruption are
   counted and named by `violations()` and
@@ -120,7 +119,7 @@ be finished with `unsafe { owner.deinit() }` exactly once or
 transferred to a caller who finishes it. Ask each one for its
 interface value with a method call: `fixed.allocator()`,
 `arena.allocator()`, `gpa.allocator()`, `debug.allocator()`;
-`heap.page()` already returns one. The interface value borrows the
+`mem.heap.page()` already returns one. The interface value borrows the
 owner, so the owner binding must stay alive, at the same address,
 and not reset or deinited while the view, a container holding it,
 or an allocation made through it may still be used. An `Allocator`
@@ -130,7 +129,7 @@ alive. Taking a view pins `Fixed`, `Arena`, `DebugAllocator`, and
 `FailingAllocator` to their binding; move those owners before
 taking a view, or finish them where they stand. Where thread safety has to be part of the type, there is
 `mem.ThreadSafeAllocator`, with private fields so safe code cannot
-forge one from a single-threaded allocator. `heap.page_thread_safe()`
+forge one from a single-threaded allocator. `mem.heap.page_thread_safe()`
 returns one directly, and `gpa.thread_safe_allocator()` derives one
 from a GPA. The `sync` primitives require this type, because their
 storage may be freed by whichever thread finishes the last share.
@@ -147,7 +146,7 @@ to move counts; in-place resize allocates nothing and is never failed).
 Its `deinit()` consumes the owner, frees nothing, and invalidates
 its views.
 Run the code under test with `n = 0, 1, 2, ...` until it succeeds, with
-`heap.debug` underneath, and every failure path has to clean up after
+`mem.heap.debug` underneath, and every failure path has to clean up after
 itself. That is the rest of the `testing` package for now; the wider
 framework is designed but not built.
 
@@ -160,11 +159,10 @@ fixed buffer, checks both failure modes, and uses the `mem` slice helpers:
 ```va
 const fmt = @import("fmt")
 const mem = @import("mem")
-const heap = @import("heap")
 
 fn main(): void | error {
     var storage: [256]u8
-    var fixed = heap.fixed(storage[0..256])
+    var fixed = mem.heap.fixed(storage[0..256])
     defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
 
@@ -185,7 +183,7 @@ fn main(): void | error {
     fmt.println("align {} pow2 {}", [mem.align_up(13, 8), mem.is_power_of_two(8)])?
 
     {
-        var arena = heap.arena(alloc, 128)?
+        var arena = mem.heap.arena(alloc, 128)?
         defer unsafe { arena.deinit() }
         var aalloc = arena.allocator()
         const block = mem.alloc_bytes(aalloc, 32, 8)?
@@ -260,17 +258,16 @@ wrapper catching a double free:
 ```va
 const fmt = @import("fmt")
 const mem = @import("mem")
-const heap = @import("heap")
 
 fn main(): void | error {
-    var pages = heap.page()
+    var pages = mem.heap.page()
     var dbg_leaks: usize = 0
     var gpa_leaks: usize = 0
     {
-        var state = heap.gpa()
+        var state = mem.heap.gpa()
         errdefer unsafe { _ = state.deinit() }
         var alloc = state.allocator()
-        var dbg = heap.debug(alloc)
+        var dbg = mem.heap.debug(alloc)
         errdefer unsafe { _ = dbg.deinit() }
         var dalloc = dbg.allocator()
         var xs = mem.alloc_slice(i32, dalloc, 4)?
@@ -288,7 +285,7 @@ fn main(): void | error {
     var big = mem.alloc_bytes(pages, 100000, 16)?
     unsafe { big[99999] = 1 }
     unsafe { mem.free_bytes(pages, big, 100000, 16) }
-    fmt.println("page size {}", [heap.page_size()])?
+    fmt.println("page size {}", [mem.heap.page_size()])?
     return
 }
 ```
@@ -365,12 +362,12 @@ limitation, not the intended final model.
 
 ```va
 const fmt = @import("fmt")
-const heap = @import("heap")
+const mem = @import("mem")
 const collections = @import("collections")
 
 fn main(): void | error {
     var storage: [8192]u8
-    var fixed = heap.fixed(storage[0..8192])
+    var fixed = mem.heap.fixed(storage[0..8192])
     defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
 
@@ -460,7 +457,7 @@ UTF-8 because it starts as `str`, so `as_str()` needs no validation pass.
 
 ```va
 const fmt = @import("fmt")
-const heap = @import("heap")
+const mem = @import("mem")
 const collections = @import("collections")
 
 fn main(): void | error {
@@ -471,7 +468,7 @@ fn main(): void | error {
     fmt.println("string {} len {}", [s.as_str(), s.len()])?
 
     var storage: [1024]u8
-    var fixed = heap.fixed(storage[0..1024])
+    var fixed = mem.heap.fixed(storage[0..1024])
     defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
     var owned = collections.String.init(alloc)
@@ -595,12 +592,12 @@ complete program grows an `i64`-keyed map through an allocator:
 
 ```va
 const fmt = @import("fmt")
-const heap = @import("heap")
+const mem = @import("mem")
 const collections = @import("collections")
 
 fn main(): void | error {
     var storage: [16384]u8
-    var fixed = heap.fixed(storage[0..16384])
+    var fixed = mem.heap.fixed(storage[0..16384])
     defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
     const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
@@ -1326,15 +1323,15 @@ and explicit allocators, or cross to the operating system through FFI
 ## Summary
 
 - The library is VA source imported by short names, with no prelude and
-  no `std.` prefix. Fifteen packages exist, each a `va.toml` plus
-  `lib.va` entry package: `mem`, `heap`, `collections`, `sync`,
+  no `std.` prefix. Fourteen packages exist, each a `va.toml` plus
+  `lib.va` entry package: `mem`, `collections`, `sync`,
   `backdrop`, `io`, `fmt`, `math`, `time`, `string`, and `testing`
   import in freestanding builds, and `fs`, `os`, `process`, and
   `thread` are hosted only.
-- Allocators are explicit values: `heap.fixed` over your buffer,
-  `heap.arena` growing over a backing allocator, `heap.page` asking the
-  OS for pages, `heap.gpa` for general use across threads, and
-  `heap.debug` checking the contract during development.
+- Allocators are explicit values: `mem.heap.fixed` over your buffer,
+  `mem.heap.arena` growing over a backing allocator, `mem.heap.page` asking the
+  OS for pages, `mem.heap.gpa` for general use across threads, and
+  `mem.heap.debug` checking the contract during development.
   `testing.failing` injects out-of-memory failures. Failure is
   `mem.AllocError`, never null. `mem.ThreadSafeAllocator` puts thread
   safety in the type for the `sync` primitives.

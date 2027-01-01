@@ -407,11 +407,11 @@ once, or is internally synchronized. In practice:
   stops a parent write racing a child read.
 - Allocator thread-safety lives in the type: concrete thread-safe
   allocator types cross, the erased `mem.Allocator` does not. A
-  `heap.Gpa` owner may move into a child once, and the child then
+  `mem.heap.Gpa` owner may move into a child once, and the child then
   owes its deinit; sharing a Gpa goes through
   `gpa.thread_safe_allocator()` views while one thread keeps the
-  owner and deinits it after the children join. `heap.Fixed`,
-  `heap.Arena`, `heap.DebugAllocator`, and
+  owner and deinits it after the children join. `mem.heap.Fixed`,
+  `mem.heap.Arena`, `mem.heap.DebugAllocator`, and
   `testing.FailingAllocator` owners are single-threaded and do
   not cross in safe code, by move or by capture, and neither does
   a plain `mem.Allocator` view taken from a Gpa, because its
@@ -846,11 +846,11 @@ but does not consume the source; `src.close()` finishes it and cancels immediate
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
-const heap = @import("heap")
+const mem = @import("mem")
 
 fn main(): void | error {
     var storage: [512]u8
-    var fixed = heap.fixed(storage[0..512])
+    var fixed = mem.heap.fixed(storage[0..512])
     defer unsafe { fixed.deinit() }
     const pair = backdrop.with_cancel(fixed.allocator())?
     const owned = pair.0
@@ -897,11 +897,11 @@ The source has no `clone()`; there is one cancelling authority.
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
-const heap = @import("heap")
+const mem = @import("mem")
 
 fn main(): void | error {
     var storage: [512]u8
-    var fixed = heap.fixed(storage[0..512])
+    var fixed = mem.heap.fixed(storage[0..512])
     defer unsafe { fixed.deinit() }
     const pair = backdrop.with_cancel(fixed.allocator())?
     const owned = pair.0
@@ -947,12 +947,12 @@ view in the thread that blocks:
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
-const heap = @import("heap")
+const mem = @import("mem")
 const thread = @import("thread")
 const time = @import("time")
 
 fn main(): void | error {
-    var alloc = heap.page()
+    var alloc = mem.heap.page()
     const pair = backdrop.with_cancel(alloc)?
     const owned = pair.0
     const src = pair.1
@@ -997,7 +997,7 @@ Code that runs for a long time checks its backdrop as it goes. The polling form 
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
-const heap = @import("heap")
+const mem = @import("mem")
 
 fn work(bd: backdrop.Backdrop): i32 {
     var total = 0
@@ -1014,7 +1014,7 @@ fn work(bd: backdrop.Backdrop): i32 {
 
 fn main(): void | error {
     var storage: [512]u8
-    var fixed = heap.fixed(storage[0..512])
+    var fixed = mem.heap.fixed(storage[0..512])
     defer unsafe { fixed.deinit() }
     const pair = backdrop.with_cancel(fixed.allocator())?
     const owned = pair.0
@@ -1045,11 +1045,11 @@ not cancelled, the error if cancelled. It pairs with `@is_error` today:
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
-const heap = @import("heap")
+const mem = @import("mem")
 
 fn main(): void | error {
     var storage: [512]u8
-    var fixed = heap.fixed(storage[0..512])
+    var fixed = mem.heap.fixed(storage[0..512])
     defer unsafe { fixed.deinit() }
     const pair = backdrop.with_cancel(fixed.allocator())?
     const owned = pair.0
