@@ -93,12 +93,13 @@ let tail_call_args self_vids (block : Mir.block) =
       | _ -> None)
   | [] -> None
 
-let eliminate_fn decls (fn : Mir.fn) =
+let eliminate_fn mc decls module_name (fn : Mir.fn) =
   if
     (not fn.Mir.fhas_body) || fn.Mir.fextern <> None || fn.Mir.fvariadic
     || fn.Mir.fscope || fn.Mir.fcomptime <> []
     || List.exists
-         (fun (p : Mir.value) -> Mir.is_must_consume_ty_in decls p.Mir.vty)
+         (fun (p : Mir.value) ->
+           Flow_check_mc.must_consume_in mc decls module_name p.Mir.vty)
          fn.Mir.fparams
     || has_blocker fn
   then fn
@@ -197,4 +198,10 @@ let eliminate_fn decls (fn : Mir.fn) =
                 })
 
 let eliminate (m : Mir.module_) =
-  { m with Mir.mfns = List.map (eliminate_fn m.Mir.mdecls) m.Mir.mfns }
+  {
+    m with
+    Mir.mfns =
+      List.map
+        (eliminate_fn m.Mir.mmust_consume m.Mir.mdecls m.Mir.mname)
+        m.Mir.mfns;
+  }

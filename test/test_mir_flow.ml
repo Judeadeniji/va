@@ -232,7 +232,7 @@ fn good(): void {
     param struct handle leak:
     E0501: `box` is never finished on the exit path. Finish this Box exactly once using one of: `join(self: thread.JoinHandle(T)): T | thread.PanicError`; `detach(self: thread.JoinHandle(T)): void`, or transfer it to the caller by returning it
     global handle store:
-    E0501: a handle stored in a mutable global can be forgotten and never finished. Keep it in a local binding and finish it with `join()` or `close()`
+    E0501: a handle stored in a mutable global can be forgotten and never finished. Keep it in a local binding and finish it using one of: `join(self: thread.JoinHandle(T)): T | thread.PanicError`; `detach(self: thread.JoinHandle(T)): void`
     struct handle detached ok:
     ok
     |}]

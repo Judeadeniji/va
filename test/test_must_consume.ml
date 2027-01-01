@@ -242,8 +242,8 @@ pub fn Conn.detach(self: *Conn): i32 {
     mir.Va_mir.Mir.mmust_consume;
   [%expect
     {|
-    thread.JoinHandle using join, detach
     main.Conn using close, detach
+    thread.JoinHandle using join, detach
     |}]
 
 (* Equivalence cross-check for the migration census: every

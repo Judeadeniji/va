@@ -275,16 +275,18 @@ let classify_entry mc decls module_name (fn : Mir.fn) param_ty =
   | Some decl -> (
       let symbol =
         let name = fn.Mir.fname in
-        let prefix = decl_module decl ^ "." in
-        if String.starts_with ~prefix name then
-          Some
-            (String.sub name (String.length prefix)
-               (String.length name - String.length prefix))
-        else if
-          (not (String.contains name '.')) && not (String.contains name '/')
-        then
-          if same_module module_name (decl_module decl) then Some name else None
-        else None
+        match String.rindex_opt name '.' with
+        | Some i ->
+            (* Merged modules qualify the name with the defining
+               module identity, which may be an implementation module
+               inside the type's package. *)
+            let identity = String.sub name 0 i in
+            if same_module identity (decl_module decl) then
+              Some (String.sub name (i + 1) (String.length name - i - 1))
+            else None
+        | None ->
+            if same_module module_name (decl_module decl) then Some name
+            else None
       in
       match symbol with
       | None -> Entry_normal

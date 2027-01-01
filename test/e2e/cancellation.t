@@ -179,6 +179,17 @@ with an already-expired deadline.
   > const thread = @import("thread")
   > const time = @import("time")
   > const process = @import("process")
+  > fn reap(child: process.Child): void | error {
+  >     var current = child
+  >     while true {
+  >         const outcome = process.wait(backdrop.root(), current)?
+  >         switch outcome {
+  >             case process.WaitOutcome.Exited => { return }
+  >             case process.WaitOutcome.Cancelled => |again| { current = again }
+  >             case process.WaitOutcome.DeadlineExceeded => |again| { current = again }
+  >         }
+  >     }
+  > }
   > fn main(): void | error {
   >     const bd = backdrop.root().with_timeout(50000000)
   >     const slept = thread.sleep(bd, time.Duration.from_seconds(5))
@@ -215,8 +226,8 @@ with an already-expired deadline.
   >                     fmt.println("wait cancelled")?
   >                     fmt.println("reaped signal {}", [code])?
   >                 }
-  >                 case process.WaitOutcome.Cancelled => |again| { _ = process.wait(backdrop.root(), again) }
-  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = process.wait(backdrop.root(), again) }
+  >                 case process.WaitOutcome.Cancelled => |again| { reap(again)? }
+  >                 case process.WaitOutcome.DeadlineExceeded => |again| { reap(again)? }
   >             }
   >         }
   >         case process.WaitOutcome.DeadlineExceeded => |returned| {
@@ -227,8 +238,8 @@ with an already-expired deadline.
   >                     fmt.println("wait deadline true")?
   >                     fmt.println("reaped signal {}", [code])?
   >                 }
-  >                 case process.WaitOutcome.Cancelled => |again| { _ = process.wait(backdrop.root(), again) }
-  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = process.wait(backdrop.root(), again) }
+  >                 case process.WaitOutcome.Cancelled => |again| { reap(again)? }
+  >                 case process.WaitOutcome.DeadlineExceeded => |again| { reap(again)? }
   >             }
   >         }
   >     }

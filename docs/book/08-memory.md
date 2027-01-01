@@ -626,7 +626,7 @@ Here is the exact guarantee. Compiler-checked operations (bounds, slicing, check
 
 ## Declaring a must-consume type
 
-Some values own a resource that must be released exactly once: a file, a child process, a join handle. VA calls these must-consume handles, and the standard library handles are checked on every exit path today (chapters 11 and 12). A type declares its own finishing methods with an attribute on the struct, the enum, or the type function returning one:
+Some values own a resource that must be released exactly once: a file, a child process, a join handle. VA calls these must-consume handles, and they are checked on every exit path (chapters 11 and 12). A type declares its own finishing methods with an attribute on the struct, the enum, or the type function returning one:
 
 ```va
 #[must_consume(using = [close, detach])]
@@ -649,7 +649,9 @@ fn main(): i32 {
 
 This program exits with code 42. The `using` list names the only methods that finish a `Conn`. A finisher takes `self: Conn` or `self: *Conn`, or is a function in the same module taking the value as its `self` parameter, which is how `process.wait(bd, child)` finishes a `process.Child`. The compiler validates the declaration itself: a listed name that does not exist, is a field, is a free function without a receiver, belongs to another type, has the wrong receiver, or only exists for one specialization of a generic type is an error at the attribute, naming that name (E0520 to E0523, chapter 15). An empty list, a duplicate name, and `#[must_consume]` without `using` are errors too. The attribute cannot go on a type alias: an alias is another name for the original type, so declare it where that type is defined.
 
-Status: the declaration, its validation, and the standard library declarations are in place. Exactly-once enforcement for a user-declared type is the next step and is not active yet, so forgetting to finish your own `Conn` does not error today. Standard library handles keep their existing enforcement unchanged.
+Enforcement is active for user-declared types, the same as for standard library handles. Forgetting a `Conn`, finishing it twice, using it after finishing, discarding it with `_ =`, or overwriting a binding or field that still holds one is a compile error on every exit path, including `return`, `?` propagation, and falling off the end. The forgotten-value error lists the declared finisher signatures. Copying a `Conn` is a move, and the obligation follows it into structs, tuples, optionals, unions, error unions, and enum payloads, including a generic instantiation such as `Box(Conn)` whose fields contain one. An explicitly annotated generic type carries its own obligation at every instantiation.
+
+Only the listed finishers discharge the obligation. An unlisted method defined with the type borrows it: the caller still owes a finisher afterwards, and the defining module is trusted not to drop, duplicate, or stash the value. Passing a `Conn` to a function outside its defining module transfers the obligation, and dropping it inside that function is the same forgotten-value error, so there is no way to launder a handle through a helper. A finisher may hand ownership back through its return type: a listed method returning `Conn`, another must-consume type, a tuple of handles, or an error union carrying one moves the obligation to the result. Finishing a wrapper never implicitly discharges nested must-consume fields: the compiler checks the field obligations inside the finisher, so a `Pool` holding a `Conn` must finish or transfer that `Conn` in `Pool.close`. `mem.zeroed(Conn)` is rejected, because all-zero bytes are not an acquired handle.
 
 ## Common mistakes
 

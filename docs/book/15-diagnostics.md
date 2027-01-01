@@ -209,7 +209,7 @@ fn main(): i32 {
 ```
 
 ```text
-error[E0501]: `call` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once, for example with `join()`, `detach()`, or `close()`
+error[E0501]: `h` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once using one of: `join(self: thread.JoinHandle(T)): T | thread.PanicError`; `detach(self: thread.JoinHandle(T)): void`, or transfer it to the caller by returning it
   --> d.va:9:5
   |
 9 |     return 0
@@ -591,7 +591,7 @@ let them decide.
 | `` `name` is not defined here `` (E0200) | Typo, or use before declaration. | Check the spelling (read the suggestion), declare it earlier. |
 | `expected i32, found str` (E0300) | Wrong type, or a missing conversion. | Fix the value, or convert explicitly with `T(x)` or `@int_cast(x)`. |
 | `points into the current function call` (E0510) | Returning a slice or pointer into the frame. | Return a copy, or allocate with an allocator that outlives the call. |
-| `never finished on the exit path` (E0501) | Dropped `JoinHandle`, `OwnedBackdrop`, or `CancelSource`. | `join()`, `detach()`, or `close()` exactly once on every path. |
+| `never finished on the exit path` (E0501) | Dropped must-consume handle: `JoinHandle`, `OwnedBackdrop`, `CancelSource`, or a user type declared with `#[must_consume(using = [...])]`. | Finish it exactly once on every path with one of the finisher signatures the error lists (`join()` or `detach()` for a `JoinHandle`, `close()` for a backdrop handle), or transfer it by returning it. |
 | `` `missing` cannot finish a `Conn` value `` (E0521) | A finisher listed in `#[must_consume(using = [...])]` does not exist as a method on that type in its defining module, or is a field or a free function without a receiver. | Define the finisher with the type, or list a method that exists (chapter 8). |
 | `` `close` cannot finish a `Conn` value: its receiver is ... `` (E0522) | A listed finisher has the wrong receiver, no receiver, or only exists for one specialization of a generic type. | Give it a `self: T` or `self: *T` receiver, for every instantiation of a generic type. |
 | `` #[must_consume] on `Conn` must be written as ... `` (E0520) | The declaration is malformed: no `using` list, an empty list, or a duplicate name. | Write `#[must_consume(using = [close])]` with at least one finisher, each name once. |

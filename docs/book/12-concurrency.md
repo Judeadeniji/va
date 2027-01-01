@@ -152,9 +152,11 @@ fn main(): i32 {
 ```
 
 ```text
-error[E0501]: `call` is never finished on the exit path. Finish this
-thread.JoinHandle(i32) exactly once, for example with `join()`,
-`detach()`, or `close()`
+error[E0501]: `h` is never finished on the exit path. Finish this
+thread.JoinHandle(i32) exactly once using one of:
+`join(self: thread.JoinHandle(T)): T | thread.PanicError`;
+`detach(self: thread.JoinHandle(T)): void`, or transfer it to the
+caller by returning it
 ```
 
 The rule follows the handle into aggregates. A struct, tuple, optional, or union
