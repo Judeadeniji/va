@@ -190,6 +190,15 @@ and item_names (item : Ast.item) acc =
   let acc =
     List.fold_left
       (fun acc (attr : Ast.attribute) ->
+        (* Named arguments carry references too: the finishers in
+           #[must_consume(using = [wait])] must stay reachable when
+           the annotated type is demanded, or validation cannot find
+           them in the pruned module. *)
+        let acc =
+          List.fold_left
+            (fun acc (key, e) -> expr_names e (key.Ast.name :: acc))
+            acc attr.Ast.anamed
+        in
         List.fold_left
           (fun acc e -> expr_names e acc)
           (attr.Ast.aname.Ast.name :: acc)
