@@ -263,7 +263,7 @@ false
 
 Payload fields are named in the declaration, `Circle(radius: f64)`, and named again at construction, `Shape.Rect(w: 2.0, h: 3.0)`. The names are not decoration: `w` and `h` are both `f64`, and the names are what stop you from swapping them silently. An unnamed payload such as `Circle(f64)` is a parse error (see "Common mistakes").
 
-In a `switch`, a payload arm binds the fields with the arrow form: `case Shape.Circle => |r|` binds one field, `case Shape.Rect => |w, h|` binds two, in declaration order. The arrow is required when a payload is bound, and optional when it is not, as the `Unit` arm shows. The switch must be exhaustive, so adding a variant breaks every switch that has not considered it, at compile time, with the missing variant named. Equality with `==` compares the variant and its payload, as the last two lines show.
+In a `switch`, a payload arm binds the fields with the arrow form: `case Shape.Circle => |r|` binds one field, `case Shape.Rect => |w, h|` binds two, in declaration order. The arrow is required when a payload is bound, and optional when it is not, as the `Unit` arm shows. The switch must be exhaustive over the variants that can still arrive, so adding a variant breaks every switch that has not considered it, at compile time, with the missing variant named. A variant an earlier check ruled out, as in `if c == Color.Red { return 1 }` before a switch over `c`, needs no arm again; [Errors and optionals](07-errors-and-optionals.md) shows the pattern. Equality with `==` compares the variant and its payload, as the last two lines show.
 
 Enum values do not convert to integers implicitly. Tag-only enums, where no variant carries data, are the common case for states and modes:
 

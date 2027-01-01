@@ -433,6 +433,50 @@ fn main(): i32 {
 
 This program exits with code 42. In the `if` branch `shape` is a `Circle`; after it, the only remaining member is `Square`. A field only some members have, like `radius` on the union itself, is rejected until you narrow.
 
+Checks compose in one condition, and `is` names a member at any layer. On a `?i32 | E`, `v is i32` tests success, present, and `i32` together, and `!@is_error(v) && v != null` narrows to the same `i32`:
+
+```va
+enum(error) LookupError { BadKey }
+
+fn lookup(n: i32): ?i32 | LookupError {
+    if n == 0 { return LookupError.BadKey }
+    if n == 1 { return null }
+    return n
+}
+
+fn main(): i32 {
+    const a = lookup(20)
+    if !(a is i32) { return 1 }
+    const b = lookup(22)
+    if @is_error(b) || b == null { return 2 }
+    const miss = lookup(1)
+    if miss is i32 { return 3 }
+    return a + b
+}
+```
+
+This program exits with code 42. In each branch the value is a plain `i32`, with both the error layer and the optional layer removed by the one check.
+
+Switch exhaustiveness follows the same flow. A variant an earlier check already ruled out, or a switch arm that returned, needs no arm again:
+
+```va
+enum Color { Red, Green, Blue }
+
+fn score(c: Color): i32 {
+    if c == Color.Red { return 1 }
+    return switch c {
+        case Color.Green { 20 }
+        case Color.Blue { 2 }
+    }
+}
+
+fn main(): i32 {
+    return score(Color.Green) + score(Color.Blue) + 20
+}
+```
+
+This program exits with code 42. The switch lists only `Green` and `Blue`, because `Red` returned above it and cannot arrive. Assigning to `c` after the check would put `Red` back, and the compiler would name it missing again.
+
 Your own predicate can narrow too. Mark it with `#[narrows(param, Type)]`:
 
 ```va
