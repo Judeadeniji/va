@@ -370,9 +370,25 @@ and check_module_path ctx module_name rest names span =
                               (members
                               @ List.concat_map
                                   (fun (mid, ms) ->
+                                    (* Implementation modules of the
+                                       package, and siblings of an
+                                       implementation module reached
+                                       through a namespace re-export
+                                       ([mem.heap.arena_reset] is
+                                       defined beside heap/index.va). *)
+                                    let dir_prefix =
+                                      match
+                                        String.rindex_opt module_name '/'
+                                      with
+                                      | Some i ->
+                                          String.sub module_name 0 (i + 1)
+                                      | None -> module_name ^ "/"
+                                    in
                                     if
                                       String.starts_with
                                         ~prefix:(module_name ^ "/") mid
+                                      || String.starts_with ~prefix:dir_prefix
+                                           mid
                                     then ms
                                     else [])
                                   ctx.user_modules)
