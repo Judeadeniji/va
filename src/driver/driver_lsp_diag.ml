@@ -390,10 +390,14 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
     Broken { hir = None; diags = List.rev edge_diags; wrap = true; tainted }
   else
     let direct = List.rev direct in
+    (* Direct imports first, as in Driver.load_hir: a relative
+       literal such as [./internal] names different files in
+       different packages, and a transitive entry must never shadow
+       this file's own direct import of the same literal. *)
     let flat =
       Driver_lsp_diag_util.dedupe_entries
         (fun entry -> (entry.literal, entry.canonical))
-        (List.concat (List.rev flat_parts))
+        (direct @ List.concat (List.rev flat_parts))
     in
     let fingerprint =
       Digest.to_hex

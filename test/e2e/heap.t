@@ -300,3 +300,22 @@ resolves as an ordinary package, not the removed stdlib one:
   $ printf 'const heap = @import("heap")\nfn main(): i32 {\n    return heap.answer()\n}\n' > userheap/app/main.va
   $ ../../src/main.exe check userheap/app/main.va; echo exit=$?
   exit=0
+
+Using mem.heap beside thread.sleep does not confuse the two
+packages' ./internal modules:
+  $ cat > heap_thread_sleep.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const mem = @import("mem")
+  > const thread = @import("thread")
+  > const time = @import("time")
+  > fn main(): i32 {
+  >     var storage: [256]u8
+  >     var fx = mem.heap.fixed(storage[0..256])
+  >     _ = fx.allocator()
+  >     unsafe { fx.deinit() }
+  >     _ = thread.sleep(backdrop.root(), time.Duration.from_millis(1))
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check heap_thread_sleep.va; echo exit=$?
+  exit=0

@@ -501,15 +501,22 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?linted_sink
                       (lit, path, refresh path hir, mirs, transitive))
                     deps
                 in
+                (* Direct imports first: the module table is keyed by
+                   import literal, and a relative literal such as
+                   [./internal] names different files in different
+                   packages (mem/src/heap/internal.va versus
+                   thread/src/internal.va). A transitive entry must
+                   never shadow this file's own direct import of the
+                   same literal. *)
                 let imports =
-                  List.concat_map
-                    (fun (lit, path, hir, _, transitive) ->
-                      (lit, path, hir)
-                      :: List.map
-                           (fun (lit, path, hir) ->
-                             (lit, path, refresh path hir))
-                           transitive)
-                    deps
+                  List.map (fun (lit, path, hir, _, _) -> (lit, path, hir)) deps
+                  @ List.concat_map
+                      (fun (_, _, _, _, transitive) ->
+                        List.map
+                          (fun (lit, path, hir) ->
+                            (lit, path, refresh path hir))
+                          transitive)
+                      deps
                 in
                 match
                   timed profile Driver_timing.Typecheck ~stdlib (fun () ->
