@@ -491,6 +491,19 @@ checking enforces the single consuming use.
   > const backdrop = @import("backdrop")
   > const fs = @import("fs")
   > const process = @import("process")
+  > fn reap(child: process.Child): void | error {
+  >     var current = child
+  >     while true {
+  >         const outcome = process.wait(backdrop.root(), current)?
+  >         switch outcome {
+  >             case process.WaitOutcome.Exited => |code| { _ = code
+  >                 return
+  >             }
+  >             case process.WaitOutcome.Cancelled => |again| { current = again }
+  >             case process.WaitOutcome.DeadlineExceeded => |again| { current = again }
+  >         }
+  >     }
+  > }
   > fn main(): void | error {
   >     const bd = backdrop.root()
   >     const file = fs.open(bd, "main.va")?
@@ -505,11 +518,11 @@ checking enforces the single consuming use.
   >             fmt.println("wait safe {}", [code])?
   >         }
   >         case process.WaitOutcome.Cancelled => |returned| {
-  >             _ = process.wait(bd, returned)
+  >             reap(returned)?
   >             fmt.println("wait cancelled")?
   >         }
   >         case process.WaitOutcome.DeadlineExceeded => |returned| {
-  >             _ = process.wait(bd, returned)
+  >             reap(returned)?
   >             fmt.println("wait deadline")?
   >         }
   >     }
@@ -521,11 +534,11 @@ checking enforces the single consuming use.
   >             fmt.println("sigill reaped {}", [code])?
   >         }
   >         case process.WaitOutcome.Cancelled => |returned| {
-  >             _ = process.wait(bd, returned)
+  >             reap(returned)?
   >             fmt.println("sigill cancelled")?
   >         }
   >         case process.WaitOutcome.DeadlineExceeded => |returned| {
-  >             _ = process.wait(bd, returned)
+  >             reap(returned)?
   >             fmt.println("sigill deadline")?
   >         }
   >     }

@@ -889,6 +889,19 @@ must agree on the union layout or open/create/spawn return garbage.
   > const process = @import("process")
   > const mem = @import("mem")
   > const fmt = @import("fmt")
+  > fn reap(child: process.Child): void | error {
+  >     var current = child
+  >     while true {
+  >         const outcome = process.wait(backdrop.root(), current)?
+  >         switch outcome {
+  >             case process.WaitOutcome.Exited => |code| { _ = code
+  >                 return
+  >             }
+  >             case process.WaitOutcome.Cancelled => |again| { current = again }
+  >             case process.WaitOutcome.DeadlineExceeded => |again| { current = again }
+  >         }
+  >     }
+  > }
   > fn main(): void | error {
   >     const bd = backdrop.root()
   >     fs.write_file(bd, "hosted.txt", mem.bytes_from_str("hello"))?
@@ -898,7 +911,7 @@ must agree on the union layout or open/create/spawn return garbage.
   >     _ = created.close()
   >     var args: [0]str
   >     const child = process.spawn(bd, "/bin/true", args[0..0])?
-  >     _ = process.wait(bd, child)
+  >     reap(child)?
   >     fmt.println("ok")?
   >     return
   > }
