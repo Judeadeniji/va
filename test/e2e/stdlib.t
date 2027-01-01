@@ -557,9 +557,9 @@ checking enforces the single consuming use.
   27 |     var sh_args: [2]str = ["-c", "kill -ILL $$"]
      |         ^^^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> handle_safe_ops.va:43:5
+     --> handle_safe_ops.va:56:5
      |
-  43 |     return
+  56 |     return
      |     ^^^^^^
   close safe true
   kill safe true

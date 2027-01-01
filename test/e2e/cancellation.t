@@ -255,9 +255,9 @@ with an already-expired deadline.
   27 |     var no_args_storage: [1]str = ["5"]
      |         ^^^^^^^^^^^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> sleep_wait.va:60:5
+     --> sleep_wait.va:73:5
      |
-  60 |     return
+  73 |     return
      |     ^^^^^^
   sleep deadline true
   cancel wins true
