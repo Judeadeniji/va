@@ -276,6 +276,10 @@ type must_consume_decl = {
   mc_self_indices : int list;
       (** Receiver parameter index per finisher, parallel to [mc_finishers]: the
           backdrop-first shape puts [self] second. *)
+  mc_borrowers : (string * int) list;
+      (** Defining-module receiver functions not listed as finishers,
+          with receiver index: unlisted methods and backdrop-first
+          free functions taking [self]. They borrow (trusted). *)
 }
 (** A validated #[must_consume(using = [...])] declaration. Carried as module
     metadata and on the exported member so importers and MIR flow checking

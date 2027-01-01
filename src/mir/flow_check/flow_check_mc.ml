@@ -46,14 +46,14 @@ let rec decl_of_ty mc decls module_name ty =
   | Hir.Ty_named [ name ] ->
       (* A bare named type is local to the module being checked. *)
       List.find_opt
-        (fun d ->
+        (fun (d : decl) ->
           decl_type_name d = base_name name
           && same_module (decl_module d) module_name)
         mc
   | Hir.Ty_named [ module_id; name ] -> (
       let found =
         List.find_opt
-          (fun d ->
+          (fun (d : decl) ->
             decl_type_name d = base_name name
             && same_module (decl_module d) module_id)
           mc
@@ -117,7 +117,7 @@ let must_consume_in mc decls module_name ty =
    the rejections [fs.File] and [process.Child] already have. Stdlib
    annotated types keep their existing storage rules this gate. *)
 let contains_user_annotated mc decls module_name ty =
-  let user_mc = List.filter (fun d -> not (is_stdlib_decl d)) mc in
+  let user_mc = List.filter (fun (d : decl) -> not (is_stdlib_decl d)) mc in
   contains_annotated_in user_mc decls module_name ty
 
 let resource_like_in mc decls module_name ty =
@@ -242,23 +242,28 @@ let classify_call mc decls module_name path args arg_index arg_ty =
                 Option.value (List.nth_opt decl.mc_self_indices i) ~default:0
               in
               if arg_index = self_index then Finish else Transfer
-          | None ->
-              if owner = None then Transfer
-              else
-                let receiver_index =
-                  List.find_index
-                    (fun (arg : Mir.value) ->
-                      let arg_ty =
-                        match arg.Mir.vty with
-                        | Hir.Ty_pointer inner -> inner
-                        | ty -> ty
-                      in
-                      match decl_of_ty mc decls module_name arg_ty with
-                      | Some d -> d.mc_path = decl.mc_path
-                      | None -> false)
-                    args
-                in
-                if receiver_index = Some arg_index then Borrow else Transfer)
+          | None -> (
+              match List.assoc_opt method_name decl.mc_borrowers with
+              | Some self_index ->
+                  if arg_index = self_index then Borrow else Transfer
+              | None ->
+                  if owner = None then Transfer
+                  else
+                    let receiver_index =
+                      List.find_index
+                        (fun (arg : Mir.value) ->
+                          let arg_ty =
+                            match arg.Mir.vty with
+                            | Hir.Ty_pointer inner -> inner
+                            | ty -> ty
+                          in
+                          match decl_of_ty mc decls module_name arg_ty with
+                          | Some d -> d.mc_path = decl.mc_path
+                          | None -> false)
+                        args
+                    in
+                    if receiver_index = Some arg_index then Borrow else Transfer
+              ))
 
 type entry_class = Entry_borrow | Entry_finish | Entry_normal
 
@@ -299,6 +304,7 @@ let classify_entry mc decls module_name (fn : Mir.fn) param_ty =
           in
           if not owner_ok then Entry_normal
           else if List.mem method_name decl.mc_finishers then Entry_finish
+          else if List.mem_assoc method_name decl.mc_borrowers then Entry_borrow
           else if owner = None then Entry_normal
           else Entry_borrow)
 

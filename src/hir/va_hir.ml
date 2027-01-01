@@ -31,7 +31,14 @@ let lower_parsed_with_imports ~target ?(name = "main") ?include_tests ~imports
         (literal, canonical, same_package, members_of_module m))
       imports
   in
-  Typeck.lower_file ~target ~name ~user_modules ?include_tests file
+  (* Declarations from every dependency module, not only demanded
+     members: a handle obtained from a constructor return type is
+     enforced even when its type name is never spelled here. *)
+  let imported_must_consume =
+    List.concat_map (fun (_, _, _, m) -> m.Hir.mmust_consume) imports
+  in
+  Typeck.lower_file ~target ~name ~user_modules ?include_tests
+    ~imported_must_consume file
 
 let lower_module_with_imports ~target ?(name = "main") ~imports source =
   match Va_syntax.Parser.parse_file_recover target source with

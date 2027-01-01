@@ -340,7 +340,16 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                           Hir.Member_binding { bkind; binit; bconst; breexport });
                     mem_unsafe = false;
                     mem_guard = None;
-                    mem_must_consume = None;
+                    (* A re-exported handle type carries its
+                       declaration on the member, so an importer that
+                       never spells the type still enforces it. *)
+                    mem_must_consume =
+                      (match single with
+                      | Some target -> (
+                          match target.rt_member.Hir.mem_must_consume with
+                          | Some _ as decl -> decl
+                          | None -> mc_of name)
+                      | None -> None);
                   }
             | _ -> None)
         | Hir.Item_struct { sname; svis; sfields; slayout; ssynchronized } ->

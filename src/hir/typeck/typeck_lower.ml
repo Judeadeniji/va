@@ -182,7 +182,7 @@ let expand_module_destructuring (file : Ast.file) : Ast.file =
   { file with Ast.fitems = List.concat_map expand_item file.fitems }
 
 let lower_file checker ~target ~name ?(user_modules = [])
-    ?(include_tests = false) (file : Ast.file) =
+    ?(include_tests = false) ?(imported_must_consume = []) (file : Ast.file) =
   let aliases = Builtin_prune.builtin_aliases file in
   let pruned =
     expand_module_destructuring (Builtin_prune.prune_file target file)
@@ -287,7 +287,9 @@ let lower_file checker ~target ~name ?(user_modules = [])
       import_aliases;
       struct_layouts = local_layouts @ imported.struct_layouts;
       synchronized_types = imported.synchronized_types;
-      must_consume_decls = imported.must_consume_decls;
+      must_consume_decls =
+        List.sort_uniq compare
+          (imported.must_consume_decls @ imported_must_consume);
       local_reexports = local_reexports_of pruned.fitems imported import_aliases;
     }
   in
@@ -836,8 +838,8 @@ let lower_file checker ~target ~name ?(user_modules = [])
     Typeck_module_meta.exports_of_items ~reexport_of
       ~reexport_literal:(fun literal -> List.assoc_opt literal ctx.module_ids)
       ~user_modules ~import_aliases ~templates:own_templates
-      ~must_consume:must_consume_decls ~template_env:own_template_env items
-      comptime_consts const_widths
+      ~must_consume:(must_consume_decls @ imported.must_consume_decls)
+      ~template_env:own_template_env items comptime_consts const_widths
   in
   (* Single-item re-export cannot widen visibility: publishing a
      unmarked declaration requires the defining
@@ -897,6 +899,6 @@ let lower_file checker ~target ~name ?(user_modules = [])
         mmust_consume =
           List.sort_uniq compare
             ((Typeck_must_consume.join_handle_decl :: must_consume_decls)
-            @ imported.must_consume_decls);
+            @ imported.must_consume_decls @ imported_must_consume);
         msynchronized = ctx.synchronized_types;
       }

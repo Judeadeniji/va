@@ -24,6 +24,7 @@ let join_handle_decl =
         "detach(self: thread.JoinHandle(T)): void";
       ];
     mc_self_indices = [ 0; 0 ];
+    mc_borrowers = [];
   }
 
 let is_type_fn (f : Ast.item) =
@@ -329,6 +330,17 @@ let validate_decl ctx items ~type_name ~kind ~fields (attr : Ast.attribute) =
     mc_finishers = List.map fst finishers;
     mc_finisher_sigs = List.map fst infos;
     mc_self_indices = List.map snd infos;
+    mc_borrowers =
+      List.filter_map
+        (fun item ->
+          match fn_name item with
+          | Some name
+            when (not (List.mem name (List.map fst finishers)))
+                 && classify ~type_name ~kind ~fields:[] items name = Valid ->
+              Some (name, snd (finisher_info ~type_name ~kind items name))
+          | _ -> None)
+        items
+      |> List.sort_uniq compare;
   }
 
 let validate ctx (items : Ast.item list) =
