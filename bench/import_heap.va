@@ -1,5 +1,0 @@
-const pkg = @import("heap")
-fn main(): i32 {
-  _ = pkg
-  return 42
-}
