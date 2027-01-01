@@ -61,6 +61,7 @@ type ctx = {
   const_widths : (string * string) list;
   module_name : string;
   synchronized_types : string list list;
+  must_consume_decls : Hir.must_consume_decl list;
   local_reexports : local_reexport list;
   guards : (string * int * Hir.ty) list;
       (** User type guards declared in this module: function name, parameter
@@ -139,6 +140,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     const_widths = [];
     module_name = "";
     synchronized_types = [];
+    must_consume_decls = [];
     local_reexports = [];
     guards = [];
     guard_aliases = [];

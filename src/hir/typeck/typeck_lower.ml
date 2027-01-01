@@ -287,6 +287,7 @@ let lower_file checker ~target ~name ?(user_modules = [])
       import_aliases;
       struct_layouts = local_layouts @ imported.struct_layouts;
       synchronized_types = imported.synchronized_types;
+      must_consume_decls = imported.must_consume_decls;
       local_reexports = local_reexports_of pruned.fitems imported import_aliases;
     }
   in
@@ -647,6 +648,8 @@ let lower_file checker ~target ~name ?(user_modules = [])
               | Ast.Item_comptime _ | Ast.Item_invalid ->
                   [])
             pruned.fitems;
+      must_consume_decls =
+        List.sort_uniq compare (must_consume_decls @ imported.must_consume_decls);
     }
   in
   let comptime_fns = comptime_fns_of pruned.fitems in
@@ -831,7 +834,8 @@ let lower_file checker ~target ~name ?(user_modules = [])
     Typeck_module_meta.exports_of_items ~reexport_of
       ~reexport_literal:(fun literal -> List.assoc_opt literal ctx.module_ids)
       ~user_modules ~import_aliases ~templates:own_templates
-      ~template_env:own_template_env items comptime_consts const_widths
+      ~must_consume:must_consume_decls ~template_env:own_template_env items
+      comptime_consts const_widths
   in
   (* Single-item re-export cannot widen visibility: publishing a
      unmarked declaration requires the defining
@@ -889,6 +893,8 @@ let lower_file checker ~target ~name ?(user_modules = [])
         mexports;
         mwarnings = diagnostics ctx;
         mmust_consume =
-          Typeck_must_consume.join_handle_decl :: must_consume_decls;
+          List.sort_uniq compare
+            ((Typeck_must_consume.join_handle_decl :: must_consume_decls)
+            @ imported.must_consume_decls);
         msynchronized = ctx.synchronized_types;
       }

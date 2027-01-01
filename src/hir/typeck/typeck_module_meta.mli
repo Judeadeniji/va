@@ -9,6 +9,7 @@ type imported = {
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_widths : (string * string) list;
   synchronized_types : string list list;
+  must_consume_decls : Hir.must_consume_decl list;
 }
 
 type reexport_target = {
@@ -41,6 +42,7 @@ val exports_of_items :
   ?user_modules:(string * string * bool * Hir.member list) list ->
   ?import_aliases:(string * string) list ->
   ?templates:Va_syntax.Ast.item list ->
+  ?must_consume:Hir.must_consume_decl list ->
   ?template_env:Hir.template_env ->
   Hir.item list ->
   (string * Typeck_comptime.value) list ->

@@ -62,6 +62,7 @@ type ctx = {
   const_widths : (string * string) list;
   module_name : string;
   synchronized_types : string list list;
+  must_consume_decls : Hir.must_consume_decl list;
   local_reexports : local_reexport list;
   guards : (string * int * Hir.ty) list;
   guard_aliases : (string * Span.t * narrowing_fact list * bool ref) list;

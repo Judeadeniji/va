@@ -18,6 +18,12 @@ let join_handle_decl =
   {
     Hir.mc_path = [ "thread"; "JoinHandle" ];
     mc_finishers = [ "join"; "detach" ];
+    mc_finisher_sigs =
+      [
+        "join(self: thread.JoinHandle(T)): T | thread.PanicError";
+        "detach(self: thread.JoinHandle(T)): void";
+      ];
+    mc_self_indices = [ 0; 0 ];
   }
 
 let is_type_fn (f : Ast.item) =
@@ -192,6 +198,58 @@ let method_names ~type_name ~kind items =
     items
   |> List.sort_uniq compare
 
+(* Display signature and receiver index of the valid finisher item, for
+   diagnostics and call-site classification. Type parameters are not
+   value arguments and stay out of both. *)
+let finisher_info ~type_name ~kind items name =
+  let valid item =
+    fn_name item = Some name
+    && classify ~type_name ~kind ~fields:[] items name = Valid
+    &&
+    match self_param item with
+    | Some ty -> receiver_matches ~type_name ~kind ty
+    | None -> false
+  in
+  match List.find_opt valid items with
+  | Some { idesc = Ast.Item_fn fn; _ } ->
+      let is_type_param (param : Ast.param) =
+        match param.pty with
+        | Some { Ast.tdesc = Ast.Ty_name [ id ]; _ } -> id.Ast.name = "type"
+        | _ -> false
+      in
+      let params =
+        List.filter (fun param -> not (is_type_param param)) fn.fsig.Ast.params
+      in
+      let display (param : Ast.param) =
+        let pname =
+          match param.pdesc with
+          | Ast.Param_name id -> id.Ast.name
+          | Ast.Param_pattern _ -> "_"
+          | Ast.Param_variadic -> "..."
+        in
+        match param.pty with
+        | Some ty -> pname ^ ": " ^ Ast.ty_display [] ty
+        | None -> pname
+      in
+      let ret =
+        match fn.fsig.Ast.ret with
+        | Some ty -> Ast.ty_display [] ty
+        | None -> "void"
+      in
+      let self_index =
+        let rec go i = function
+          | [] -> 0
+          | (param : Ast.param) :: rest -> (
+              match param.pdesc with
+              | Ast.Param_name id when id.Ast.name = "self" -> i
+              | _ -> go (i + 1) rest)
+        in
+        go 0 params
+      in
+      ( name ^ "(" ^ String.concat ", " (List.map display params) ^ "): " ^ ret,
+        self_index )
+  | _ -> (name, 0)
+
 let validate_decl ctx items ~type_name ~kind ~fields (attr : Ast.attribute) =
   let required =
     "#[must_consume(using = [close])] naming the methods that finish a `"
@@ -261,9 +319,16 @@ let validate_decl ctx items ~type_name ~kind ~fields (attr : Ast.attribute) =
               ". Methods on `" ^ type_name ^ "` are: "
               ^ String.concat ", " known))
     finishers;
+  let infos =
+    List.map
+      (fun (name, _) -> finisher_info ~type_name ~kind items name)
+      finishers
+  in
   {
     Hir.mc_path = [ ctx.module_name; type_name ];
     mc_finishers = List.map fst finishers;
+    mc_finisher_sigs = List.map fst infos;
+    mc_self_indices = List.map snd infos;
   }
 
 let validate ctx (items : Ast.item list) =

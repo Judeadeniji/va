@@ -210,9 +210,15 @@ let path_of_hir_init (e : Hir.expr) =
    initializer that is just an imported module name to that module's
    canonical path, so re-export chains resolve in importers. *)
 let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
-    ?(import_aliases = []) ?(templates = [])
+    ?(import_aliases = []) ?(templates = []) ?(must_consume = [])
     ?(template_env = { Hir.tenv_members = []; tenv_imports = [] }) items
     comptime_consts const_widths =
+  let mc_of name =
+    List.find_opt
+      (fun (d : Hir.must_consume_decl) ->
+        match List.rev d.mc_path with last :: _ -> last = name | [] -> false)
+      must_consume
+  in
   let template_members =
     List.filter_map
       (fun (item : Va_syntax.Ast.item) ->
@@ -233,6 +239,15 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_kind = Hir.Member_template (item, template_env);
                 mem_unsafe = false;
                 mem_guard = None;
+                mem_must_consume =
+                  mc_of
+                    (match
+                       String.split_on_char '$'
+                         (Va_syntax.Ast.fn_symbol_name f.fowner f.fowner_binders
+                            f.fname)
+                     with
+                    | base :: _ -> base
+                    | [] -> f.fname.name);
               }
         | _ -> None)
       templates
@@ -266,6 +281,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_kind = Hir.Member_fn;
                 mem_unsafe = funsafe;
                 mem_guard = fguard;
+                mem_must_consume = None;
               }
         | Hir.Item_binding { bkind; bpattern; bty; binit; bvis } -> (
             match bpattern.Hir.pdesc with
@@ -324,6 +340,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                           Hir.Member_binding { bkind; binit; bconst; breexport });
                     mem_unsafe = false;
                     mem_guard = None;
+                    mem_must_consume = None;
                   }
             | _ -> None)
         | Hir.Item_struct { sname; svis; sfields; slayout; ssynchronized } ->
@@ -335,6 +352,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_kind = Hir.Member_struct (sfields, slayout, ssynchronized);
                 mem_unsafe = false;
                 mem_guard = None;
+                mem_must_consume = mc_of sname;
               }
         | Hir.Item_enum { ename; evis; eerror; evariants; _ } ->
             Some
@@ -345,6 +363,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_kind = Hir.Member_enum (eerror, evariants);
                 mem_unsafe = false;
                 mem_guard = None;
+                mem_must_consume = mc_of ename;
               }
         | Hir.Item_type_alias { tname; tvis; tty } ->
             Some
@@ -355,6 +374,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_kind = Hir.Member_alias;
                 mem_unsafe = false;
                 mem_guard = None;
+                mem_must_consume = None;
               }
         | Hir.Item_test _ | Hir.Item_pruned | Hir.Item_invalid -> None)
       items
@@ -466,6 +486,7 @@ type imported = {
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_widths : (string * string) list;
   synchronized_types : string list list;
+  must_consume_decls : Hir.must_consume_decl list;
 }
 
 (* [user_modules] maps each import literal to the canonical path of the
@@ -769,6 +790,25 @@ let process_imports ~user_modules ~import_aliases =
                   None)
             members)
         modules_by_canonical;
+    must_consume_decls =
+      List.sort_uniq compare
+        (List.concat_map
+           (fun (_, canonical, _, members) ->
+             List.filter_map
+               (fun (m : Hir.member) ->
+                 match m.Hir.mem_must_consume with
+                 | Some decl ->
+                     Some
+                       { decl with Hir.mc_path = [ canonical; m.Hir.mem_name ] }
+                 | None -> (
+                     match m.Hir.mem_kind with
+                     | Hir.Member_reexport _ -> (
+                         match target_member m with
+                         | Some target -> target.Hir.mem_must_consume
+                         | None -> None)
+                     | _ -> None))
+               members)
+           modules_by_canonical);
   }
 
 (* Type-function templates reachable from this module's imports.

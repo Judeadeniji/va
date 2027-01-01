@@ -261,6 +261,22 @@ type member_kind =
           the defining module's canonical identity (path, or stdlib package
           name). *)
 
+type must_consume_decl = {
+  mc_path : string list;
+      (** Defining-module identity plus type name, e.g. [["fs"; "File"]]. *)
+  mc_finishers : string list;
+      (** Methods listed in [using = [...]], in declaration order. *)
+  mc_finisher_sigs : string list;
+      (** Display signature per finisher, parallel to [mc_finishers], for
+          forgotten-value diagnostics. Never a fabricated call. *)
+  mc_self_indices : int list;
+      (** Receiver parameter index per finisher, parallel to [mc_finishers]: the
+          backdrop-first shape puts [self] second. *)
+}
+(** A validated #[must_consume(using = [...])] declaration. Carried as module
+    metadata and on the exported member so importers and MIR flow checking
+    enforce the same obligation. *)
+
 type member = {
   mem_name : string;
   mem_ty : ty;
@@ -268,17 +284,8 @@ type member = {
   mem_kind : member_kind;
   mem_unsafe : bool;
   mem_guard : (int * ty) option;
+  mem_must_consume : must_consume_decl option;
 }
-
-type must_consume_decl = {
-  mc_path : string list;
-      (** Defining-module identity plus type name, e.g. [["fs"; "File"]]. *)
-  mc_finishers : string list;
-      (** Methods listed in [using = [...]], in declaration order. *)
-}
-(** A validated #[must_consume(using = [...])] declaration. Carried as module
-    metadata so MIR flow checking can read it in a later gate; nothing reads it
-    yet. *)
 
 type module_ = {
   mname : string;
