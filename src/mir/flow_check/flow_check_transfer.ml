@@ -27,6 +27,7 @@ type state = {
   origins : (int * int) list;
   global_addrs : int list;
   addr_slots : (int * int) list;
+  addr_fields : (int * (int * string)) list;
   slot_depths : (int * int) list;
   scope_depth : int;
   taken : (int * string) list;
@@ -46,6 +47,7 @@ let empty_state =
     origins = [];
     global_addrs = [];
     addr_slots = [];
+    addr_fields = [];
     slot_depths = [];
     scope_depth = 0;
     taken = [];
@@ -121,6 +123,8 @@ let join_state a b =
       List.filter (fun vid -> List.mem vid b.global_addrs) a.global_addrs;
     addr_slots =
       List.filter (fun pair -> List.mem pair b.addr_slots) a.addr_slots;
+    addr_fields =
+      List.filter (fun pair -> List.mem pair b.addr_fields) a.addr_fields;
     slot_depths =
       List.filter_map
         (fun (sid, d) ->
@@ -153,6 +157,7 @@ let state_equal a b =
   && List.sort compare a.origins = List.sort compare b.origins
   && List.sort compare a.global_addrs = List.sort compare b.global_addrs
   && List.sort compare a.addr_slots = List.sort compare b.addr_slots
+  && List.sort compare a.addr_fields = List.sort compare b.addr_fields
   && List.sort compare a.slot_depths = List.sort compare b.slot_depths
   && a.scope_depth = b.scope_depth
   && List.sort compare a.zero_values = List.sort compare b.zero_values
@@ -1081,6 +1086,47 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           }
         else st
     | Mir.Store_ptr (addr, v) ->
+        let st =
+          (* Replacing a field that still holds a live handle would
+             drop the old obligation. Replacing a field already taken
+             out and finished starts a fresh obligation. *)
+          match List.assoc_opt addr.Mir.vid st.addr_fields with
+          | Some (sid, field) when must_consume ctx v.Mir.vty ->
+              let ss = slot_state st sid in
+              if List.mem (sid, field) st.taken then
+                set_slot
+                  {
+                    st with
+                    taken = List.filter (fun t -> t <> (sid, field)) st.taken;
+                  }
+                  sid
+                  {
+                    ss with
+                    oblig =
+                      Live
+                        {
+                          ospan = span;
+                          oname = addr.Mir.vname;
+                          oty = v.Mir.vty;
+                          odepth = st.scope_depth;
+                        };
+                  }
+              else (
+                (match ss.oblig with
+                | Live _ | Maybe_live _ ->
+                    report ctx
+                      (diag "E0501" span
+                         (Printf.sprintf
+                            "field `%s` is overwritten before the %s it \
+                             holds                              is finished \
+                             with. Finish the old value first, \
+                             or                              transfer it out \
+                             before replacing it"
+                            field (ty_name v.Mir.vty)))
+                | No_oblig | Consumed -> ());
+                st)
+          | _ -> st
+        in
         if List.mem addr.Mir.vid st.global_addrs && must_consume ctx v.Mir.vty
         then
           report ctx
@@ -1220,9 +1266,25 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                       { ss with oblig = Consumed }
                   else { st with taken }
             | None -> st)
-        | Some _ | None ->
+        | Some _ | None -> (
             check_extract_use ctx st v span;
-            st)
+            (* Reading a plain field borrows the container: the load
+               moved a bare handle obligation out of its slot, so put
+               it back for the finish that is still owed. *)
+            match (value_oblig st v, List.assoc_opt v.Mir.vid st.origins) with
+            | (Live o | Maybe_live o), Some sid
+              when must_consume ctx v.Mir.vty
+                   && (is_bare_hardcoded v.Mir.vty
+                      || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
+                           ctx.module_name v.Mir.vty)
+                   && (slot_state st sid).oblig = Consumed
+                   && not (List.exists (fun (s, _) -> s = sid) st.taken) ->
+                let ss = slot_state st sid in
+                if ss.deferred then st
+                else
+                  set_slot (set_value st v No_oblig) sid
+                    { ss with oblig = Live o }
+            | _ -> st))
     | Mir.Load_ptr v -> (
         (* Copying a handle out of slice, array, or pointer storage
            duplicates the obligation: the element stays in place and
@@ -1392,7 +1454,10 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               (result.Mir.vid, slot.Mir.sid)
               :: List.remove_assoc result.Mir.vid st.addr_slots;
           }
-      | Mir.Field_addr (base, _) | Mir.Index_addr (base, _) ->
+      | (Mir.Field_addr (base, _) | Mir.Index_addr (base, _)) as desc ->
+          let field =
+            match desc with Mir.Field_addr (_, f) -> f | _ -> "<index>"
+          in
           let st =
             match List.assoc_opt base.Mir.vid st.addr_slots with
             | Some sid ->
@@ -1401,6 +1466,9 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                   addr_slots =
                     (result.Mir.vid, sid)
                     :: List.remove_assoc result.Mir.vid st.addr_slots;
+                  addr_fields =
+                    (result.Mir.vid, (sid, field))
+                    :: List.remove_assoc result.Mir.vid st.addr_fields;
                 }
             | None -> st
           in
@@ -1434,7 +1502,10 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               (result.Mir.vid, slot.Mir.sid)
               :: List.remove_assoc result.Mir.vid st.addr_slots;
           }
-      | Mir.Field_addr (base, _) | Mir.Index_addr (base, _) ->
+      | (Mir.Field_addr (base, _) | Mir.Index_addr (base, _)) as desc ->
+          let field =
+            match desc with Mir.Field_addr (_, f) -> f | _ -> "<index>"
+          in
           let st =
             match List.assoc_opt base.Mir.vid st.addr_slots with
             | Some sid ->
@@ -1443,6 +1514,9 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                   addr_slots =
                     (result.Mir.vid, sid)
                     :: List.remove_assoc result.Mir.vid st.addr_slots;
+                  addr_fields =
+                    (result.Mir.vid, (sid, field))
+                    :: List.remove_assoc result.Mir.vid st.addr_fields;
                 }
             | None -> st
           in

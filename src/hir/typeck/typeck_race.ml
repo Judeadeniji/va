@@ -141,9 +141,10 @@ let owner_reason path =
      `gpa.thread_safe_allocator()` views while one thread keeps the owner"
 
 let is_must_consume_named ctx path =
-  is_named ctx path
-    (handle_names @ owner_names
-    @ [ [ "backdrop"; "CancelSource" ]; [ "backdrop"; "OwnedBackdrop" ] ])
+  Typeck_must_consume.is_annotated_named ctx (canonical ctx path)
+  || is_named ctx path
+       (handle_names @ owner_names
+       @ [ [ "backdrop"; "CancelSource" ]; [ "backdrop"; "OwnedBackdrop" ] ])
   || is_sync_handle_path (canonical ctx path)
 
 (* Types carried inside a named type: struct fields, enum payloads,
@@ -179,7 +180,17 @@ let rec contains_kind ctx kind ~seen ty =
   | Hir.Ty_named path -> (
       let named =
         match kind with
-        | Resource -> is_named ctx path handle_names
+        | Resource ->
+            is_named ctx path handle_names
+            || Typeck_must_consume.is_annotated_named ctx (canonical ctx path)
+               && not
+                    (is_named ctx path
+                       (owner_names
+                       @ [
+                           [ "backdrop"; "CancelSource" ];
+                           [ "backdrop"; "OwnedBackdrop" ];
+                         ])
+                    || is_sync_handle_path (canonical ctx path))
         | Must_consume -> is_must_consume_named ctx path
       in
       named

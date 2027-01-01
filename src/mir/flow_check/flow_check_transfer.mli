@@ -24,6 +24,7 @@ type state = {
   origins : (int * int) list;
   global_addrs : int list;
   addr_slots : (int * int) list;
+  addr_fields : (int * (int * string)) list;
   slot_depths : (int * int) list;
   scope_depth : int;
   taken : (int * string) list;

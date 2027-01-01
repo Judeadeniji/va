@@ -389,3 +389,59 @@ let validate ctx (items : Ast.item list) =
                 [])
         item.iattrs)
     items
+
+(* Whether a named type path is an annotated must-consume type.
+   A bare name is local to the module being checked; a qualified
+   path matches the defining module, with stdlib package and
+   implementation-module spellings naming the same package. *)
+let is_annotated_named ctx path =
+  let base name =
+    match String.index_opt name '$' with
+    | Some i -> String.sub name 0 i
+    | None -> name
+  in
+  let stdlib_pkg identity =
+    match String.split_on_char '/' identity with
+    | pkg :: _ :: _
+      when List.mem pkg
+             [
+               "backdrop";
+               "collections";
+               "debug";
+               "fmt";
+               "fs";
+               "heap";
+               "io";
+               "math";
+               "mem";
+               "os";
+               "process";
+               "string";
+               "sync";
+               "testing";
+               "thread";
+               "time";
+             ] ->
+        Some pkg
+    | _ -> None
+  in
+  let same_module a b =
+    a = b
+    ||
+    match (stdlib_pkg a, stdlib_pkg b) with
+    | Some p, Some q -> p = q
+    | Some p, None -> p = b
+    | None, Some q -> a = q
+    | None, None -> false
+  in
+  match List.rev path with
+  | [] -> false
+  | name :: rest ->
+      let module_id = match rest with [] -> ctx.module_name | m :: _ -> m in
+      List.exists
+        (fun (d : Hir.must_consume_decl) ->
+          match d.mc_path with
+          | [ decl_module; decl_name ] ->
+              decl_name = base name && same_module decl_module module_id
+          | _ -> false)
+        ctx.must_consume_decls

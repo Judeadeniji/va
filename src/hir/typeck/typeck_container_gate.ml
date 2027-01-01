@@ -146,6 +146,30 @@ let decl_members st names =
               else None)
             st.decl_tys)
 
+(* Annotated must-consume type named by a written path, resolved
+   through import aliases to its defining module. *)
+let is_annotated st names =
+  let last = last_name names in
+  let canonical = resolve_prefix st names in
+  List.exists
+    (fun (d : Hir.must_consume_decl) ->
+      match d.mc_path with
+      | [ decl_module; decl_name ] ->
+          decl_name = base_name last
+          && (decl_module = canonical
+             || (match pkg_of_identity decl_module with
+               | Some pkg ->
+                   pkg = canonical || Some pkg = pkg_of_identity canonical
+               | None -> false)
+             || (List.length names = 1 && Some decl_module = st.current_module)
+             )
+      | _ -> false)
+    st.must_consume_decls
+
+let is_user_annotated st names =
+  is_annotated st names
+  && match path_pkg st names with Some _ -> false | None -> true
+
 type handle = { display : string; file_child : bool; noun : string }
 
 let sync_handle_bases =
@@ -265,6 +289,16 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
               file_child = false;
               noun = "thread handle";
             }
+      else if is_annotated st names then
+        if file_child_only && not (is_user_annotated st names) then
+          find_all args
+        else
+          Some
+            {
+              display = pretty_ty st ty;
+              file_child = is_user_annotated st names;
+              noun = "handle";
+            }
       else if pkg = Some "sync" && List.mem last sync_handle_bases then
         if file_child_only then find_all args
         else
@@ -289,7 +323,21 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
         if file_child_only then None
         else Some { display; file_child = false; noun }
       in
-      if pkg = Some "fs" && last = "File" then
+      if is_annotated st names then
+        if file_child_only && not (is_user_annotated st names) then
+          (* Stdlib annotated payloads keep their existing rules;
+             walk inside for a file or child. *)
+          match decl_members st names with
+          | Some members -> find_all members
+          | None -> None
+        else
+          Some
+            {
+              display = pretty_ty st ty;
+              file_child = is_user_annotated st names;
+              noun = "handle";
+            }
+      else if pkg = Some "fs" && last = "File" then
         Some
           {
             display = handle_display st "fs" "File" ty;

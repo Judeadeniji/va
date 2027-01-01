@@ -38,6 +38,7 @@ val expand :
   ?imported_fn_rets:(string * string * Va_syntax.Ast.ty) list ->
   ?imported_field_tys:(string * string * string * Va_syntax.Ast.ty) list ->
   ?imported_specs:(string * string * Va_syntax.Ast.fn_sig) list ->
+  ?must_consume:Hir.must_consume_decl list ->
   ?current_module:string ->
   Va_syntax.Ast.file ->
   result

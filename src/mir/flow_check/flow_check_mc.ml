@@ -64,7 +64,6 @@ let rec decl_of_ty mc decls module_name ty =
           match Mir.decl_fields decls [ module_id; name ] with
           | Some [ target ] -> decl_of_ty mc decls module_name target
           | _ -> None))
-  | Hir.Ty_pointer inner -> decl_of_ty mc decls module_name inner
   | _ -> None
 
 let is_annotated_ty mc decls module_name ty =
@@ -204,7 +203,10 @@ type call_class = Borrow | Finish | Transfer
    is the finisher's declared self index, or for a borrow the first
    argument of the annotated type. *)
 let classify_call mc decls module_name path args arg_index arg_ty =
-  match decl_of_ty mc decls module_name arg_ty with
+  let receiver_ty =
+    match arg_ty with Hir.Ty_pointer inner -> inner | ty -> ty
+  in
+  match decl_of_ty mc decls module_name receiver_ty with
   | None -> Transfer
   | Some decl -> (
       let module_id, symbol =
@@ -246,7 +248,12 @@ let classify_call mc decls module_name path args arg_index arg_ty =
                 let receiver_index =
                   List.find_index
                     (fun (arg : Mir.value) ->
-                      match decl_of_ty mc decls module_name arg.Mir.vty with
+                      let arg_ty =
+                        match arg.Mir.vty with
+                        | Hir.Ty_pointer inner -> inner
+                        | ty -> ty
+                      in
+                      match decl_of_ty mc decls module_name arg_ty with
                       | Some d -> d.mc_path = decl.mc_path
                       | None -> false)
                     args
@@ -260,7 +267,10 @@ type entry_class = Entry_borrow | Entry_finish | Entry_normal
    module-qualified after merging; an orphan method on the type in
    another module is a transfer, never a borrow or a finisher. *)
 let classify_entry mc decls module_name (fn : Mir.fn) param_ty =
-  match decl_of_ty mc decls module_name param_ty with
+  let receiver_ty =
+    match param_ty with Hir.Ty_pointer inner -> inner | ty -> ty
+  in
+  match decl_of_ty mc decls module_name receiver_ty with
   | None -> Entry_normal
   | Some decl -> (
       let symbol =

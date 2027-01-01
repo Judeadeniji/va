@@ -265,7 +265,14 @@ let rec zero_valid_seen ctx seen ty =
   | Hir.Ty_named path -> zero_valid_named ctx seen path ty
 
 and zero_valid_named ctx seen path ty =
-  if List.mem path seen then invalid "%s contains itself by value" (ty_name ty)
+  if Typeck_must_consume.is_annotated_named ctx path then
+    invalid
+      "%s is a must-consume handle, and all-zero bytes are not a handle \
+       that        was ever acquired; construct it through its constructor and \
+       finish it        exactly once"
+      (ty_name ty)
+  else if List.mem path seen then
+    invalid "%s contains itself by value" (ty_name ty)
   else
     let seen = path :: seen in
     match T.struct_fields ctx path with

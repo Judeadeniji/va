@@ -39,3 +39,7 @@ val sync_callback_bases : string list
 val sync_base_of_callee :
   Typeck_state.ctx -> Va_syntax.Ast.expr -> string option
 (** The sync defining-function base a callee expression names, if any. *)
+
+val contains_must_consume : Typeck_state.ctx -> Hir.ty -> bool
+(** Whether a type is or contains a must-consume handle, annotated user types
+    included. *)

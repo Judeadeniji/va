@@ -15,3 +15,7 @@ val validate :
     metadata, including for declarations that failed validation, so the type
     keeps its must-consume classification and dependent flow errors stay
     suppressed behind the declaration error. *)
+
+val is_annotated_named : Typeck_state.ctx -> string list -> bool
+(** Whether a named type path is an annotated must-consume type, resolving bare
+    local names and stdlib package spellings. *)

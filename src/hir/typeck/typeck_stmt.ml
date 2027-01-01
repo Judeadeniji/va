@@ -687,6 +687,12 @@ and check_assign_ctx checker ctx env target op rhs span =
              unions may be discarded this way; must-consume values are
              still caught by flow analysis on the dropped value. *)
           let hrhs = checker.expr ctx env ~expected:None rhs in
+          if Typeck_race.contains_must_consume ctx hrhs.ety then
+            error ctx "E0501" rhs.espan
+              "this value must be finished exactly once, so it cannot \
+               be                discarded with `_ = ...`. Finish it with one \
+               of its declared                finishers, or transfer it to \
+               another owner";
           let hpat =
             { Hir.pdesc = Hir.Pat_wildcard; pty = hrhs.ety; pspan = id.nspan }
           in

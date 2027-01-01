@@ -49,8 +49,8 @@ let rec ops : ops =
 
 let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
     ?(alias_paths = []) ?(decl_tys = []) ?(imported_fn_rets = [])
-    ?(imported_field_tys = []) ?(imported_specs = []) ?current_module
-    (file : Ast.file) : result =
+    ?(imported_field_tys = []) ?(imported_specs = []) ?(must_consume = [])
+    ?current_module (file : Ast.file) : result =
   (* Local type aliases and re-export bindings, so the must-consume
      container gate can see through [const Src = backdrop.CancelSource]
      and [type Maybe = ?backdrop.CancelSource]. *)
@@ -182,6 +182,7 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         span_stack = [];
         reported_formations = [];
         ret_ty = None;
+        must_consume_decls = must_consume;
       }
     in
     let items = List.map (ops.item st 0 []) file.fitems in
@@ -239,6 +240,7 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         span_stack = [];
         reported_formations = [];
         ret_ty = None;
+        must_consume_decls = must_consume;
       }
     in
     (* Validate templates: type parameters need a body, no extern, and

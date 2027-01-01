@@ -56,6 +56,7 @@ type state = {
   mutable span_stack : Va_base.Span.t list;
   mutable reported_formations : (string * Va_base.Span.t * string) list;
   mutable ret_ty : Ast.ty option;
+  must_consume_decls : Hir.must_consume_decl list;
 }
 
 (* Type identity during generic expansion: type bindings expand to

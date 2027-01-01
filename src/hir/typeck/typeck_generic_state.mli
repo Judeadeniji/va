@@ -61,6 +61,7 @@ type state = {
   mutable ret_ty : Ast.ty option;
       (** Container formations already reported by the must-consume container
           gate: formation key, span, and type-argument key. *)
+  must_consume_decls : Hir.must_consume_decl list;
 }
 
 type subst = (string * Ast.ty) list
