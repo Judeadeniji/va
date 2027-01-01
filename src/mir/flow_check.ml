@@ -58,10 +58,24 @@ let check_exits ctx st (fn : Mir.fn) term =
                  caller by returning it"
                 o.oname where (ty_name o.oty) o.oname
             else
-              Printf.sprintf
-                "`%s` is never finished on the %s path. Finish this %s exactly \
-                 once, for example with `join()`, `detach()`, or `close()`"
-                o.oname where (ty_name o.oty)))
+              match
+                Flow_check_mc.finisher_sigs_of ctx.mc ctx.decls ctx.module_name
+                  o.oty
+              with
+              | Some sigs ->
+                  Printf.sprintf
+                    "`%s` is never finished on the %s path. Finish this %s \
+                     exactly once using one of: %s, or transfer it to the \
+                     caller by returning it"
+                    o.oname where (ty_name o.oty)
+                    (String.concat "; "
+                       (List.map (fun sg -> "`" ^ sg ^ "`") sigs))
+              | None ->
+                  Printf.sprintf
+                    "`%s` is never finished on the %s path. Finish this %s \
+                     exactly once, or transfer it to the caller by returning \
+                     it"
+                    o.oname where (ty_name o.oty)))
   in
   let returned_slot =
     match returned_vid with
@@ -132,12 +146,12 @@ let transfer_terminator ctx st fn term =
   | Mir.Jump _ | Mir.Branch _ | Mir.Switch _ | Mir.Resume_panic -> ());
   st
 
-let edge_state decls st args params =
+let edge_state mc decls module_name st args params =
   List.fold_left2
     (fun acc arg param ->
       let oblig = value_oblig acc arg in
       let acc = set_value acc arg Consumed in
-      if Mir.is_must_consume_ty_in decls param.Mir.vty then
+      if Flow_check_mc.must_consume_in mc decls module_name param.Mir.vty then
         match oblig with
         | Live _ | Maybe_live _ -> set_value acc param oblig
         | No_oblig | Consumed -> acc
@@ -147,7 +161,7 @@ let edge_state decls st args params =
 (* Summary: parameter indices a function writes a must-consume value
    through (out-parameters). Derived by tracking which parameter each
    Store_ptr address originates from. *)
-let param_derived decls (fn : Mir.fn) =
+let param_derived mc decls module_name (fn : Mir.fn) =
   let param_index =
     List.mapi (fun i (param : Mir.value) -> (param.Mir.vid, i)) fn.Mir.fparams
   in
@@ -189,15 +203,17 @@ let param_derived decls (fn : Mir.fn) =
          (fun (instr : Mir.instr) ->
            match instr.Mir.idesc with
            | Mir.Store_ptr (addr, v)
-             when Mir.is_must_consume_ty_in decls v.Mir.vty ->
+             when Flow_check_mc.must_consume_in mc decls module_name v.Mir.vty
+             ->
                List.assoc_opt addr.Mir.vid !value_param
            | _ -> None)
          instrs),
     List.map fst !value_param )
 
-let out_param_summary decls fn = fst (param_derived decls fn)
+let out_param_summary mc decls module_name fn =
+  fst (param_derived mc decls module_name fn)
 
-let check_fn target decls out_params (fn : Mir.fn) =
+let check_fn target module_name mc decls out_params (fn : Mir.fn) =
   let fn_refs =
     List.concat_map
       (fun block ->
@@ -242,8 +258,26 @@ let check_fn target decls out_params (fn : Mir.fn) =
     in
     List.fold_left
       (fun st param ->
+        let entry =
+          if param.Mir.vname = "self" then
+            Flow_check_mc.classify_entry mc decls module_name fn param.Mir.vty
+          else Flow_check_mc.Entry_normal
+        in
+        let receiver_discharge =
+          match entry with
+          | Flow_check_mc.Entry_borrow -> true
+          | Flow_check_mc.Entry_finish ->
+              (* The finisher discharges the outer obligation by
+                 declaration; nested field obligations stay live and
+                 must be finished or transferred inside. *)
+              not
+                (Flow_check_mc.has_nested_obligation mc decls module_name
+                   param.Mir.vty)
+          | Flow_check_mc.Entry_normal -> false
+        in
         if
-          Mir.is_must_consume_ty_in decls param.Mir.vty
+          Flow_check_mc.must_consume_in mc decls module_name param.Mir.vty
+          && (not receiver_discharge)
           && not
                (borrow_receiver
                && (param.Mir.vname = "self" || param.Mir.vname = "cond"))
@@ -289,10 +323,22 @@ let check_fn target decls out_params (fn : Mir.fn) =
           "process.";
         ]
     in
+    let borrow_receiver =
+      borrow_receiver
+      || List.exists
+           (fun (param : Mir.value) ->
+             param.Mir.vname = "self"
+             && Flow_check_mc.classify_entry mc decls module_name fn
+                  param.Mir.vty
+                <> Flow_check_mc.Entry_normal)
+           fn.Mir.fparams
+    in
     let ctx =
       {
         fn_refs;
         decls;
+        mc;
+        module_name;
         collect;
         diags = [];
         out_params;
@@ -301,7 +347,7 @@ let check_fn target decls out_params (fn : Mir.fn) =
           List.exists
             (fun prefix -> String.starts_with ~prefix fn.Mir.fname)
             [ "Sender$"; "Receiver$"; "channel_" ];
-        param_values = snd (param_derived decls fn);
+        param_values = snd (param_derived mc decls module_name fn);
       }
     in
     let st = Option.value (get_in block.Mir.bid) ~default:empty_state in
@@ -379,7 +425,7 @@ let check_fn target decls out_params (fn : Mir.fn) =
             in
             let edge =
               if List.length args = List.length succ.Mir.bparams then
-                edge_state decls base_state args succ.Mir.bparams
+                edge_state mc decls module_name base_state args succ.Mir.bparams
               else base_state
             in
             match get_in bid with
@@ -428,7 +474,8 @@ let check_fn target decls out_params (fn : Mir.fn) =
     List.filter_map
       (fun (param : Mir.value) ->
         if
-          Mir.contains_retained_handle_form_in decls param.Mir.vty
+          Flow_check_mc.contains_retained_form_in mc decls module_name
+            param.Mir.vty
           &&
           match param.Mir.vty with
           | Hir.Ty_optional _ | Hir.Ty_error_union _ ->
@@ -450,7 +497,9 @@ let check_fn target decls out_params (fn : Mir.fn) =
 let check target (m : Mir.module_) =
   let out_params =
     List.map
-      (fun (fn : Mir.fn) -> (fn.Mir.fname, out_param_summary m.Mir.mdecls fn))
+      (fun (fn : Mir.fn) ->
+        ( fn.Mir.fname,
+          out_param_summary m.Mir.mmust_consume m.Mir.mdecls m.Mir.mname fn ))
       m.Mir.mfns
   in
   let diags =
@@ -461,7 +510,9 @@ let check target (m : Mir.module_) =
           (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
       (List.concat_map
          (fun fn ->
-           if fn.Mir.fhas_body then check_fn target m.Mir.mdecls out_params fn
+           if fn.Mir.fhas_body then
+             check_fn target m.Mir.mname m.Mir.mmust_consume m.Mir.mdecls
+               out_params fn
            else [])
          m.Mir.mfns)
   in

@@ -160,7 +160,7 @@ let state_equal a b =
 let diag code span message = Diagnostic.error ~code ~span message
 let ty_name ty = Hir_pp.ty_to_string ty
 
-let is_bare_must_consume ty =
+let is_bare_hardcoded ty =
   Mir.is_sync_handle_ty ty
   ||
   match ty with
@@ -298,6 +298,8 @@ let callee_name (callee : Mir.value) instrs =
 type ctx = {
   fn_refs : (int * string list) list;
   decls : Mir.type_decl list;
+  mc : Hir.must_consume_decl list;
+  module_name : string;
   collect : bool;
   mutable diags : Diagnostic.t list;
   (* Interprocedural summary: fn name -> parameter indices written
@@ -314,7 +316,8 @@ type ctx = {
   param_values : int list;
 }
 
-let must_consume ctx ty = Mir.is_must_consume_ty_in ctx.decls ty
+let must_consume ctx ty =
+  Flow_check_mc.must_consume_in ctx.mc ctx.decls ctx.module_name ty
 
 let report ctx d =
   if
@@ -456,7 +459,10 @@ let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
   | Some sid
     when must_consume ctx v.Mir.vty && (not allow_taken)
          && List.exists (fun (s, _) -> s = sid) st.taken
-         && not (is_bare_must_consume v.Mir.vty) ->
+         && not
+              (is_bare_hardcoded v.Mir.vty
+              || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
+                   ctx.module_name v.Mir.vty) ->
       report ctx
         (diag "E0502" span
            "this value contains a handle that was already taken out of it, so \
@@ -602,7 +608,9 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         (* Load of a bare must-consume slot moves the obligation out.
            Container slots keep it until a payload is extracted. *)
         if
-          (is_bare_must_consume slot.Mir.sty
+          (is_bare_hardcoded slot.Mir.sty
+          || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls ctx.module_name
+               slot.Mir.sty
           ||
           match (slot.Mir.sty, ss.oblig) with
           | Hir.Ty_fn _, (Live _ | Maybe_live _) -> true
@@ -616,7 +624,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           (match slot.Mir.sty with
             | Hir.Ty_optional _ | Hir.Ty_error_union _ -> true
             | _ -> false)
-          && Mir.contains_resource_handle_ty_in ctx.decls slot.Mir.sty
+          && Flow_check_mc.resource_like_in ctx.mc ctx.decls ctx.module_name
+               slot.Mir.sty
         then
           report ctx
             (storage_diag span
@@ -803,6 +812,43 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                   else st)
           | _ -> st
         in
+        (* A listed finisher through a pointer receiver discharges
+           the obligation in the receiver slot, like an allocator
+           owner [deinit]. *)
+        let st =
+          List.fold_left
+            (fun acc (arg_index, arg) ->
+              if
+                Flow_check_mc.classify_call ctx.mc ctx.decls ctx.module_name
+                  path args arg_index arg.Mir.vty
+                <> Flow_check_mc.Finish
+              then acc
+              else
+                match
+                  (arg.Mir.vty, List.assoc_opt arg.Mir.vid acc.addr_slots)
+                with
+                | Hir.Ty_pointer _, Some sid ->
+                    let ss = slot_state acc sid in
+                    if ss.deferred then
+                      report ctx
+                        (diag "E0502" span
+                           (Printf.sprintf
+                              "`%s` is already scheduled to be finished by \
+                               a                                `defer`, so it \
+                               cannot also be finished or \
+                               moved                                here"
+                              arg.Mir.vname));
+                    let finished =
+                      match ss.oblig with
+                      | Live o | Maybe_live o -> o.ospan :: acc.finished
+                      | No_oblig | Consumed -> acc.finished
+                    in
+                    set_slot { acc with finished } sid
+                      { ss with oblig = Consumed; pinned = false }
+                | _ -> acc)
+            st
+            (List.mapi (fun i arg -> (i, arg)) args)
+        in
         (* Every must-consume argument is consumed by the call:
            join/detach/close consume by design (D-CON-2/D-CON-15);
            passing to any other callee is a move/transfer. *)
@@ -836,7 +882,10 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                  close() is still owed, while the clone result is a
                  fresh must-consume value. *)
               if
-                borrows_handle path last arg_index arg.Mir.vty
+                Flow_check_mc.classify_call ctx.mc ctx.decls ctx.module_name
+                  path args arg_index arg.Mir.vty
+                = Flow_check_mc.Borrow
+                || borrows_handle path last arg_index arg.Mir.vty
                 ||
                 match sync_method_base path with
                 | Some base
@@ -909,18 +958,21 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               else
                 let acc =
                   let is_finish =
-                    List.mem last
-                      [
-                        "join";
-                        "detach";
-                        "close";
-                        "deinit";
-                        "file_close";
-                        "File$close";
-                        "FileReader$close";
-                        "FileWriter$close";
-                        "wait";
-                      ]
+                    Flow_check_mc.classify_call ctx.mc ctx.decls ctx.module_name
+                      path args arg_index arg.Mir.vty
+                    = Flow_check_mc.Finish
+                    || List.mem last
+                         [
+                           "join";
+                           "detach";
+                           "close";
+                           "deinit";
+                           "file_close";
+                           "File$close";
+                           "FileReader$close";
+                           "FileWriter$close";
+                           "wait";
+                         ]
                     ||
                     match sync_method_base path with
                     | Some base ->
@@ -959,7 +1011,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                       | ty -> ty
                     in
                     if
-                      Mir.contains_resource_handle_ty_in ctx.decls pointee
+                      Flow_check_mc.resource_like_in ctx.mc ctx.decls
+                        ctx.module_name pointee
                       && not (List.mem arg.Mir.vid ctx.param_values)
                     then
                       report ctx
@@ -1036,7 +1089,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                 finished. Keep it in a local binding and finish it with \
                 `join()` or `close()`")
         else if
-          (Mir.contains_resource_handle_ty_in ctx.decls v.Mir.vty
+          (Flow_check_mc.resource_like_in ctx.mc ctx.decls ctx.module_name
+             v.Mir.vty
           || Mir.contains_allocator_owner_ty_in ctx.decls v.Mir.vty)
           && (not (List.mem_assoc addr.Mir.vid st.addr_slots))
           && not (List.mem addr.Mir.vid ctx.param_values)
@@ -1047,7 +1101,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
     | Mir.Aggregate (_, vs) ->
         (match instr.Mir.iresult with
         | Some result
-          when Mir.contains_retained_handle_form_in ctx.decls result.Mir.vty ->
+          when Flow_check_mc.contains_retained_form_in ctx.mc ctx.decls
+                 ctx.module_name result.Mir.vty ->
             report ctx
               (storage_diag span
                  "a struct, tuple, or enum payload as an optional or error \
@@ -1205,7 +1260,10 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
     | Mir.Closure (_, captures) ->
         List.iter
           (fun v ->
-            if Mir.contains_retained_handle_form_in ctx.decls v.Mir.vty then
+            if
+              Flow_check_mc.contains_retained_form_in ctx.mc ctx.decls
+                ctx.module_name v.Mir.vty
+            then
               report ctx
                 (storage_diag span
                    "a closure capture as an optional or error union" v.Mir.vty))

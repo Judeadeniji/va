@@ -36,6 +36,8 @@ type state = {
 type ctx = {
   fn_refs : (int * string list) list;
   decls : Mir.type_decl list;
+  mc : Hir.must_consume_decl list;
+  module_name : string;
   collect : bool;
   mutable diags : Diagnostic.t list;
   out_params : (string * int list) list;
