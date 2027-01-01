@@ -251,3 +251,23 @@ pins its type, so it never draws the redundant-annotation warning:
   $ printf 'fn main(): i32 { var sum: i32 = 0\n    var casted: i32 = i32(sum)\n    return casted }\n' > castpin.va
   $ ../../src/main.exe check --lint castpin.va 2>&1 | grep -c W0023
   1
+
+Editor and CLI parity is per selection. A loose file outside every
+package, like a sample under editors/, lints in the editor because
+the open file is its own selection; naming the file or its folder
+on the CLI reports the same findings, while a package check does
+not sweep it in:
+
+  $ mkdir -p samples
+  $ printf 'pub fn floor(x: f64): f64 {\n    const t = x\n    if x < 0.0 && t != x { return t - 1.0 }\n    return t\n}\npub fn ceil(x: f64): f64 {\n    const t = x\n    if x > 0.0 && t != x { return t + 1.0 }\n    return t\n}\n' > samples/math.va
+  $ ../../src/main.exe check --lint samples/math.va 2>&1 | grep -c W0017
+  2
+  $ ../../src/main.exe check --lint samples 2>&1 | grep -E 'W0017|check:' | grep -c W0017
+  2
+  $ ../../src/main.exe check --lint samples 2>&1 | tail -1
+  check: folder, 1 selected, 0 dependencies, 0 errors, 2 warnings
+  $ mkdir -p pkg4
+  $ printf 'name = "app4"\n' > pkg4/va.toml
+  $ printf 'fn main(): i32 { return 0 }\n' > pkg4/main.va
+  $ (cd pkg4 && ../../../src/main.exe check --lint 2>&1 | grep -c W0017); true
+  0

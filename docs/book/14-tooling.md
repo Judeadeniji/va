@@ -380,6 +380,13 @@ standard library files are not linted by your check; they answer to their own pa
 Plain `va check` keeps its narrower surface: the entry, its import graph, mandatory errors, and
 enforced families.
 
+The editor and the CLI agree for the same file under the same selection. An open file in the
+editor is linted as itself, exactly like naming it explicitly: `va check --lint path/to/file.va`
+reports the same findings the editor shows for that file, and naming its folder reports them too.
+A package check is a different selection: it covers the selected package's files, so a file that
+belongs to no package, such as a sample under `editors/`, is not swept into some other package's
+check just because it is open in the editor. Name the file or its folder to check it from the CLI.
+
 There are no `va lint` or `va fix` commands. Typing either is an unknown-command error that points
 at `va check --lint`, `va check --fix`, and `va fmt`.
 
