@@ -65,6 +65,11 @@ type decl = {
   dannotated : bool;
       (** The declaration wrote its type in source. Inlay hints only fill in
           types the user did not write. *)
+  dmust_consume : string list;
+      (** Finisher names from #[must_consume(using = [...])] on a type. *)
+  dfinisher_for : string option;
+      (** Type this method finishes, when listed in its must-consume attribute.
+      *)
   dinitializer : Va_base.Span.t option;
       (** Span of the initializer a binding's name is not yet in scope inside.
           [None] for closure initializers, which may recurse. *)
@@ -99,6 +104,8 @@ val make :
   ?param_spans:(string * Va_base.Span.t * string) list ->
   ?synthetic:bool ->
   ?annotated:bool ->
+  ?must_consume:string list ->
+  ?finisher_for:string ->
   ?init_span:Va_base.Span.t ->
   unit ->
   decl

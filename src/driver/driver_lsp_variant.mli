@@ -21,6 +21,8 @@ val enum_decl :
   backing:Va_syntax.Ast.ty option ->
   error:bool ->
   variants:Va_syntax.Ast.variant list ->
+  ?must_consume:string list ->
+  unit ->
   Driver_lsp_decl.decl
 (** An [enum] or [enum(error)] declaration with its variants as children, each
     carrying its payload fields as children of its own. [backing] is the written

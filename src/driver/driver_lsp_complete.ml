@@ -401,7 +401,13 @@ let member_items ~cache ~roots ~documents ~uri target text dot partial_end =
           in
           List.map
             (fun member ->
-              let detail = Driver_lsp_infer.substitute subst member.ddetail in
+              let detail =
+                Driver_lsp_infer.substitute subst member.ddetail
+                ^
+                match member.dfinisher_for with
+                | Some type_name -> " (finishes must-consume " ^ type_name ^ ")"
+                | None -> ""
+              in
               Driver_lsp_item.decl_item member ~method_:(member.dkind = KFn)
                 ~detail)
             members

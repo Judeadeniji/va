@@ -62,6 +62,38 @@ writeFileSync(join(dir, "helper.va"), helper);
 writeFileSync(join(dir, "main.va"), main);
 writeFileSync(join(dir, "broken.va"), broken);
 writeFileSync(join(dir, "scratch.va"), scratch);
+
+// Must-consume fixture: hover names the finishers, completion marks
+// them, rename rewrites the using list, and a forgotten handle
+// publishes the same E0501 va check reports.
+const mustConsume = `#[must_consume(using = [close, detach])]
+pub struct Conn {
+    pub fd: i32
+}
+
+pub fn Conn.close(self: Conn): void {
+    return
+}
+
+pub fn Conn.detach(self: Conn): void {
+    return
+}
+
+pub fn Conn.ping(self: Conn): i32 {
+    return self.fd
+}
+
+fn use_it(conn: Conn): i32 {
+    const n = conn.ping()
+    conn.close()
+    return n
+}
+
+fn forget(conn: Conn): void {
+    return
+}
+`;
+writeFileSync(join(dir, "must_consume.va"), mustConsume);
 const imports = 'const fmt = @import("fmt")\nconst helper = @import("./helper")\n\nfn main(): i32 {\n    return helper.add(1, 2)\n}\n';
 writeFileSync(join(dir, "imports.va"), imports);
 // Definition matrix fixtures: repeated names across functions, inferred
@@ -740,7 +772,7 @@ try {
       caps.workspace.workspaceFolders.changeNotifications === true);
   notify("initialized", {});
 
-  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["args.va", argsText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText], ["ws/lib.va", wsLib], ["ws/main.va", wsMain], ["enums_helper.va", enumsHelper], ["enums.va", enumsText], ["enums_scratch.va", enumsScratch]]) {
+  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["args.va", argsText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText], ["ws/lib.va", wsLib], ["ws/main.va", wsMain], ["enums_helper.va", enumsHelper], ["enums.va", enumsText], ["enums_scratch.va", enumsScratch], ["must_consume.va", mustConsume]]) {
     notify("textDocument/didOpen", {
       textDocument: { uri: uri(name), languageId: "va", version: 1, text },
     });
@@ -751,6 +783,51 @@ try {
   );
   check("diagnostics on broken file", brokenDiag?.params.diagnostics.length > 0,
     JSON.stringify(brokenDiag));
+
+
+  const mcDoc = { uri: uri("must_consume.va") };
+  // Diagnostics are debounced and this file type-checks slower than
+  // the broken one; wait for its E0501 rather than a fixed sleep.
+  for (let waited = 0; waited < 10000; waited += 100) {
+    const ready = notifications.some(
+      (n) => n.method === "textDocument/publishDiagnostics" &&
+        n.params.uri === uri("must_consume.va") &&
+        n.params.diagnostics.some((d) => d.code === "E0501"),
+    );
+    if (ready) break;
+    await sleep(100);
+  }
+  const mcDiag = notifications.find(
+    (n) => n.method === "textDocument/publishDiagnostics" && n.params.uri === uri("must_consume.va"),
+  );
+  check("must-consume forgotten handle publishes E0501",
+    mcDiag?.params.diagnostics.some((d) => d.code === "E0501"),
+    JSON.stringify(mcDiag));
+  const mcHover = await request("textDocument/hover", at(mcDoc, 1, 13));
+  check("must-consume hover lists finishers",
+    JSON.stringify(mcHover).includes("Must-consume") &&
+      JSON.stringify(mcHover).includes("`close`") &&
+      JSON.stringify(mcHover).includes("`detach`"),
+    JSON.stringify(mcHover));
+  const finisherHover = await request("textDocument/hover", at(mcDoc, 5, 14));
+  check("finisher hover names the type it finishes",
+    JSON.stringify(finisherHover).includes("Finishes a must-consume `Conn`"),
+    JSON.stringify(finisherHover));
+  const mcCompletion = await request("textDocument/completion", at(mcDoc, 19, 9));
+  const mcItems = mcCompletion?.items ?? mcCompletion ?? [];
+  check("completion offers finishers marked as such",
+    mcItems.some((i) => i.label === "close" && i.detail.includes("finishes must-consume Conn")) &&
+      mcItems.some((i) => i.label === "detach" && i.detail.includes("finishes must-consume Conn")) &&
+      mcItems.some((i) => i.label === "ping" && !i.detail.includes("finishes must-consume")),
+    JSON.stringify(mcItems));
+  const mcRename = await request("textDocument/rename",
+    at(mcDoc, 5, 14, { newName: "shutdown" }));
+  const mcEdits = mcRename?.changes?.[uri("must_consume.va")] ?? [];
+  check("renaming a finisher rewrites the using list",
+    mcEdits.some((e) => e.range.start.line === 0 && e.newText === "shutdown") &&
+      mcEdits.some((e) => e.range.start.line === 5 && e.newText === "shutdown") &&
+      mcEdits.some((e) => e.range.start.line === 19 && e.newText === "shutdown"),
+    JSON.stringify(mcRename));
 
   const mainDoc = { uri: uri("main.va") };
   // Line 4 (0-based): "    const total = helper.add(p.x, p.y)"; add starts col 25.

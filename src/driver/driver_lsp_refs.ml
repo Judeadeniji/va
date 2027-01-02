@@ -140,6 +140,50 @@ let plausible_shape text (start, stop) =
       find 0
   | _ -> false
 
+(* Spans of finisher names in #[must_consume(using = [...])] lists in
+   the defining file that name this declaration: the annotated type
+   is the method's owner, receiver, or first parameter type. The
+   chain resolver does not resolve attribute names, so rename and
+   references add these explicitly, or renaming a finisher would
+   leave the attribute naming a method that no longer exists. *)
+let must_consume_using_spans target text (decl : decl) =
+  match decl.dfinisher_for with
+  | None -> []
+  | Some type_name ->
+      let file, _ = Va_syntax.Parser.parse_file_recover target text in
+      let module A = Va_syntax.Ast in
+      List.concat_map
+        (fun (item : A.item) ->
+          let annotated_name =
+            match item.idesc with
+            | A.Item_struct st -> Some st.sname.name
+            | A.Item_enum e -> Some e.ename.name
+            | A.Item_fn f -> Some f.fname.name
+            | _ -> None
+          in
+          if annotated_name <> Some type_name then []
+          else
+            List.concat_map
+              (fun (attr : A.attribute) ->
+                if attr.aname.name <> "must_consume" then []
+                else
+                  match (attr.aargs, attr.anamed) with
+                  | [], [ (key, value) ] when key.name = "using" -> (
+                      match value.edesc with
+                      | A.Expr_list elems ->
+                          List.filter_map
+                            (fun (e : A.expr) ->
+                              match e.edesc with
+                              | A.Expr_name [ id ] when id.name = decl.dname ->
+                                  Some
+                                    (id.nspan.Span.start_off, id.nspan.end_off)
+                              | _ -> None)
+                            elems
+                      | _ -> [])
+                  | _ -> [])
+              item.iattrs)
+        file.fitems
+
 let occurrences_of ?(roots = []) ~documents ~target uri text info =
   match info.decl with
   | None ->
@@ -233,13 +277,18 @@ let occurrences_of ?(roots = []) ~documents ~target uri text info =
                     |> List.exists (same_decl defining_path decl)
                 | None -> false)
           in
+          let using_spans =
+            if is_defining then must_consume_using_spans target doc_text decl
+            else []
+          in
           let token_occurrence span =
             let start, _ = span in
             let make oreplacement =
               Some
                 { ouri = doc_uri; otext = doc_text; ospan = span; oreplacement }
             in
-            if is_defining && span = decl_span then
+            if is_defining && List.mem span using_spans then make Plain
+            else if is_defining && span = decl_span then
               if List.mem span shorthands then make Binding_shorthand
               else make Plain
             else if List.mem span shorthands && shorthand_field_matches span

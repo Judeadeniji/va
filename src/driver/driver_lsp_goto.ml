@@ -270,10 +270,20 @@ let decl_hover_json ~cache ~roots ~documents ~target text decl (start, stop) =
         | None -> "")
     | _ -> ""
   in
+  let must_consume_note =
+    match (decl.dmust_consume, decl.dfinisher_for) with
+    | [], None -> ""
+    | (_ :: _ as finishers), _ ->
+        "\n\nMust-consume: finish each value exactly once using "
+        ^ String.concat ", " (List.map (fun name -> "`" ^ name ^ "`") finishers)
+        ^ "."
+    | _, Some type_name ->
+        "\n\nFinishes a must-consume `" ^ type_name ^ "` value."
+  in
   let value =
     "```va\n"
     ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
-    ^ "\n```" ^ alias_note decl ^ module_doc_part ^ members
+    ^ "\n```" ^ must_consume_note ^ alias_note decl ^ module_doc_part ^ members
     ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
   in
   JObj

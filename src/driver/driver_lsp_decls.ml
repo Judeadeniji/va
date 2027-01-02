@@ -309,6 +309,28 @@ let cached_decls cache ~uri target text compute =
         cache.order := evict !(cache.order);
         decls
 
+(* Finisher names written in #[must_consume(using = [...])], in
+   declaration order. Malformed attributes yield no names here; the
+   compiler diagnostic is the authority on the shape. *)
+let must_consume_finishers (item : A.item) =
+  List.concat_map
+    (fun (attr : A.attribute) ->
+      if attr.aname.name <> "must_consume" then []
+      else
+        match (attr.aargs, attr.anamed) with
+        | [], [ (key, value) ] when key.name = "using" -> (
+            match value.edesc with
+            | A.Expr_list elems ->
+                List.filter_map
+                  (fun (e : A.expr) ->
+                    match e.edesc with
+                    | A.Expr_name [ id ] -> Some id.name
+                    | _ -> None)
+                  elems
+            | _ -> [])
+        | _ -> [])
+    item.iattrs
+
 let declarations_uncached ~uri target text =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
   List.concat_map
@@ -352,6 +374,7 @@ let declarations_uncached ~uri target text =
                 | Some _ -> Some f.fname.name
                 | None -> None)
               ?parent:(A.owner_base_name f.fowner)
+              ~must_consume:(must_consume_finishers item)
               ();
           ]
       | A.Item_struct s ->
@@ -396,13 +419,16 @@ let declarations_uncached ~uri target text =
                    (Driver_lsp_variant.field_decl ~uri ~parent_pub:pub
                       ~parent:s.sname.name)
                    s.sfields)
+              ~must_consume:(must_consume_finishers item)
               ();
           ]
       | A.Item_enum e ->
           [
             Driver_lsp_variant.enum_decl ~uri ~doc ~full:item.ispan
               ~name:e.ename ~vis:e.evis ~backing:e.ebacking ~error:e.eerror
-              ~variants:e.evariants;
+              ~variants:e.evariants
+              ~must_consume:(must_consume_finishers item)
+              ();
           ]
       | A.Item_type_alias a ->
           [
@@ -436,6 +462,26 @@ let declarations_uncached ~uri target text =
           ]
       | A.Item_comptime _ | A.Item_invalid -> [])
     (List.mapi (fun index item -> (index, item)) file.fitems)
+  |> fun decls ->
+  (* A method listed in its type's #[must_consume(using = [...])]
+     carries that fact, so hover and completion can name it a
+     finisher without re-reading the attribute. *)
+  List.map
+    (fun decl ->
+      match
+        List.find_opt
+          (fun type_decl ->
+            type_decl.dmust_consume <> []
+            && List.mem decl.dname type_decl.dmust_consume
+            && (decl.dparent = Some type_decl.dname
+               || decl.dself = Some type_decl.dname
+               || decl.dfirst = Some type_decl.dname))
+          decls
+      with
+      | Some type_decl when decl.dkind = KFn ->
+          { decl with dfinisher_for = Some type_decl.dname }
+      | _ -> decl)
+    decls
 
 let declarations ?(uri = "") target text =
   cached_decls declarations_cache ~uri target text declarations_uncached

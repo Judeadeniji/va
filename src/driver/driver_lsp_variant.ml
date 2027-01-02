@@ -62,7 +62,8 @@ let variant_decl ~uri ~parent_pub ~parent ~discriminant (v : A.variant) =
       (List.map (field_decl ~uri ~parent_pub ~parent:qualified) v.vpayload)
     ~ty:[ parent ] ~parent ()
 
-let enum_decl ~uri ~doc ~full ~name ~vis ~backing ~error ~variants =
+let enum_decl ~uri ~doc ~full ~name ~vis ~backing ~error ~variants
+    ?(must_consume = []) () =
   let pub = is_pub vis in
   let detail =
     (if error then "enum(error) " else "enum ")
@@ -122,4 +123,4 @@ let enum_decl ~uri ~doc ~full ~name ~vis ~backing ~error ~variants =
     ^ "}"
   in
   make ~uri ~kind:KEnum ~name:name.A.name ~span:name.A.nspan ~full ~detail
-    ~hover ~doc ~pub ~children ()
+    ~hover ~doc ~pub ~children ~must_consume ()

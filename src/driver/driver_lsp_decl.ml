@@ -114,6 +114,12 @@ type decl = {
   dannotated : bool;
       (** The declaration wrote its type in source. Inlay hints only fill in
           types the user did not write. *)
+  dmust_consume : string list;
+      (** Finisher names from #[must_consume(using = [...])] on a type
+          declaration. Empty for ordinary declarations. *)
+  dfinisher_for : string option;
+      (** Type name this method finishes, when it is listed in that type's
+          #[must_consume(using = [...])]. *)
   dinitializer : Span.t option;
       (** Span of the initializer a binding's name is not yet in scope inside,
           so [const x = x + 1] still sees an outer [x]. A closure initializer is
@@ -123,7 +129,8 @@ type decl = {
 let make ~uri ~kind ~name ~span ~full ~detail ?(note = "") ?(hover = "")
     ?(doc = "") ?(pub = false) ?(pkg = false) ?(params = []) ?(children = [])
     ?ty ?import ?self ?first ?method_ ?parent ?init ?(param_spans = [])
-    ?(synthetic = false) ?(annotated = false) ?init_span () =
+    ?(synthetic = false) ?(annotated = false) ?(must_consume = []) ?finisher_for
+    ?init_span () =
   {
     dname = name;
     dspan = span;
@@ -148,6 +155,8 @@ let make ~uri ~kind ~name ~span ~full ~detail ?(note = "") ?(hover = "")
     dparam_spans = param_spans;
     dsynthetic = synthetic;
     dannotated = annotated;
+    dmust_consume = must_consume;
+    dfinisher_for = finisher_for;
     dinitializer = init_span;
   }
 
