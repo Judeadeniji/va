@@ -356,6 +356,7 @@ fn work(): i32 {
       %v1: Box = aggregate record Box (%v0)
       alloca %b.0: Box
       store %b.0, %v1
+      defer_register b
       %v2: i32 = const 1
       alloca %x.1: i32
       store %x.1, %v2
@@ -372,22 +373,27 @@ fn work(): i32 {
       %v19: i32 = extract %v18, n
       %v20: i32 = load %x.1
       %v21: i32 = add.checked %v19, %v20 unwind bb1
+      defer_cleanup x.defer
       %v22: (fn (v: i32): void) = fn_ref sink
       %v23: i32 = load %x.defer.2
       %v24: void = call %v22(%v23) unwind bb2
+      defer_cleanup b
       %v25: *Box = addr_of %b.0
       %v26: (fn (self: *Box): void) = fn_ref Box$deinit
       %v27: void = call_method %v26(%v25)
       return %v21
     bb1 unwind:
+      defer_cleanup x.defer
       %v7: (fn (v: i32): void) = fn_ref sink
       %v8: i32 = load %x.defer.2
       %v9: void = call %v7(%v8) unwind bb2
+      defer_cleanup b
       %v13: *Box = addr_of %b.0
       %v14: (fn (self: *Box): void) = fn_ref Box$deinit
       %v15: void = call_method %v14(%v13)
       resume_panic
     bb2 unwind:
+      defer_cleanup b
       %v10: *Box = addr_of %b.0
       %v11: (fn (self: *Box): void) = fn_ref Box$deinit
       %v12: void = call_method %v11(%v10)

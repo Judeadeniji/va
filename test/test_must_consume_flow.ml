@@ -576,7 +576,7 @@ pub fn main(): i32 {
     defer pointer only:
     ok
     defer pointer then finish:
-    E0502: `o` was already moved or finished, so this Owner cannot be used again
+    E0502: `o` is already scheduled to be finished by a `defer`, so it cannot also be finished or moved here
     defer pointer then reassign:
     E0501: `o` is overwritten before being finished with. Finish this Owner first, using one of: `deinit(self: *Owner): void`
     errdefer pointer transfer:

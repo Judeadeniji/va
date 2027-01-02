@@ -62,7 +62,7 @@ let collect_strings ?source (m : Mir.module_) =
               | Mir.Is_null _ | Mir.Make_slice _ | Mir.Slice_len _
               | Mir.Bounds_check _ | Mir.Utf8_boundary_check _
               | Mir.Make_range _ | Mir.Closure _ | Mir.Asm _ | Mir.Global_ref _
-              | Mir.Fn_ref _ | Mir.Fn_value _ | Mir.Discriminant _ ->
+              | Mir.Fn_ref _ | Mir.Fn_value _ | Mir.Discriminant _ | Mir.Defer_mark _ ->
                   ())
             block.Mir.binstrs)
         fn.Mir.fblocks)
@@ -614,7 +614,7 @@ let collect_declarations ctx (m : Mir.module_) local_names =
               | Mir.Unwrap_optional _ | Mir.Is_null _ | Mir.Make_slice _
               | Mir.Slice_len _ | Mir.Bounds_check _ | Mir.Utf8_boundary_check _
               | Mir.Make_range _ | Mir.Closure _ | Mir.Asm _ | Mir.Global_ref _
-              | Mir.Discriminant _ ->
+              | Mir.Discriminant _ | Mir.Defer_mark _ ->
                   ())
             block.Mir.binstrs)
         fn.Mir.fblocks)

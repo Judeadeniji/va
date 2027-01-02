@@ -310,7 +310,7 @@ let summaries_of decls tables (fn : Mir.fn) =
     | Mir.Make_optional None
     | Mir.Is_error _ | Mir.Is_null _ | Mir.Slice_len _ | Mir.Bounds_check _
     | Mir.Utf8_boundary_check _ | Mir.Make_range _ | Mir.Asm _
-    | Mir.Discriminant _ ->
+    | Mir.Discriminant _ | Mir.Defer_mark _ ->
         ()
   in
   let rec iterate rounds =

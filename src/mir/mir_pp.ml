@@ -120,6 +120,12 @@ let instr_desc = function
   | Mir.Fn_ref p -> "fn_ref " ^ path p
   | Mir.Fn_value p -> "fn_value " ^ path p
   | Mir.Discriminant (v, p) -> "is_variant " ^ value v ^ ", " ^ path p
+  | Mir.Defer_mark (slot, mark) ->
+      (match mark with
+        | Mir.Defer_register -> "defer_register "
+        | Mir.Errdefer_register -> "errdefer_register "
+        | Mir.Defer_cleanup -> "defer_cleanup ")
+      ^ slot.Mir.sname
 
 let instr_to_string (i : Mir.instr) =
   let lhs =

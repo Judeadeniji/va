@@ -31,3 +31,4 @@ let operands_of = function
   | Mir.Closure (_, captures) -> captures
   | Mir.Asm (_, operands, _) -> List.map fst operands
   | Mir.Discriminant (v, _) -> [ v ]
+  | Mir.Defer_mark _ -> []

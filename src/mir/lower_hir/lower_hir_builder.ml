@@ -146,7 +146,7 @@ let panics = function
   | Mir.Extract _ | Mir.Make_optional _ | Mir.Make_error_union _
   | Mir.Is_error _ | Mir.Unwrap_error _ | Mir.Is_null _ | Mir.Make_slice _
   | Mir.Slice_len _ | Mir.Make_range _ | Mir.Closure _ | Mir.Global_ref _
-  | Mir.Fn_ref _ | Mir.Fn_value _ | Mir.Discriminant _ ->
+  | Mir.Fn_ref _ | Mir.Fn_value _ | Mir.Discriminant _ | Mir.Defer_mark _ ->
       false
 
 let push_scope st =
@@ -164,6 +164,20 @@ let bind st name slot =
   | scope :: rest -> st.scopes <- ((name, slot) :: scope) :: rest
   | [] -> st.scopes <- [ [ (name, slot) ] ]
 
+(* Flow-checking marker only: a by-reference defer capture has no
+   snapshot store to mark its obligation as scheduled, and the
+   cleanup body is the scheduled finish itself. *)
+let emit_defer_mark st slot mark span =
+  ensure_open st span;
+  st.current.binstrs_rev <-
+    {
+      Mir.iresult = None;
+      idesc = Mir.Defer_mark (slot, mark);
+      ispan = span;
+      iunwind = None;
+    }
+    :: st.current.binstrs_rev
+
 let rec cleanup_then ops st ~error ~entries term span =
   (* Already diverging (a [never] expression terminated the block):
      defers run through the panic unwind edge, and emitting them
@@ -180,6 +194,10 @@ let rec cleanup_then ops st ~error ~entries term span =
             st.defers <- rest;
             push_scope st;
             List.iter (fun (n, slot) -> bind st n slot) entry.dcaptures;
+            List.iter
+              (fun (_, slot) ->
+                emit_defer_mark st slot Mir.Defer_cleanup entry.dexpr.Hir.espan)
+              entry.dcaptures;
             ignore (ops.expr st entry.dexpr);
             pop_scope st;
             if is_terminated st then ensure_open st span;
@@ -424,6 +442,9 @@ let register_defer st expr is_err =
                allocated through views after the defer was scheduled.
                A snapshot copy would go stale and leak or double-free
                the difference. *)
+            emit_defer_mark st slot
+              (if is_err then Mir.Errdefer_register else Mir.Defer_register)
+              expr.Hir.espan;
             Some (name, slot)
         | Some slot ->
             let copy =
@@ -447,7 +468,11 @@ let register_defer st expr is_err =
              where the body runs, exactly as for allocator owners. *)
           match resolve name with
           | None -> None
-          | Some slot -> Some (name, slot))
+          | Some slot ->
+              emit_defer_mark st slot
+                (if is_err then Mir.Errdefer_register else Mir.Defer_register)
+                expr.Hir.espan;
+              Some (name, slot))
         byref
   in
   st.defers <-

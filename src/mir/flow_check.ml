@@ -82,6 +82,32 @@ let check_exits ctx st (fn : Mir.fn) term =
     | Some vid -> List.assoc_opt vid st.origins
     | None -> None
   in
+  (* A value scheduled by [defer] is finished by the cleanup on
+     this exit, so returning it would hand the caller a second
+     owner of the same obligation. [errdefer] cleanup does not
+     run on a success return, so returning it is the transfer
+     that discharges the obligation. *)
+  (match (term.Mir.tdesc, returned_vid) with
+  | Mir.Return (Some v), Some vid
+    when Flow_check_mc.must_consume_in ctx.mc ctx.decls ctx.module_name
+           v.Mir.vty -> (
+      let root_sid =
+        match List.assoc_opt vid st.extracted with
+        | Some (sid, _, _, _) -> Some sid
+        | None -> returned_slot
+      in
+      match root_sid with
+      | Some sid
+        when (slot_state st sid).deferred = Deferred
+             || (slot_state st sid).deferred = Cleanup_deferred ->
+          report ctx
+            (diag "E0502" span
+               (Printf.sprintf
+                  "`%s` is already scheduled to be finished by a `defer`, so \
+                   it cannot also be returned here"
+                  v.Mir.vname))
+      | _ -> ())
+  | _ -> ());
   (match (term.Mir.tdesc, returned_slot) with
   | Mir.Return (Some v), Some sid
     when (slot_state st sid).pinned
@@ -93,7 +119,10 @@ let check_exits ctx st (fn : Mir.fn) term =
   List.iter
     (fun slot ->
       if
-        Some slot.Mir.sid <> returned_slot
+        (* The errdefer snapshot is the cleanup copy; the origin
+           binding carries the obligation on the success path. *)
+        (not (String.ends_with ~suffix:".errdefer" slot.Mir.sname))
+        && Some slot.Mir.sid <> returned_slot
         && not
              (match returned_vid with
              | Some vid ->

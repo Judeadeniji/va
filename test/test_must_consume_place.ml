@@ -292,3 +292,205 @@ pub fn main(): i32 {
     pointer finisher both fields:
     ok
     |}]
+
+let%expect_test "must_consume defer obligation identity" =
+  case "defer then borrow"
+    {|pub fn main(): i32 {
+    var b = make()
+    defer b.close()
+    return b.get()
+}
+|};
+  case "defer pointer then borrow"
+    {|pub fn main(): i32 {
+    var b = make()
+    defer b.deinit()
+    return b.get()
+}
+|};
+  case "defer then return"
+    {|pub fn f(): Box {
+    var b = make()
+    defer b.close()
+    return b
+}
+pub fn main(): i32 {
+    var b = f()
+    b.close()
+    return 0
+}
+|};
+  case "defer pointer then return"
+    {|pub fn f(): Box {
+    var b = make()
+    defer b.deinit()
+    return b
+}
+pub fn main(): i32 {
+    var b = f()
+    b.close()
+    return 0
+}
+|};
+  case "defer then move"
+    {|pub fn consume(b: Box): void {
+    b.close()
+}
+pub fn main(): i32 {
+    var b = make()
+    defer b.close()
+    consume(b)
+    return 0
+}
+|};
+  case "defer field then borrow"
+    {|pub fn main(): i32 {
+    var h = Holder { b: make(), n: 1 }
+    defer h.b.close()
+    return h.b.get() + h.n
+}
+|};
+  case "defer reassign then finish new"
+    {|pub fn main(): i32 {
+    var b = make()
+    defer b.close()
+    b = make()
+    b.close()
+    return 0
+}
+|};
+  case "conditional defer"
+    {|pub fn main(): i32 {
+    var b = make()
+    if b.v == 7 {
+        defer b.close()
+    }
+    return 0
+}
+|};
+  case "conditional defer else finish"
+    {|pub fn main(): i32 {
+    var b = make()
+    if b.v == 7 {
+        defer b.close()
+    } else {
+        b.close()
+    }
+    return 0
+}
+|};
+  [%expect {|
+    defer then borrow:
+    ok
+    defer pointer then borrow:
+    ok
+    defer then return:
+    E0502: `b` is already scheduled to be finished by a `defer`, so it cannot also be returned here
+    defer pointer then return:
+    E0502: `b` is already scheduled to be finished by a `defer`, so it cannot also be returned here
+    defer then move:
+    E0502: `b` is already scheduled to be finished by a `defer`, so it cannot also be finished or moved here
+    E0502: `b` was already finished with, so this Box cannot be used again
+    defer field then borrow:
+    ok
+    defer reassign then finish new:
+    ok
+    conditional defer:
+    E0501: `b` is never finished on the exit path. Finish this Box exactly once using one of: `close(self: Box): void`; `deinit(self: *Box): void`, or transfer it to the caller by returning it
+    conditional defer else finish:
+    ok
+    |}]
+
+let%expect_test "must_consume errdefer obligation identity" =
+  case "errdefer then return success"
+    {|enum(error) E { Bad }
+pub fn f(fail: bool): Box | E {
+    var b = make()
+    errdefer b.close()
+    if fail {
+        return E.Bad
+    }
+    return b
+}
+pub fn main(): i32 {
+    const r = f(false)
+    if @is_error(r) {
+        return 1
+    }
+    var b = r
+    b.close()
+    return 0
+}
+|};
+  case "errdefer pointer then return success"
+    {|enum(error) E { Bad }
+pub fn f(fail: bool): Box | E {
+    var b = make()
+    errdefer b.deinit()
+    const n = b.get()
+    _ = n
+    if fail {
+        return E.Bad
+    }
+    return b
+}
+pub fn main(): i32 {
+    const r = f(false)
+    if @is_error(r) {
+        return 1
+    }
+    var b = r
+    b.close()
+    return 0
+}
+|};
+  case "errdefer success forgotten"
+    {|enum(error) E { Bad }
+pub fn f(fail: bool): i32 | E {
+    var b = make()
+    errdefer b.close()
+    if fail {
+        return E.Bad
+    }
+    return 0
+}
+pub fn main(): i32 {
+    const r = f(false)
+    if @is_error(r) {
+        return 1
+    }
+    return r
+}
+|};
+  case "errdefer then move"
+    {|enum(error) E { Bad }
+pub fn consume(b: Box): void {
+    b.close()
+}
+pub fn f(fail: bool): i32 | E {
+    var b = make()
+    errdefer b.close()
+    consume(b)
+    if fail {
+        return E.Bad
+    }
+    return 0
+}
+pub fn main(): i32 {
+    const r = f(false)
+    if @is_error(r) {
+        return 1
+    }
+    return r
+}
+|};
+  [%expect {|
+    errdefer then return success:
+    ok
+    errdefer pointer then return success:
+    ok
+    errdefer success forgotten:
+    E0501: `b` is never finished on the exit path. Finish this Box exactly once using one of: `close(self: Box): void`; `deinit(self: *Box): void`, or transfer it to the caller by returning it
+    errdefer then move:
+    E0502: `b` is already scheduled to be finished by a `defer`, so it cannot also be finished or moved here
+    |}]

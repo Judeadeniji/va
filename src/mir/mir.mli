@@ -64,6 +64,12 @@ type aggregate_kind =
   | Agg_record of string list option * string list
   | Agg_variant of string list
 
+(* A defer or errdefer registration or cleanup boundary for a
+   binding captured by reference (a pointer-receiver finisher or
+   an allocator owner), where no snapshot store marks the
+   obligation as scheduled. Flow checking only; no code. *)
+type defer_mark = Defer_register | Errdefer_register | Defer_cleanup
+
 type instr_desc =
   | Const of Hir.literal_kind * string
   | Null
@@ -109,6 +115,7 @@ type instr_desc =
   | Fn_ref of string list
   | Fn_value of string list
   | Discriminant of value * string list
+  | Defer_mark of slot * defer_mark
       (** Enum/error variant test for switch dispatch; result is bool. Tag
           numbering is Phase 4 layout (D-ERR-12). *)
 

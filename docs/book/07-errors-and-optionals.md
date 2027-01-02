@@ -243,6 +243,8 @@ cleanup after failure
 
 The success call runs only the `defer`. The failing call runs both, in reverse registration order: deferred blocks run last-in, first-out, across `defer` and `errdefer` together. This program exits with code 42.
 
+Cleanup follows the obligation it was registered for. Scheduling `defer conn.close()` discharges the must-consume obligation (chapter 8): borrowing `conn` afterwards is fine, but finishing it again, moving it to another owner, or returning it is a compile error, because the cleanup would finish the same handle a second time. Reassigning the binding after the `defer` starts a fresh obligation for the new value, which must be finished or transferred on its own. `errdefer conn.close()` is the mirror image: the obligation is still owed on the success path, so returning `conn` to the caller is the transfer that discharges it, forgetting it on success is an error, and moving or finishing it before an error exit is an error because the cleanup would run on that exit.
+
 Two rules keep cleanup predictable. The return value is taken before deferred blocks run, so a `defer` cannot change the result; it releases resources, it does not edit answers. And `?` is not allowed inside `defer` (`error[E0311]: postfix \`?\` is not allowed inside defer`): cleanup that can fail has nowhere to propagate to, so it must handle its own failure or panic.
 
 ## Discarding an error

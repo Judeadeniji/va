@@ -46,6 +46,7 @@ let clone_loop ctx lp unwrap =
     | Mir.Asm (text, args, clobbers) ->
         Mir.Asm (text, List.map (fun (v, s) -> (value v, s)) args, clobbers)
     | Mir.Discriminant (v, path) -> Mir.Discriminant (value v, path)
+    | Mir.Defer_mark _ as d -> d
   in
   let header_bid = fresh_bid ctx in
   let body_bid = fresh_bid ctx in

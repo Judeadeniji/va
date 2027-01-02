@@ -647,3 +647,4 @@ let emit_instr st (instr : Mir.instr) =
       assign_typed st result
         (Printf.sprintf "icmp eq i32 %s, %d" tag
            (T.variant_index ctx v.Mir.vty path))
+  | Mir.Defer_mark _ -> ()

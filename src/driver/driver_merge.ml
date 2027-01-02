@@ -224,6 +224,7 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
       | Mir.Discriminant (v, [ name; variant ]) when List.mem name type_names ->
           Mir.Discriminant (qv v, [ prefix; name; variant ])
       | Mir.Discriminant (v, path) -> Mir.Discriminant (qv v, path)
+      | Mir.Defer_mark (slot, mark) -> Mir.Defer_mark (qslot slot, mark)
     in
     { instr with Mir.idesc; iresult = Option.map qvalue instr.Mir.iresult }
   in

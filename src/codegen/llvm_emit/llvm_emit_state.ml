@@ -69,7 +69,7 @@ let escaped_slots_of (fn : Mir.fn) =
           | Mir.Make_slice _ | Mir.Slice_len _ | Mir.Bounds_check _
           | Mir.Utf8_boundary_check _ | Mir.Make_range _ | Mir.Closure _
           | Mir.Asm _ | Mir.Global_ref _ | Mir.Fn_ref _ | Mir.Fn_value _
-          | Mir.Discriminant _ ->
+          | Mir.Discriminant _ | Mir.Defer_mark _ ->
               None)
         block.Mir.binstrs)
     fn.Mir.fblocks
@@ -417,7 +417,7 @@ let instr_can_panic ctx local_fns can consts origins (instr : Mir.instr) =
   | Mir.Make_optional _ | Mir.Make_error_union _ | Mir.Is_error _
   | Mir.Unwrap_error _ | Mir.Is_null _ | Mir.Make_slice _ | Mir.Slice_len _
   | Mir.Make_range _ | Mir.Closure _ | Mir.Global_ref _ | Mir.Fn_ref _
-  | Mir.Fn_value _ | Mir.Discriminant _ ->
+  | Mir.Fn_value _ | Mir.Discriminant _ | Mir.Defer_mark _ ->
       false
   | Mir.Bounds_check _ | Mir.Utf8_boundary_check _ | Mir.Unwrap_optional _
   | Mir.Asm _ ->

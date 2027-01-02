@@ -10,11 +10,12 @@ type oblig_state =
   | Consumed
 
 type init_state = Init | Uninit | Maybe_init
+type defer_kind = Not_deferred | Deferred | Errdeferred | Cleanup_deferred
 
 type slot_state = {
   init : init_state;
   oblig : oblig_state;
-  deferred : bool;
+  deferred : defer_kind;
   pinned : bool;
 }
 
@@ -32,6 +33,7 @@ type state = {
   finished : Span.t list;
   covered : Span.t list;
   zero_values : int list;
+  defer_links : (int * int) list;
 }
 
 type ctx = {

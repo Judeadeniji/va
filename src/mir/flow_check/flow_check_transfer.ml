@@ -11,10 +11,19 @@ type oblig_state =
 
 type init_state = Init | Uninit | Maybe_init
 
+(* Cleanup scheduled for a slot obligation. [Deferred] cleanup
+   runs on every exit, so the obligation is discharged by the
+   cleanup and cannot be moved, finished, or returned meanwhile.
+   [Errdeferred] cleanup runs only on an error exit, so the
+   obligation is still owed on the success path and may be
+   returned to the caller, but moving or finishing it before an
+   error exit would let the cleanup finish it a second time. *)
+type defer_kind = Not_deferred | Deferred | Errdeferred | Cleanup_deferred
+
 type slot_state = {
   init : init_state;
   oblig : oblig_state;
-  deferred : bool;
+  deferred : defer_kind;
   (* An allocator view was taken from the inline owner in this
      slot, so the owner value cannot move: the view points at this
      slot. Cleared when the owner is finished or overwritten. *)
@@ -48,6 +57,9 @@ type state = {
      allocator-owner slot creates no obligation: a zero owner is
      not an owner. *)
   zero_values : int list;
+  (* Defer snapshot slot -> origin slot. Finishing the snapshot
+     in cleanup discharges the origin obligation. *)
+  defer_links : (int * int) list;
 }
 
 let empty_state =
@@ -65,13 +77,19 @@ let empty_state =
     finished = [];
     covered = [];
     zero_values = [];
+    defer_links = [];
   }
 
 let slot_state st sid =
   match List.assoc_opt sid st.slots with
   | Some s -> s
   | None ->
-      { init = Uninit; oblig = No_oblig; deferred = false; pinned = false }
+      {
+        init = Uninit;
+        oblig = No_oblig;
+        deferred = Not_deferred;
+        pinned = false;
+      }
 
 let set_slot st sid s =
   { st with slots = (sid, s) :: List.remove_assoc sid st.slots }
@@ -113,7 +131,8 @@ let join_state a b =
             {
               init = join_init sa.init sb.init;
               oblig = join_oblig sa.oblig sb.oblig;
-              deferred = sa.deferred && sb.deferred;
+              deferred =
+                (if sa.deferred = sb.deferred then sa.deferred else Not_deferred);
               pinned = sa.pinned || sb.pinned;
             } ))
         slot_ids;
@@ -152,6 +171,8 @@ let join_state a b =
     covered = List.sort_uniq compare (a.covered @ b.covered);
     zero_values =
       List.filter (fun vid -> List.mem vid b.zero_values) a.zero_values;
+    defer_links =
+      List.filter (fun pair -> List.mem pair b.defer_links) a.defer_links;
   }
 
 let state_equal a b =
@@ -173,6 +194,7 @@ let state_equal a b =
   && List.sort compare a.slot_depths = List.sort compare b.slot_depths
   && a.scope_depth = b.scope_depth
   && List.sort compare a.zero_values = List.sort compare b.zero_values
+  && List.sort compare a.defer_links = List.sort compare b.defer_links
 
 let diag code span message = Diagnostic.error ~code ~span message
 let ty_name ty = Hir_pp.ty_to_string ty
@@ -403,6 +425,15 @@ let report ctx d =
             ctx.diags)
   then ctx.diags <- d :: ctx.diags
 
+(* Finishing a defer snapshot in cleanup discharges the origin
+   obligation it was copied from. *)
+let discharge_defer_link st sid =
+  match List.assoc_opt sid st.defer_links with
+  | Some origin when (slot_state st sid).oblig = Consumed ->
+      let orig = slot_state st origin in
+      set_slot st origin { orig with oblig = Consumed }
+  | _ -> st
+
 (* Restoring an obligation a borrow put back must also un-finish
    its span: the extract that covered the root recorded the span
    as finished, and the exit check would otherwise suppress the
@@ -433,9 +464,11 @@ let finish_place ctx st span sid path root_ty =
           finished again");
     st)
   else
-    discharge_root_if_covered ctx
-      { st with taken = (sid, path, true) :: st.taken }
-      sid root_ty
+    discharge_defer_link
+      (discharge_root_if_covered ctx
+         { st with taken = (sid, path, true) :: st.taken }
+         sid root_ty)
+      sid
 
 (* Allocator owner methods borrow or finish through a pointer
    receiver, so they are recognized by callee identity and receiver
@@ -556,11 +589,23 @@ let check_value_use ctx st v span =
    repeated field is rejected by the taken check in [Extract]. *)
 let check_extract_use ctx st v span =
   match place_of st v with
-  | Some (sid, _, _, _) when List.exists (fun (s, _, _) -> s = sid) st.taken ->
+  | Some (sid, _, _, _)
+    when List.exists (fun (s, _, _) -> s = sid) st.taken
+         || (slot_state st sid).deferred <> Not_deferred ->
+      (* Sibling extraction, and borrowing or reading a place
+         whose finish is scheduled by a defer: the cleanup owns
+         finishing it, and a move or finish here is rejected
+         where it is consumed. *)
       ()
   | _ -> check_value_use ctx st v span
 
-let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
+let consume_value ?(allow_taken = false) ?(allow_pinned = false)
+    ?(allow_errdeferred = false) ctx st v span =
+  let scheduled kind =
+    kind = Deferred
+    || kind = Errdeferred && (not allow_errdeferred)
+       && match v.Mir.vty with Hir.Ty_error_union _ -> false | _ -> true
+  in
   check_value_use ctx st v span;
   (match List.assoc_opt v.Mir.vid st.origins with
   | Some sid
@@ -584,7 +629,8 @@ let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
       report ctx (pin_diag span v.Mir.vname v.Mir.vty)
   | _ -> ());
   (match List.assoc_opt v.Mir.vid st.origins with
-  | Some sid when (slot_state st sid).deferred && must_consume ctx v.Mir.vty ->
+  | Some sid
+    when scheduled (slot_state st sid).deferred && must_consume ctx v.Mir.vty ->
       report ctx
         (diag "E0502" span
            (Printf.sprintf
@@ -612,7 +658,7 @@ let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
                 so the whole value cannot be copied or moved now: that would \
                 duplicate the taken handle. Finish the remaining handles where \
                 they are");
-        if (slot_state st sid).deferred then
+        if scheduled (slot_state st sid).deferred then
           report ctx
             (diag "E0502" span
                (Printf.sprintf
@@ -625,7 +671,9 @@ let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
                (fun (s, taken_path, _) -> not (s = sid && taken_path = path))
                st.taken
         in
-        discharge_root_if_covered ctx { st with taken } sid root_ty
+        discharge_defer_link
+          (discharge_root_if_covered ctx { st with taken } sid root_ty)
+          sid
     | Some _ | None -> st
   in
   match value_oblig st v with
@@ -637,7 +685,9 @@ let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
       match List.assoc_opt v.Mir.vid st.origins with
       | Some sid ->
           let ss = slot_state st sid in
-          set_slot st sid { ss with oblig = Consumed }
+          discharge_defer_link
+            (set_slot st sid { ss with oblig = Consumed })
+            sid
       | None -> st)
   | No_oblig | Consumed -> st
 
@@ -691,9 +741,11 @@ let discharge_place ctx st v =
              (fun (s, taken_path, _) -> not (s = sid && taken_path = path))
              st.taken
       in
-      discharge_root_if_covered ctx
-        (set_value { st with taken } v No_oblig)
-        sid root_ty
+      discharge_defer_link
+        (discharge_root_if_covered ctx
+           (set_value { st with taken } v No_oblig)
+           sid root_ty)
+        sid
   | _ -> discharge_value st v
 
 (* Returning a value taken from a place covers the root slot
@@ -726,6 +778,15 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
             (slot.Mir.sid, st.scope_depth)
             :: List.remove_assoc slot.Mir.sid st.slot_depths;
         }
+    | Mir.Defer_mark (slot, mark) ->
+        let ss = slot_state st slot.Mir.sid in
+        let deferred =
+          match mark with
+          | Mir.Defer_register -> Deferred
+          | Mir.Errdefer_register -> Errdeferred
+          | Mir.Defer_cleanup -> Cleanup_deferred
+        in
+        set_slot st slot.Mir.sid { ss with deferred }
     | Mir.Addr_of slot ->
         let ss = slot_state st slot.Mir.sid in
         (match ss.oblig with
@@ -733,7 +794,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           when (Mir.contains_allocator_owner_ty_in ctx.decls slot.Mir.sty
                || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
                     ctx.module_name slot.Mir.sty)
-               && (not ss.deferred)
+               && ss.deferred = Not_deferred
                && not (List.exists (fun (s, _, _) -> s = slot.Mir.sid) st.taken)
           ->
             report ctx
@@ -742,8 +803,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                     "`%s` was already moved or finished, so this %s cannot be \
                      used again"
                     slot.Mir.sname (ty_name slot.Mir.sty)))
-        | _
-          when ss.deferred
+        | Consumed
+          when (ss.deferred = Deferred || ss.deferred = Errdeferred)
                && Mir.contains_allocator_owner_ty_in ctx.decls slot.Mir.sty ->
             report ctx
               (diag "E0502" span
@@ -766,7 +827,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         | Consumed
           when (must_consume ctx slot.Mir.sty
                || match slot.Mir.sty with Hir.Ty_fn _ -> true | _ -> false)
-               && (not ss.deferred)
+               && ss.deferred = Not_deferred
                (* A container with some fields taken out may be loaded
                   again to take a sibling field; extraction rejects a
                   repeated field and whole-value copy rejects any
@@ -779,7 +840,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                     "`%s` was already finished with, so this %s cannot be used \
                      again"
                     slot.Mir.sname (ty_name slot.Mir.sty)))
-        | Maybe_live o when must_consume ctx slot.Mir.sty && not ss.deferred ->
+        | Maybe_live o
+          when must_consume ctx slot.Mir.sty && ss.deferred = Not_deferred ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
@@ -797,7 +859,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           match (slot.Mir.sty, ss.oblig) with
           | Hir.Ty_fn _, (Live _ | Maybe_live _) -> true
           | _ -> false)
-          && (not ss.deferred)
+          && ss.deferred = Not_deferred
           && match ss.oblig with Live _ | Maybe_live _ -> true | _ -> false
         then set_slot st slot.Mir.sid { ss with oblig = Consumed }
         else st
@@ -914,14 +976,39 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                       (match origin_oblig with
                       | (Live _ | Maybe_live _) as o -> o
                       | No_oblig | Consumed -> orig.oblig);
-                    deferred = false;
+                    deferred = Not_deferred;
                   }
             | None -> st
           else if is_defer_snapshot then
             match List.assoc_opt v.Mir.vid st.origins with
             | Some sid ->
                 let orig = slot_state st sid in
-                set_slot st sid { orig with oblig = Consumed; deferred = true }
+                let st =
+                  {
+                    st with
+                    defer_links =
+                      (slot.Mir.sid, sid)
+                      :: List.remove_assoc slot.Mir.sid st.defer_links;
+                  }
+                in
+                if is_errdefer_snapshot then
+                  (* Errdefer cleanup runs only on an error exit:
+                     the origin obligation is still owed on the
+                     success path, where it may be returned to
+                     the caller. The snapshot finish in cleanup
+                     discharges it through the link. *)
+                  set_slot st sid
+                    {
+                      orig with
+                      oblig =
+                        (match origin_oblig with
+                        | (Live _ | Maybe_live _) as o -> o
+                        | No_oblig | Consumed -> orig.oblig);
+                      deferred = Errdeferred;
+                    }
+                else
+                  set_slot st sid
+                    { orig with oblig = Consumed; deferred = Deferred }
             | None -> st
           else st
         in
@@ -940,8 +1027,20 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               List.filter (fun (sid, _, _) -> sid <> slot.Mir.sid) st.taken;
           }
         in
+        (* Reassigning a binding whose old value is scheduled by
+           a defer snapshot starts a fresh obligation: the
+           cleanup finishes the snapshot copy, and the new value
+           must be finished or transferred on its own. *)
+        let deferred =
+          if
+            ss.oblig = Consumed
+            && (ss.deferred = Deferred || ss.deferred = Cleanup_deferred)
+            && not is_defer_snapshot
+          then Not_deferred
+          else ss.deferred
+        in
         set_slot st slot.Mir.sid
-          { init = Init; oblig; deferred = ss.deferred; pinned = false }
+          { init = Init; oblig; deferred; pinned = false }
     | Mir.Call (callee, args, _) ->
         let path =
           Mir.normalize_stdlib_path
@@ -973,7 +1072,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                   let ss = slot_state st sid in
                   if
                     (om.om_method = "reset" || om.om_method = "reset_free")
-                    && ss.deferred
+                    && (ss.deferred = Deferred || ss.deferred = Errdeferred)
+                    && ss.oblig = Consumed
                     &&
                     match ss.oblig with
                     | Live _ | Maybe_live _ -> true
@@ -1029,15 +1129,16 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                 with
                 | Hir.Ty_pointer _, Some sid -> (
                     let ss = slot_state acc sid in
-                    if ss.deferred then
+                    if ss.deferred = Deferred || ss.deferred = Errdeferred then
                       report ctx
                         (diag "E0502" span
                            (Printf.sprintf
-                              "`%s` is already scheduled to be finished by \
-                               a                                `defer`, so it \
-                               cannot also be finished or \
-                               moved                                here"
-                              arg.Mir.vname));
+                              "`%s` is already scheduled to be finished by a \
+                               `defer`, so it cannot also be finished or moved \
+                               here"
+                              (match String.split_on_char '.' arg.Mir.vname with
+                              | "addr" :: rest -> String.concat "." rest
+                              | _ -> arg.Mir.vname)));
                     if
                       (match List.assoc_opt arg.Mir.vid acc.addr_fields with
                         | Some (_, path, _) -> path = ""
@@ -1211,7 +1312,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                             in
                             match (ss.oblig, oblig) with
                             | Consumed, (Live _ | Maybe_live _)
-                              when (not ss.deferred)
+                              when ss.deferred <> Deferred
                                    && not
                                         (List.exists
                                            (fun (s, _, _) -> s = sid)
@@ -1484,7 +1585,12 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
             | _ -> ())
           vs;
         List.fold_left (fun acc v -> consume_value ctx acc v span) st vs
-    | Mir.Make_error_union (v, _) | Mir.Make_optional (Some v) ->
+    | Mir.Make_error_union (v, false) ->
+        (* Wrapping the success value is the transfer errdefer
+           exists for: cleanup runs only on the error exit, so
+           the caller becomes the owner on this path. *)
+        consume_value ~allow_errdeferred:true ctx st v span
+    | Mir.Make_error_union (v, true) | Mir.Make_optional (Some v) ->
         consume_value ctx st v span
     | Mir.Extract (v, field) -> (
         (* Extracting a variant payload discharges the enum or
@@ -1526,9 +1632,11 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                            not (s = sid && taken_path = path))
                          st.taken
                   in
-                  discharge_root_if_covered ctx
-                    (set_value { st with taken } v No_oblig)
-                    sid root_ty
+                  discharge_defer_link
+                    (discharge_root_if_covered ctx
+                       (set_value { st with taken } v No_oblig)
+                       sid root_ty)
+                    sid
               | _ -> discharge_value st v)
         else
           match instr.Mir.iresult with
@@ -1641,7 +1749,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                               (List.exists (fun (s, _, _) -> s = sid) st.taken)
                     ->
                       let ss = slot_state st sid in
-                      if ss.deferred then st
+                      if ss.deferred <> Not_deferred then st
                       else
                         set_slot (set_value st v No_oblig) sid
                           { ss with oblig = Live o }

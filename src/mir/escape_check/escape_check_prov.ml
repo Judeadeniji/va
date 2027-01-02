@@ -325,7 +325,7 @@ let result_origin_external fn_refs summaries st instr =
   | Mir.Make_optional None
   | Mir.Is_error _ | Mir.Is_null _ | Mir.Slice_len _ | Mir.Bounds_check _
   | Mir.Utf8_boundary_check _ | Mir.Make_range _ | Mir.Asm _
-  | Mir.Discriminant _ ->
+  | Mir.Discriminant _ | Mir.Defer_mark _ ->
       ([], false)
 
 let alias_group st sid =

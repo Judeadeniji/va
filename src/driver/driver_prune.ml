@@ -81,7 +81,7 @@ let prune_mir (m : Mir.module_) : Mir.module_ =
                 | Mir.Unwrap_error _ | Mir.Is_null _ | Mir.Unwrap_optional _
                 | Mir.Make_slice _ | Mir.Slice_len _ | Mir.Bounds_check _
                 | Mir.Utf8_boundary_check _ | Mir.Make_range _ | Mir.Asm _
-                | Mir.Discriminant _ ->
+                | Mir.Discriminant _ | Mir.Defer_mark _ ->
                     ())
               block.Mir.binstrs)
           fn.Mir.fblocks;
