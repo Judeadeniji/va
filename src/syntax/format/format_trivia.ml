@@ -133,9 +133,13 @@ let scan source =
     if i < len then
       match source.[i] with
       | '/' when has_at source i "///" && not (has_at source i "////") ->
+          (* [skip_delimited] stops after the newline; a comment's
+             [end_] is at its newline, as for plain line comments, so
+             blank-line detection between a doc block and what follows
+             counts both newlines. *)
           let stop = skip_delimited (i + 3) '\n' false in
           let stop =
-            if stop < len && source.[stop] = '\n' then stop else stop
+            if stop > i && source.[stop - 1] = '\n' then stop - 1 else stop
           in
           add Doc_line i stop;
           loop stop

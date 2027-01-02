@@ -328,7 +328,10 @@ exit 2 and name the fix.
 
 The formatter is canonical and non-configurable, in the `gofmt` model: 4-space indentation, one
 statement per line, no alignment of consecutive declarations. If you and the formatter disagree, the
-formatter wins. Formatting is a physical file operation: `va fmt` never follows imports.
+formatter wins. Formatting is a physical file operation: `va fmt` never follows imports. Blank
+lines that separate doc blocks, attributes, and declarations are preserved (several collapse to
+one), so a module doc at the top of a file, separated from the first declaration by a blank line,
+stays a module doc after formatting instead of reattaching to that declaration.
 
 ```sh
 va fmt

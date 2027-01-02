@@ -66,21 +66,38 @@ let rec docs_attrs p st ~upto attrs =
   D.defer (fun () -> docs_attrs_now p st ~upto attrs)
 
 and docs_attrs_now p st ~upto attrs =
-  let rec go attrs acc =
+  (* Blank lines between doc blocks, attributes, and the declaration
+     are preserved: at the top of a file the blank line after a doc
+     block is what makes it a module doc instead of the first
+     declaration's doc, so deleting it would silently reattach the
+     documentation. Elsewhere the blank is the author's paragraph
+     separation and round-trips the same way. *)
+  let rec go attrs prev_end acc =
+    let sep start =
+      match prev_end with
+      | Some prev when T.blank_between st prev start -> D.blankline
+      | _ -> D.empty
+    in
     let next_comment = T.peek_comment st in
     match (attrs, next_comment) with
     | attr :: rest, Some c
       when c.T.start < upto && c.T.start < attr.Ast.aspan.Span.start_off ->
         ignore (T.take_before st (c.T.start + 1));
-        go attrs ((D.text c.T.text ^^ D.hardline) :: acc)
+        go attrs (Some c.T.end_)
+          ((sep c.T.start ^^ D.text c.T.text ^^ D.hardline) :: acc)
     | attr :: rest, _ ->
-        go rest ((D.force (attribute p st attr) ^^ D.hardline) :: acc)
+        go rest (Some attr.Ast.aspan.Span.end_off)
+          ((sep attr.Ast.aspan.Span.start_off
+           ^^ D.force (attribute p st attr)
+           ^^ D.hardline)
+          :: acc)
     | [], Some c when c.T.start < upto ->
         ignore (T.take_before st (c.T.start + 1));
-        go [] ((D.text c.T.text ^^ D.hardline) :: acc)
-    | [], _ -> D.concat (List.rev acc)
+        go [] (Some c.T.end_)
+          ((sep c.T.start ^^ D.text c.T.text ^^ D.hardline) :: acc)
+    | [], _ -> D.concat (List.rev (sep upto :: acc))
   in
-  go attrs []
+  go attrs None []
 
 let rec ty p st ~ctx (t : Ast.ty) =
   let inner = ty_desc p st ~ctx t in

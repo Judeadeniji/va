@@ -311,3 +311,54 @@ fn align_up(value: usize, align: usize): usize {
 }
 |};
   [%expect {| idempotent |}]
+
+let%expect_test "module doc blank line is preserved" =
+  (* The blank line after a top-of-file doc block makes it a module
+     doc; formatting must not delete it and reattach the docs to the
+     first declaration. A doc block touching its declaration stays
+     attached, and a module doc followed by the declaration's own doc
+     block keeps the separation between them. *)
+  print_format
+    {|/// Module docs.
+/// More module docs.
+
+const x = 1
+
+/// Decl docs.
+fn main(): i32 { return x }
+|};
+  [%expect
+    {|
+    /// Module docs.
+    /// More module docs.
+
+    const x = 1
+
+    /// Decl docs.
+    fn main(): i32 {
+        return x
+    }
+    |}];
+  print_format {|/// Module docs.
+
+/// Decl docs.
+fn main(): i32 { return 0 }
+|};
+  [%expect
+    {|
+    /// Module docs.
+
+    /// Decl docs.
+    fn main(): i32 {
+        return 0
+    }
+    |}];
+  check_idempotent
+    {|/** Module block doc. */
+
+#[deprecated]
+/// Decl docs.
+fn old(): i32 { return 1 }
+fn main(): i32 { return old() }
+|};
+  [%expect {| idempotent |}]

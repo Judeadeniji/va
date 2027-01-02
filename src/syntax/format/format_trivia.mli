@@ -53,6 +53,11 @@ val is_doc : comment -> bool
 val peek_comment : state -> comment option
 val has_comment_before : state -> int -> bool
 
+val blank_between : state -> int -> int -> bool
+(** [blank_between st a b]: the source between offsets [a] and [b] contains a
+    blank line. Printers preserve it where the blank line carries meaning, such
+    as the separation that makes a top-of-file doc block a module doc. *)
+
 val take_before : state -> int -> comment list
 (** Consume and return the comments starting before [offset]. *)
 
