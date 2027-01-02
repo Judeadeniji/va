@@ -303,32 +303,49 @@ free is counted and refused, so the GPA underneath is not corrupted by
 the mistake being reported. That is the debug allocator's whole job:
 detection during development, not prevention in production.
 
-## Collections: `List(T)`, `String`, and `Bytes`
+## Collections: owning and fixed-storage containers
+
+Storage ownership is in the type. The owning containers,
+`collections.List(T)`, `collections.Map(K, V)`,
+`collections.String`, and `collections.Bytes`, grow through an
+explicit allocator and owe `unsafe { xs.deinit() }` to return
+their storage, however they were allocated. The fixed-storage
+containers, `collections.FixedList(T)`,
+`collections.FixedMap(K, V)`, `collections.FixedString`, and
+`collections.FixedBytes`, write into a caller-provided buffer,
+cannot grow past it, own no storage, and owe nothing: they are
+copyable, copies alias the same buffer, and there is no
+`deinit` to call. A fixed value is not the owning type and does
+not convert implicitly; `to_owned(alloc)` copies it into the
+owning container when it needs to grow or outlive the buffer.
 
 `collections.List(T)` is a type function (chapter 9) that builds a
-growable list type for element type `T`. There are two ways to create one,
-and the choice is the storage story:
+growable list type for element type `T`, and
+`collections.FixedList(T)` is its fixed-storage counterpart:
 
-- `collections.List(T).on_buf(buf)` writes into a caller-provided slice.
+- `collections.List(T).init(alloc)` starts empty and grows through an
+  explicit `mem.Allocator`, doubling capacity as needed. Call
+  `unsafe { xs.deinit() }` to return the storage.
+- `collections.FixedList(T).on_buf(buf)` writes into a caller-provided slice.
   The list cannot grow past `buf.len`; a push that would overflow returns
   `mem.AllocError.OutOfMemory` and changes nothing. Caller-alias
   contract: you keep a mutable alias of `buf`, it must outlive the
   list and every view taken from it, and writing through your alias
   while elements are live writes into the list's elements. Treat
-  the buffer as the list's storage until the list is deinited or
-  dead, after which it may be reused. `Bytes.on_buf` has the same
+  the buffer as the list's storage until the list and its views are
+  dead, after which it may be reused. `FixedBytes.on_buf` has the same
   contract.
-- `collections.List(T).init(alloc)` starts empty and grows through an
-  explicit `mem.Allocator`, doubling capacity as needed. Call
-  `unsafe { xs.deinit() }` to return the storage.
 
 Annotating the binding, as in
 `var xs: collections.List(i32) = collections.List(i32).init(alloc)`, is
 clear and always works, and the examples in this chapter write it that
-way. It is not required for a direct `List(T)` or `Map(K, V)`
-construction: `var xs = collections.List(i32).init(alloc)` resolves
-`xs.push(42)` from the receiver. The one place the annotation is still
-load-bearing is the `collections.Bytes` alias, covered below.
+way. It is not required for a direct `List(T)`, `FixedList(T)`,
+`Map(K, V)`, or `FixedMap(K, V)` construction:
+`var xs = collections.List(i32).init(alloc)` resolves
+`xs.push(42)` from the receiver. The annotation is load-bearing
+for a `to_owned(alloc)` result, as in
+`var owned: collections.List(i32) = xs.to_owned(alloc)?`, and for
+the `collections.Bytes` alias, covered below.
 
 The methods are what you would expect, with VA's error and optional
 discipline: `push(value)` and `append(values)` return
@@ -348,9 +365,10 @@ reach the elements.
 One element type is not supported yet. A must-consume handle, such
 as `fs.File`, `process.Child`, `backdrop.CancelSource`,
 `backdrop.OwnedBackdrop`, `thread.JoinHandle(i64)`, or a `sync`
-handle, cannot be a list element, and neither can a struct, tuple,
-optional, or other type that contains one. Forming
-`collections.List(fs.File)` is rejected with error E0517 wherever
+handle, cannot be a list element, owning or fixed, and neither can
+a struct, tuple, optional, or other type that contains one. Forming
+`collections.List(fs.File)` or `collections.FixedList(fs.File)` is
+rejected with error E0517 wherever
 the type is written, including inside an `unsafe` block, because a
 list cannot preserve the obligation to finish each handle exactly
 once: a handle could be forgotten inside the list or copied out of
@@ -386,11 +404,15 @@ fn main(): void | error {
     unsafe { xs.deinit() }
 
     var buf: [2]i32
-    var ys: collections.List(i32) = collections.List(i32).on_buf(buf[0..2])
+    var ys: collections.FixedList(i32) = collections.FixedList(i32).on_buf(buf[0..2])
     ys.push(40)?
     ys.push(2)?
     fmt.println("buf full push error {}", [@is_error(ys.push(3))])?
     fmt.println("buf sum {}", [ys.get(0).? + ys.get(1).?])?
+    var owned: collections.List(i32) = ys.to_owned(alloc)?
+    owned.push(3)?
+    fmt.println("owned len {} sum {}", [owned.len(), owned.get(0).? + owned.get(1).? + owned.get(2).?])?
+    unsafe { owned.deinit() }
     return
 }
 ```
@@ -402,13 +424,16 @@ view 21 oob true
 cleared 0 cap 32
 buf full push error true
 buf sum 42
+owned len 3 sum 45
 ```
 
-Cleanup is explicit. An allocator-backed list holds storage until you
-call `deinit()` inside `unsafe`; a buffer-backed list's `deinit()`
-does nothing, because the caller still owns the buffer. There are no
-destructors, so forgetting `deinit()` leaks until the backing
-allocator is reset or the program ends.
+Cleanup is explicit, and only the owning types owe it. An owning
+list holds storage until you call `deinit()` inside `unsafe`. A
+fixed list has no `deinit`: the caller still owns the buffer, and
+once every fixed list and view over it is dead the buffer may be
+reused. There are no destructors, so forgetting an owning
+`deinit()` leaks until the backing allocator is reset or the
+program ends.
 
 Growth is the safe side of that split. A view aliases the
 container storage while the container keeps it, so writes the
@@ -439,20 +464,24 @@ per-request arena pattern from chapter 8 made concrete.
 
 Two specializations cover the common byte and text cases.
 `collections.Bytes` is an alias for `List(u8)`, created with
-`collections.Bytes.on_buf(buf)` or `collections.Bytes.init(alloc)`.
-The binding needs no annotation: `var bytes =
-collections.Bytes.init(alloc)` infers `collections.List(u8)`, and
-method calls such as `bytes.push(...)` resolve from the receiver,
-the same as a binding inferred from any function returning a
-generic instantiation, such as `fs.read_file(...)`.
+`collections.Bytes.init(alloc)`, and `collections.FixedBytes` is
+an alias for `FixedList(u8)`, created with
+`collections.FixedBytes.on_buf(buf)`. The binding needs no
+annotation: `var bytes = collections.Bytes.init(alloc)` infers
+`collections.List(u8)`, and method calls such as
+`bytes.push(...)` resolve from the receiver, the same as a
+binding inferred from any function returning a generic
+instantiation, such as `fs.read_file(...)`.
 `collections.String` is a growable UTF-8 string built on a byte
-list: `collections.String.on_buf(buf)` inside an `unsafe` block
-(you assert the buffer is not written through another alias while
-the string or a `str` view of it is live, and that it outlives
-them) or `collections.String.init(alloc)` creates one, `push_str(s)` appends
-text, `as_str()` views the contents as a `str`, `as_bytes()` views
-the live bytes, `len()` and `cap()` report the byte length and
-capacity, and `deinit()` releases allocator-backed storage. Text appended with `push_str` is already valid
+list, created with `collections.String.init(alloc)`;
+`collections.FixedString` is the fixed-storage form, created
+with `collections.FixedString.on_buf(buf)` inside an `unsafe`
+block (you assert the buffer is not written through another
+alias while the string or a `str` view of it is live, and that
+it outlives them). Both have `push_str(s)` to append text,
+`as_str()` to view the contents as a `str`, `as_bytes()` to view
+the live bytes, and `len()` and `cap()` for the byte length and
+capacity; only the owning `String` has `deinit()`. Text appended with `push_str` is already valid
 UTF-8 because it starts as `str`, so `as_str()` needs no validation pass.
 
 ```va
@@ -462,7 +491,7 @@ const collections = @import("collections")
 
 fn main(): void | error {
     var sbuf: [32]u8
-    var s = unsafe { collections.String.on_buf(sbuf[0..32]) }
+    var s = unsafe { collections.FixedString.on_buf(sbuf[0..32]) }
     s.push_str("hello ")?
     s.push_str("va")?
     fmt.println("string {} len {}", [s.as_str(), s.len()])?
@@ -490,23 +519,26 @@ owned owned
 bytes 1 65
 ```
 
-## Collections: `Map(K, V)`
+## Collections: `Map(K, V)` and `FixedMap(K, V)`
 
-`collections.Map(K, V)` is an open-addressing hash map, and it follows the
-same explicitness rule as everything else: there is no default hash for an
-arbitrary key type, so hash and equality functions are part of the map's
-construction. For the common cases there are ready-made constructors:
+`collections.Map(K, V)` is an open-addressing hash map that owns
+its storage, and `collections.FixedMap(K, V)` is the
+fixed-storage form over a caller-provided entry buffer. Both
+follow the same explicitness rule as everything else: there is
+no default hash for an arbitrary key type, so hash and equality
+functions are part of the map's construction. For the common
+cases there are ready-made constructors:
 
-- `collections.Map(str, V).str_on_buf(entries)` for `str` keys over a
+- `collections.FixedMap(str, V).str_on_buf(entries)` for `str` keys over a
   caller-provided entry buffer (caller-alias contract below), and
   `collections.Map(str, V).str_init(alloc)` for a growing one.
-- `collections.Map(i64, V).int_on_buf(entries)` for `i64` keys over a
+- `collections.FixedMap(i64, V).int_on_buf(entries)` for `i64` keys over a
   caller-provided entry buffer (caller-alias contract below), and
   `collections.Map(i64, V).int_init(alloc)` for a growing one.
   These built-in constructors tag the map so probing hashes and
   compares keys directly; a custom hash and equality pair is
   stored as function values and called indirectly.
-- `collections.Map(K, V).on_buf(entries, hash, eq)` and
+- `collections.FixedMap(K, V).on_buf(entries, hash, eq)` and
   `collections.Map(K, V).init(alloc, hash, eq)` for any key type, over a
   buffer or growing through an allocator.
 
@@ -516,19 +548,20 @@ length that should be a power of two for even probing. Every
 alias of the entry buffer, it must outlive the map and every view
 taken from it, and writing through your alias while entries are
 live writes into the map's slots and can corrupt its probing
-invariants. Treat the buffer as the map's storage until the map is
-deinited or dead, after which it may be reused, re-zeroed first.
-`collections.String.on_buf` is stricter and requires `unsafe`,
-because a caller alias could write invalid UTF-8 behind a live
-`str` view. Annotating the
-binding is optional for a direct `Map(K, V)` construction, as with
+invariants. Treat the buffer as the map's storage until the map
+and its views are dead, after which it may be reused, re-zeroed
+first. `collections.FixedString.on_buf` is stricter and requires
+`unsafe`, because a caller alias could write invalid UTF-8
+behind a live `str` view. Annotating the binding is optional for
+a direct `Map(K, V)` or `FixedMap(K, V)` construction, as with
 lists. `put(key, value)` inserts or replaces and returns
 `void | mem.AllocError`; `get(key)` returns `?V`, null when absent;
 `contains(key)` and `remove(key)` report presence; `len()`, `cap()`,
 and `is_empty()` report the state, and `entries()` exposes the entry
-storage for iteration as a read-only `[]const Entry(K, V)` view;
-`deinit()` returns allocator-backed storage. The map fields
-are private. The view length is the capacity, not the live count,
+storage for iteration as a read-only `[]const Entry(K, V)` view.
+Only the owning map has `deinit()`, returning its storage to the
+allocator; a fixed map converts with `to_owned(alloc)`. The map
+fields are private. The view length is the capacity, not the live count,
 so unused and deleted slots are in it: a live entry has `used` true
 and `deleted` false, and iteration skips the rest. The view cannot
 be written through, neither a whole slot nor a field of one, so
@@ -536,16 +569,18 @@ be written through, neither a whole slot nor a field of one, so
 map: change the map with `put` and `remove`. This differs from
 `List.view()`, which stays a mutable `[]T` because list elements
 are the caller's own data, with no container invariant to forge.
-For a buffer-backed map the view aliases the caller's buffer, so
-the caller must keep that buffer alive and must not write it
-behind the map. A buffer-backed map that fills up returns
-`OutOfMemory` from `put` rather than growing, so size the buffer for the job: the map grows or fails when
-the load would pass about seventy percent.
+For a fixed map the view aliases the caller's buffer, so the
+caller must keep that buffer alive and must not write it behind
+the map. A fixed map that fills up returns `OutOfMemory` from
+`put` for a new key rather than growing, so size the buffer for
+the job: the map grows or fails when the load would pass about
+seventy percent. Replacing an existing key always succeeds.
 
-The same limitation as lists applies to keys, values, and entries:
-a must-consume handle, or a type containing one, cannot be a map
-key or value, so `collections.Map(i64, fs.File)`,
-`collections.Map(fs.File, i64)`, and
+The same limitation as lists applies to keys, values, and entries,
+owning or fixed: a must-consume handle, or a type containing
+one, cannot be a map key or value, so
+`collections.Map(i64, fs.File)`,
+`collections.FixedMap(fs.File, i64)`, and
 `collections.Entry(i64, fs.File)` are rejected with error E0517. A
 map cannot preserve the obligation to finish each handle exactly
 once, because a handle could be forgotten in the map, replaced
@@ -559,7 +594,7 @@ const collections = @import("collections")
 
 fn main(): void | error {
     var entries: [16]collections.Entry(str, i32)
-    var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(entries[0..16])
+    var m: collections.FixedMap(str, i32) = collections.FixedMap(str, i32).str_on_buf(entries[0..16])
     m.put("answer", 42)?
     m.put("answer", 43)?
     m.put("other", 1)?
@@ -618,12 +653,13 @@ fn main(): void | error {
 grown len 100 cap 256 get 42
 ```
 
-For `i64` keys over a buffer, `collections.Map(i64, V).int_on_buf(entries)`
+For `i64` keys over a buffer, `collections.FixedMap(i64, V).int_on_buf(entries)`
 is the ready-made constructor, with the hash and equality supplied for
 you, exactly as `str_on_buf` does for `str` keys, and `int_init(alloc)`
-and `str_init(alloc)` are the growing forms of the same idea. Reach for the
-explicit `on_buf` and `init` forms when your key type is neither, or
-when you want a hash of your own.
+and `str_init(alloc)` on `Map` are the growing forms of the same idea.
+Reach for the explicit `FixedMap(K, V).on_buf` and `Map(K, V).init`
+forms when your key type is neither, or when you want a hash of
+your own.
 
 ## Streams: `io` and `fmt`
 
@@ -1312,18 +1348,17 @@ and explicit allocators, or cross to the operating system through FFI
   everything allocated from it, including lists still holding views into
   it.
 - **Treating `OutOfMemory` as impossible.** With caller-provided storage
-  it is an ordinary outcome: a full buffer-backed list, a fixed writer
+  it is an ordinary outcome: a full fixed list, a fixed writer
   with no room, a format buffer one byte short. Propagate it with `?` or
   handle it; do not unwrap past it.
 - **Reaching for the backing storage.** A list's fields are private;
   `view()` is the live elements, `len()` the count, and `cap()` the
   capacity. Iterate `view()` or index below `len()`.
 - **Expecting a default hash.** `Map` construction takes hash and
-  equality explicitly, or uses the `str` or `i64` buffer
-  constructors. There is no
-  hashing of arbitrary keys behind your back, and the entry buffer for
-  the buffer-backed forms must be zeroed and preferably a power of two
-  in length.
+  equality explicitly, or uses the `str` or `i64` constructors.
+  There is no hashing of arbitrary keys behind your back, and the
+  entry buffer for the fixed forms must be zeroed and preferably a
+  power of two in length.
 - **Viewing untrusted bytes as text.** `mem.str_from_bytes_unchecked` is
   for bytes your code produced. Bytes from outside go through
   `string.from_bytes`, which validates UTF-8 and returns an error instead
@@ -1348,10 +1383,14 @@ and explicit allocators, or cross to the operating system through FFI
   `testing.failing` injects out-of-memory failures. Failure is
   `mem.AllocError`, never null. `mem.ThreadSafeAllocator` puts thread
   safety in the type for the `sync` primitives.
-- `collections.List(T)` and `collections.Map(K, V)` are type functions.
-  Choose buffer-backed or allocator-backed storage, and call
-  `deinit()` inside `unsafe` for allocator-backed storage. `String`
-  and `Bytes` cover growable text and bytes.
+- `collections.List(T)` and `collections.Map(K, V)` are owning
+  type functions; `collections.FixedList(T)` and
+  `collections.FixedMap(K, V)` are their fixed-storage
+  counterparts over a caller buffer. Owning containers owe
+  `deinit()` inside `unsafe`; fixed containers owe nothing and
+  convert with `to_owned(alloc)`. `String` and `Bytes` cover
+  growable text and bytes, `FixedString` and `FixedBytes` their
+  fixed forms.
 - `io.Reader` and `io.Writer` are explicit interface values with
   in-memory adapters and hosted standard streams; `fmt` formats into
   buffers, frames, allocators, and any writer under the
@@ -1376,7 +1415,7 @@ instead of sharing mutable state.
 ## Exercises
 
 1. Build a word counter: split a fixed `str` on spaces by scanning bytes,
-   count occurrences in a `collections.Map(str, i32).str_on_buf` map, and print the count for
+   count occurrences in a `collections.FixedMap(str, i32).str_on_buf` map, and print the count for
    one word. Size the entry buffer so `put` never fails, then shrink it
    until it does and handle the error.
 2. Write a function that takes a `mem.Allocator` and returns a

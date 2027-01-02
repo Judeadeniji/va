@@ -683,8 +683,8 @@ after a tuple receiver offers its indices with their types. A type-value binding
 it names, `const Ints = collections.List(i32)`, and a union switch payload binding shows the case
 type, `ok: i32` or `err: ParseError`. Inside a generic function or method, hints name the
 type parameter itself: in `fn process(T: type, value: T)`, `const copy = value` reads
-`copy: T` and `var items = collections.List(T).on_buf(buf)` reads
-`items: collections.List(T)`, whether or not any call in the file instantiates `process`
+`copy: T` and `var items = collections.FixedList(T).on_buf(buf)` reads
+`items: collections.FixedList(T)`, whether or not any call in the file instantiates `process`
 yet, and instantiating it with several types does not stack several hints on one binding.
 A generic function or method with no written return type shows the inferred one the same
 way, as in `fn wrap_id(T: type, value: T): T` rendered by the editor. Hovering a struct shows its shape, fields with visibility

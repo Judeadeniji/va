@@ -176,11 +176,11 @@ fn main(): void | io.IoError {
 
 The most specific matching definition wins, independent of definition order, including inside generic code and across modules. Partial specialization works the same way: `Map(str, V: type).str_init` applies only to string-keyed maps, and calling it on `Map(i32, V)` is an error naming the instantiation it exists on. A specialization must have exactly the generic signature with the concrete types substituted: same parameter names, same receiver form, same `unsafe`, same visibility, same method-introduced type parameters, same return type. Only the body may differ. Two definitions whose heads overlap without either being more specific, such as `Pair(i32, B: type).m` beside `Pair(A: type, str).m`, are a definition error naming a witness instantiation both would match. A specialization with no more general method is legal on its own.
 
-An alias names the same type, so it shares the method set by identity. If `Bytes` is `List(u8)`, receiver methods defined on `List(T: type)` and on `List(u8)` both apply to a `Bytes` value. Defining a receiver method on the alias itself, `Bytes.get`, when `List` already has `get` is a duplicate definition error, never a specialization: write `List(u8).get` to specialize. Associated definitions on an alias, such as `Bytes.on_buf(buf)`, stay legal as constructors reached through the alias spelling.
+An alias names the same type, so it shares the method set by identity. If `Bytes` is `List(u8)`, receiver methods defined on `List(T: type)` and on `List(u8)` both apply to a `Bytes` value. Defining a receiver method on the alias itself, `Bytes.get`, when `List` already has `get` is a duplicate definition error, never a specialization: write `List(u8).get` to specialize. Associated definitions on an alias, such as `FixedBytes.on_buf(buf)`, stay legal as constructors reached through the alias spelling.
 
 ### Associated definitions, owners, and visibility
 
-A definition without `self` is an associated definition, reached through the type: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. Calling an associated definition on a value, or a receiver method on the type, is an error naming the other form. Plain module constructors stay ordinary functions where the module name already says it, such as `mem.heap.arena(backing, capacity)` and `mem.heap.gpa()`.
+A definition without `self` is an associated definition, reached through the type: `collections.List(i32).init(alloc)`, `collections.FixedString.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. Calling an associated definition on a value, or a receiver method on the type, is an error naming the other form. Plain module constructors stay ordinary functions where the module name already says it, such as `mem.heap.arena(backing, capacity)` and `mem.heap.gpa()`.
 
 Methods may be defined on structs, enums, primitives, and generic owners. Records keep plain-function sugar: a free function whose first parameter is a record value can be called with dot syntax, but there is no owner head for a record. Union owners are not supported yet: narrow the union first, then call the method on the payload. A method cannot be `extern`, cannot be variadic, and cannot return a type from a receiver method: make that an associated definition or a plain type function. Assigning to `self` is an error: mutate through it, `self.n = 0`, or bind a local copy.
 
@@ -292,7 +292,7 @@ The last line is the explicit conversion: `i32(c)` asks for the discriminant on 
 Where the expected type is already known, a member of that type may be written as leading-dot
 shorthand: `var c: Color = .Green`, `return .Green` from a function returning `Color`,
 `take(.Red)` where the parameter is a `Color`, or a type method such as
-`var p: Point = .make(1, 2)` and `var xs: collections.List(i32) = .on_buf(buf[0..4])`.
+`var p: Point = .make(1, 2)` and `var xs: collections.FixedList(i32) = .on_buf(buf[0..4])`.
 Anything after the dot must be a member of the declared type: an enum or error variant, or a
 method callable on the type itself. Reassignment carries the binding type, annotated or
 inferred, so `p = .make(3, 4)` and `xs = .on_buf(buf[0..2])` work after either declaration

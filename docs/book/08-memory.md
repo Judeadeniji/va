@@ -398,13 +398,17 @@ something that manages storage, above all the collections in
 `collections.List(i32)` created with `collections.List(i32).init(alloc)` grows
 through the allocator and returns its storage with
 `unsafe { xs.deinit() }`. The cleanup idiom is explicit: deinit the
-container inside `unsafe` when it is done, asserting no view taken
-from it is used afterwards, or reset the arena or fixed buffer
-underneath it, also inside `unsafe`, and reclaim everything at once. There are no destructors, so an allocator-backed container that is
-never deinited holds its storage until the backing allocator is reset.
-That is a design choice to make per program, not a leak to discover
-later: per-request arenas exist precisely so that nothing inside the
-request needs individual cleanup.
+owning container inside `unsafe` when it is done, asserting no view
+taken from it is used afterwards, or reset the arena or fixed
+buffer underneath it, also inside `unsafe`, and reclaim everything
+at once. There are no destructors, so an owning container that is
+never deinited holds its storage until the backing allocator is
+reset. That is a design choice to make per program, not a leak to
+discover later: per-request arenas exist precisely so that nothing
+inside the request needs individual cleanup. Where no growth is
+needed, the fixed-storage containers of chapter 11
+(`collections.FixedList(T).on_buf(buf)` and its siblings) write
+into a buffer you already own and owe no cleanup at all.
 
 Frames plus caller-provided buffers still cover a great deal: parsers
 that borrow their input, formatters that write into a caller's buffer,

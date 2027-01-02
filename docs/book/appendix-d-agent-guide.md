@@ -262,8 +262,14 @@ apart from companion files the prose names.
   `var fixed = mem.heap.fixed(storage[0..N])`, `var alloc =
   fixed.allocator()`, `var xs: collections.List(i32) =
   collections.List(i32).init(alloc)`, `xs.push(v)?`, `unsafe { xs.deinit() }`;
-  `collections.List(T).on_buf(buf)` and
-  `collections.Map(str, V).str_on_buf(entries)` for caller-provided storage;
+  `collections.FixedList(T).on_buf(buf)` and
+  `collections.FixedMap(str, V).str_on_buf(entries)` for
+  caller-provided storage. Owning containers (`List`, `Map`,
+  `String`, `Bytes`) grow through an allocator and owe
+  `unsafe { xs.deinit() }`; fixed containers (`FixedList`,
+  `FixedMap`, `FixedString`, `FixedBytes`) cannot grow past
+  their buffer, are copyable, have no `deinit`, and convert
+  with `to_owned(alloc)` (annotate the result);
   `io.fixed_writer`/`io.slice_reader` with `fmt.write_str(bd, &w, s)`/`write_i64`
   and `w.write_all(bd, data)`/`r.read_exact(bd, buf)`/`dst.copy_from(bd, src, scratch)`.
   Stream errors are `io.IoError | backdrop.BackdropError`; `fmt.write(bd, writer, ...)`
@@ -302,9 +308,10 @@ apart from companion files the prose names.
   failure it is still valid. `mem.copy` needs equal lengths and panics
   otherwise in every mode. Resetting a fixed buffer or arena invalidates
   everything allocated from it.
-- Status notes: `collections.Map(i64, V).int_on_buf(entries)` and
-  `Map(str, V).str_on_buf(entries)` work; other key types use
-  `Map(K, V).on_buf`/`Map(K, V).init` with hash and eq closures.
+- Status notes: `collections.FixedMap(i64, V).int_on_buf(entries)`
+  and `FixedMap(str, V).str_on_buf(entries)` work; other key types
+  use `FixedMap(K, V).on_buf`/`Map(K, V).init` with hash and eq
+  closures.
   `Map.entries()` is a read-only `[]const Entry(K, V)` view of length
   `cap()` for iteration (live: `used` and not `deleted`); it cannot
   be written through, whole slot or field. `List.view()` stays a
