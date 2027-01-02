@@ -134,6 +134,28 @@ let check_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr ~skip_first
   let positional_args =
     List.filter (fun (a : Ast.arg) -> a.arg_name = None) args
   in
+  (* A spread fills the whole rest parameter, so it must be the only
+     rest argument: no positional rest elements beside it and no
+     second spread. Fixed parameters before it may still be filled
+     positionally or by name. *)
+  (match rest_elem with
+  | Some _ -> (
+      let rest_args =
+        List.filteri (fun i _ -> i >= List.length !remaining) positional_args
+      in
+      let spreads = List.filter (fun (a : Ast.arg) -> a.arg_spread) rest_args in
+      match spreads with
+      | _ :: (second : Ast.arg) :: _ ->
+          error ctx "E0302" second.arg_span
+            "only one spread argument is allowed, and it must be the only rest \
+             argument. Pass the other values one by one instead"
+      | [ (only : Ast.arg) ] when List.length rest_args > 1 ->
+          error ctx "E0302" only.arg_span
+            "a spread argument must be the only rest argument. Remove the \
+             other rest arguments, or pass every value one by one without the \
+             spread"
+      | _ -> ())
+  | None -> ());
   let too_many_reported = ref false in
   let orderings = ref [] in
   if
@@ -215,26 +237,36 @@ let check_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr ~skip_first
             match !remaining with
             | (pname, ty, _) :: prest ->
                 remaining := prest;
-                if a.arg_spread then
+                if a.arg_spread then (
                   error ctx "E0302" a.arg_span
                     "spread argument only allowed for a rest parameter";
-                check_one pname a (Some ty)
+                  check_one pname a None)
+                else check_one pname a (Some ty)
             | [] -> (
                 match rest_elem with
                 | Some elem ->
                     if a.arg_spread then (
-                      if positional_args <> args then
-                        error ctx "E0302" a.arg_span
-                          "spread must be the only rest argument";
-                      let he = check_expr ctx env ~expected:None a.arg_expr in
+                      let he =
+                        check_expr ctx env
+                          ~expected:(Some (Hir.Ty_slice (elem, true)))
+                          a.arg_expr
+                      in
                       (match he.ety with
                       | Hir.Ty_slice (e, _) | Hir.Ty_array (_, e) ->
                           if not (T.assignable ctx e elem) then
                             error ctx "E0303" a.arg_span
-                              "spread slice element type mismatch"
+                              ("spread element type mismatch: expected "
+                             ^ Hir_pp.ty_to_string elem ^ ", found "
+                             ^ Hir_pp.ty_to_string e)
+                      | Hir.Ty_str when elem = Hir.Ty_int Hir.U8 -> ()
                       | t ->
                           error ctx "E0303" a.arg_span
-                            ("spread of non-slice type " ^ Hir_pp.ty_to_string t));
+                            ("cannot spread a value of type "
+                           ^ Hir_pp.ty_to_string t
+                           ^ " into a rest parameter of "
+                           ^ Hir_pp.ty_to_string elem
+                           ^ ". Spread an array or slice of that element type, \
+                              or pass values one by one"));
                       {
                         Hir.aname = None;
                         aspread = true;
@@ -245,7 +277,10 @@ let check_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr ~skip_first
                 | None ->
                     if fn_ty.Hir.variadic then check_one None a None
                     else (
-                      if not !too_many_reported then (
+                      if a.arg_spread then
+                        error ctx "E0302" a.arg_span
+                          "spread argument only allowed for a rest parameter"
+                      else if not !too_many_reported then (
                         too_many_reported := true;
                         error ctx "E0302" span
                           ("too many arguments: expected "

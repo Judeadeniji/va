@@ -52,16 +52,17 @@ fn total(...xs: i32): i32 {
     return sum
 }
 fn main(): void | io.IoError {
-    fmt.println("{} {} {}", [total(1, 2, 3), total(), total(42)])?
+    const values = [1, 2, 3]
+    fmt.println("{} {} {} {}", [total(1, 2, 3), total(), total(42), total(...values)])?
     return
 }
 ```
 
 ```text
-6 0 42
+6 0 42 6
 ```
 
-Rest parameters are homogeneous, there is at most one, and it comes last. Status note: forwarding an existing slice with a spread call such as `total(...xs)` compiles in the current compiler but crashes at runtime with a segmentation fault panic, so do not use it; pass arguments one by one for now. The compiler also does not yet reject a rest parameter that is not last, and calling such a function can crash or produce a garbage result, so always write the rest parameter last. Untyped C-style variadics exist only on `extern` declarations for FFI, never on ordinary VA functions.
+Rest parameters are homogeneous, there is at most one, and it comes last. To forward an existing array or slice, spread it with `...` as in `total(...values)` above: the spread fills the whole rest parameter, so it must be the only rest argument. Mixing individual rest values with a spread, or spreading twice, is a compile error; pass every value one by one instead. Fixed parameters before the rest parameter can still be filled normally, as in `g(100, ...values)` for `fn g(base: i32, ...xs: i32)` (a fragment). Status note: the compiler does not yet reject a rest parameter that is not last, and calling such a function can crash or produce a garbage result, so always write the rest parameter last. Untyped C-style variadics exist only on `extern` declarations for FFI, never on ordinary VA functions.
 
 A function can return more than one value as a tuple, written with bracket types and bracket literals (`fn divmod(a: i32, b: i32): [i32, i32]`, returning `[a / b, a % b]`, destructured as `const [q, r] = divmod(47, 5)`; fragments). Tuples suit small, obvious groupings; once values need names to be understood, return a struct instead ([Structs, enums, and methods](06-structs-enums-methods.md)). Functions may call themselves. A direct call to the same function in tail position, where its result is returned unchanged (or it is a `void` call followed by `return`), is compiled as a loop in the same frame, so that shape recurses in constant stack, in every build mode. The exceptions keep ordinary calls and use stack per level: a function with a `defer` (the cleanup must run once per logical call), mutual recursion between two functions, a recursive result that is inspected before returning (including error-union propagation with `?`), and functions that take the address of a local or capture one in a closure. Deep non-tail recursion, like the `fib` in the exercises, uses stack like any other call chain. A panic inside a tail loop reports the function once in the backtrace, not once per iteration.
 

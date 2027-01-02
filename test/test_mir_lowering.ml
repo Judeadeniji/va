@@ -394,3 +394,100 @@ fn work(): i32 {
       resume_panic
     }
     |}]
+
+let%expect_test "mir spread call passes array and slice as rest slice" =
+  Test_harness.print_mir
+    {|fn total(base: i32, ...xs: i32): i32 {
+    var s = base
+    for x in xs { s += x }
+    return s
+}
+fn main(): i32 {
+    const arr = [1, 2, 3]
+    const sl: []const i32 = arr[0..3]
+    return total(100, ...arr) + total(base: 100, ...sl)
+}
+|};
+  [%expect
+    {|
+    fn total(%v0: i32, %v1: []const i32): i32 {
+    bb0 entry(%v0: i32, %v1: []const i32):
+      alloca %base.0: i32
+      store %base.0, %v0
+      alloca %xs.1: []const i32
+      store %xs.1, %v1
+      %v2: i32 = load %base.0
+      alloca %s.2: i32
+      store %s.2, %v2
+      %v3: []const i32 = load %xs.1
+      alloca %for.index.3: usize
+      %v4: usize = zero usize
+      store %for.index.3, %v4
+      jump bb1()
+    bb1 for.header:
+      %v5: usize = load %for.index.3
+      %v6: usize = slice_len %v3
+      %v7: bool = lt %v5, %v6
+      branch %v7, bb2(), bb4()
+    bb2 for.body:
+      %v8: *i32 = index_addr %v3, %v5
+      %v9: i32 = load_ptr %v8
+      alloca %x.4: i32
+      store %x.4, %v9
+      %v10: i32 = load %s.2
+      %v11: i32 = load %x.4
+      %v12: i32 = add.checked %v10, %v11
+      store %s.2, %v12
+      %v13: void = zero void
+      jump bb3()
+    bb3 for.step:
+      %v14: usize = load %for.index.3
+      %v15: usize = const 1
+      %v16: usize = add.checked %v14, %v15
+      store %for.index.3, %v16
+      jump bb1()
+    bb4 for.exit:
+      %v17: i32 = load %s.2
+      return %v17
+    }
+
+    fn main(): i32 {
+    bb0 entry:
+      %v0: i32 = const 1
+      %v1: i32 = const 2
+      %v2: i32 = const 3
+      %v3: [3]i32 = aggregate array (%v0, %v1, %v2)
+      alloca %arr.0: [3]i32
+      store %arr.0, %v3
+      %v4: *[3]i32 = addr_of %arr.0
+      %v5: usize = const 3
+      %v6: i32 = const 0
+      %v7: i32 = const 3
+      %v8: usize = const 1
+      %v9: usize = add %v5, %v8
+      bounds_check %v7, %v9
+      %v10: usize = const 1
+      %v11: usize = add %v7, %v10
+      bounds_check %v6, %v11
+      %v12: usize = sub %v7, %v6
+      %v13: []const i32 = make_slice %v4, %v6, %v12
+      alloca %sl.1: []const i32
+      store %sl.1, %v13
+      %v14: (fn (base: i32 ...xs: []const i32): i32) = fn_ref total
+      %v15: i32 = const 100
+      %v16: [3]i32 = load %arr.0
+      %v17: usize = const 3
+      %v18: usize = const 0
+      alloca %slice.tmp.2: [3]i32
+      store %slice.tmp.2, %v16
+      %v19: *[3]i32 = addr_of %slice.tmp.2
+      %v20: []const i32 = make_slice %v19, %v18, %v17
+      %v21: i32 = call %v14(%v15, %v20)
+      %v22: (fn (base: i32 ...xs: []const i32): i32) = fn_ref total
+      %v23: i32 = const 100
+      %v24: []const i32 = load %sl.1
+      %v25: i32 = call %v22(%v23, %v24)
+      %v26: i32 = add.checked %v21, %v25
+      return %v26
+    }
+    |}]

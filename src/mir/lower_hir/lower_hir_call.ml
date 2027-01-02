@@ -49,11 +49,12 @@ let coerce_args st span params values =
   let rec go params values =
     match (params, values) with
     | [], _ -> values
-    | (_, ty, true) :: _, v :: rest ->
-        if v.Mir.vty = ty then v :: go params rest
-        else
-          let elem = match ty with Hir.Ty_slice (elem, _) -> elem | t -> t in
-          coerce st v elem span :: go params rest
+    | (_, ty, true) :: prest, v :: rest ->
+        (* By here the rest argument is one slice value: either the
+           materialized trailing arguments or a spread array/slice.
+           Coercing it to the element type would hand the callee a
+           scalar where it expects (ptr, len). *)
+        coerce st v ty span :: go prest rest
     | (_, Hir.Ty_invalid, false) :: prest, v :: rest -> v :: go prest rest
     | (_, ty, false) :: prest, v :: rest -> coerce st v ty span :: go prest rest
     | _ :: _, [] -> []
@@ -277,46 +278,78 @@ and lower_plain_call ~addr_of_expr ops st e kind callee args =
     | _ -> ops.B.expr st callee
   in
   (* Rest parameters (D-FUN-5): materialize trailing arguments as a
-     caller-stack array passed as a slice. *)
+     caller-stack array passed as a slice. A spread argument already
+     is that slice (or an array coerced to one), passed directly. *)
   let values =
     match callee.Hir.ety with
     | Hir.Ty_fn fn_ty
-      when List.exists (fun (_, _, rest) -> rest) fn_ty.Hir.params
-           && not (List.exists (fun a -> a.Hir.aspread) args) ->
+      when List.exists (fun (_, _, rest) -> rest) fn_ty.Hir.params -> (
         let evaluated = List.map (fun a -> ops.B.expr st a.Hir.aexpr) args in
-        let fixed_values, rest_values =
-          if List.exists (fun a -> a.Hir.aname <> None) args then
-            reorder_args fn_ty.Hir.params args evaluated
-          else
-            let fixed =
-              List.length
-                (List.filter (fun (_, _, rest) -> not rest) fn_ty.Hir.params)
-            in
-            let rec split n xs =
-              if n = 0 then ([], xs)
-              else
-                match xs with
-                | [] -> ([], [])
-                | x :: rest ->
-                    let a, b = split (n - 1) rest in
-                    (x :: a, b)
-            in
-            split fixed evaluated
-        in
-        let elem_ty =
+        let rest_ty =
           match List.find_opt (fun (_, _, rest) -> rest) fn_ty.Hir.params with
-          | Some (_, Hir.Ty_slice (elem, _), _) -> elem
-          | Some (_, t, _) -> t
+          | Some (_, ty, _) -> ty
           | None -> Hir.Ty_invalid
         in
-        let array_ty = Hir.Ty_array (Some (List.length rest_values), elem_ty) in
-        let agg =
-          B.emit_value st "rest" array_ty Mir.Prov_unknown
-            (Mir.Aggregate (Mir.Agg_array, rest_values))
-            span
+        let spread =
+          List.find_opt
+            (fun (a, _) -> a.Hir.aspread)
+            (List.combine args evaluated)
         in
-        let slice = coerce st agg (Hir.Ty_slice (elem_ty, true)) span in
-        fixed_values @ [ slice ]
+        match spread with
+        | Some (_, spread_value) ->
+            let fixed_params =
+              List.filter (fun (_, _, rest) -> not rest) fn_ty.Hir.params
+            in
+            let fixed_pairs =
+              List.filter
+                (fun (a, _) -> not a.Hir.aspread)
+                (List.combine args evaluated)
+            in
+            let ordered, extras =
+              reorder_args fixed_params (List.map fst fixed_pairs)
+                (List.map snd fixed_pairs)
+            in
+            ordered @ extras @ [ coerce st spread_value rest_ty span ]
+        | None ->
+            let fixed_values, rest_values =
+              if List.exists (fun a -> a.Hir.aname <> None) args then
+                reorder_args fn_ty.Hir.params args evaluated
+              else
+                let fixed =
+                  List.length
+                    (List.filter
+                       (fun (_, _, rest) -> not rest)
+                       fn_ty.Hir.params)
+                in
+                let rec split n xs =
+                  if n = 0 then ([], xs)
+                  else
+                    match xs with
+                    | [] -> ([], [])
+                    | x :: rest ->
+                        let a, b = split (n - 1) rest in
+                        (x :: a, b)
+                in
+                split fixed evaluated
+            in
+            let elem_ty =
+              match
+                List.find_opt (fun (_, _, rest) -> rest) fn_ty.Hir.params
+              with
+              | Some (_, Hir.Ty_slice (elem, _), _) -> elem
+              | Some (_, t, _) -> t
+              | None -> Hir.Ty_invalid
+            in
+            let array_ty =
+              Hir.Ty_array (Some (List.length rest_values), elem_ty)
+            in
+            let agg =
+              B.emit_value st "rest" array_ty Mir.Prov_unknown
+                (Mir.Aggregate (Mir.Agg_array, rest_values))
+                span
+            in
+            let slice = coerce st agg (Hir.Ty_slice (elem_ty, true)) span in
+            fixed_values @ [ slice ])
     | Hir.Ty_fn fn_ty ->
         let evaluated = List.map (fun a -> ops.B.expr st a.Hir.aexpr) args in
         let ordered, extras = reorder_args fn_ty.Hir.params args evaluated in
