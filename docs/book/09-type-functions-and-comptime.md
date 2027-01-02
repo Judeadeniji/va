@@ -217,7 +217,7 @@ Output:
 42 va
 ```
 
-Instantiations also nest: `List(List(i32))` is a list whose elements are lists of `i32`. This chapter's `List` is a plain struct, so nesting it is fine; the owning `collections.List` is must-consume, and nesting it inside another container is rejected for now (chapter 11). Note that you write the inner instantiation out in full. An alias bound with `const` names a type for literals, but it is not itself usable as a type argument or in a type annotation today. Write `List(List(i32))`, not `List(IntList)`.
+Instantiations also nest: `List(List(i32))` is a list whose elements are lists of `i32`. This chapter's `List` is a plain struct, so nesting it is fine; the owning `collections.List` is must-consume, and nesting it inside another owning container is admitted, with teardown finishing the inner lists recursively (chapter 11). Note that you write the inner instantiation out in full. An alias bound with `const` names a type for literals, but it is not itself usable as a type argument or in a type annotation today. Write `List(List(i32))`, not `List(IntList)`.
 
 ## Generic methods
 

@@ -362,29 +362,66 @@ on a buffer, for the `OutOfMemory` error). The fields are private: there is no p
 forge or to mistake for the element count, so `view()` is how you
 reach the elements.
 
-One element type is not supported yet. A must-consume handle, such
-as `fs.File`, `process.Child`, `backdrop.CancelSource`,
-`backdrop.OwnedBackdrop`, `thread.JoinHandle(i64)`, or a `sync`
-handle, cannot be a list element, owning or fixed, and neither can
-a struct, tuple, optional, or other type that contains one. That
-now includes the owning containers themselves, because they are
-must-consume: `collections.List(collections.List(i32))`,
-`collections.List(collections.String)`, and a map value that is an
-owning container are rejected with E0517 for the time being, until
-containers can finish their elements recursively. This is a
-temporary limitation, named here rather than hidden: keep nested
-data in one flat container plus offsets, or in fixed containers
-over buffers you own, until it lifts. Forming
-`collections.List(fs.File)` or `collections.FixedList(fs.File)` is
-rejected with error E0517 wherever
-the type is written, including inside an `unsafe` block, because a
-list cannot preserve the obligation to finish each handle exactly
-once: a handle could be forgotten inside the list or copied out of
-it and finished twice. Keep each handle in its own named binding,
-or in a struct or tuple with a named field for each handle, and
-finish each one explicitly. A dynamic count of handles, such as a
-connection pool, has no lawful spelling yet. That is a current
-limitation, not the intended final model.
+A must-consume element is admitted in an owning list, and
+teardown finishes it recursively. `fs.File`, `process.Child`,
+`backdrop.CancelSource`, a `sync` handle, a nested owning
+container such as `collections.List(collections.List(i32))` or
+`collections.List(collections.String)`, and your own
+`#[must_consume]` type with a receiver-only finisher can all be
+elements. `push` transfers the element in, but check the result:
+on allocation failure the element is handed back to your binding
+and is still yours to finish exactly once, and discarding the
+result is a compile error. Bind the element first; a temporary
+element has no binding to hand back to. `pop()` and
+`remove_at(index)` transfer an element out, `set(index, value)`
+finishes the replaced element exactly once (out of bounds, it
+returns false and hands the new element back), `clear()` finishes
+every element and keeps the storage, and `deinit()` finishes the
+remaining elements in reverse order, then returns the storage.
+`get`, `view`, and `append` copy elements out while the list
+keeps them, so they are rejected with error E0517 for
+must-consume elements. Borrow an element in place with
+`at(index)`, which returns a pointer to the element place or
+null when out of bounds: read and write fields through it, but
+do not copy the element out or finish it, and the pointer dies
+when the list grows, shrinks, or is deinited. `swap(a, b)`
+exchanges two elements without finishing either, which is how
+must-consume elements are reordered. The retained forms stay rejected
+with E0517: `collections.List(?fs.File)`,
+`collections.List(fs.File | error)`, a handle under a slice, and
+an unannotated aggregate containing a handle, because teardown
+cannot tell whether the handle is present or has no finisher to
+call. An annotated aggregate is itself a must-consume element
+and is admitted, as in a `Record` with a `collections.String`
+field and a `deinit` that finishes it. Fixed storage stays
+rejected: `collections.FixedList(fs.File)` has no teardown and
+you keep a mutable alias of the buffer, so a handle could be
+copied out, overwritten, or left unfinished when the buffer is
+reused. Build an owning list with an allocator instead.
+
+```va
+const fmt = @import("fmt")
+const mem = @import("mem")
+const collections = @import("collections")
+
+fn main(): void | error {
+    var outer: collections.List(collections.List(i32)) = collections.List(collections.List(i32)).init(mem.heap.page())
+    defer unsafe { outer.deinit() }
+    var inner: collections.List(i32) = collections.List(i32).init(mem.heap.page())
+    _ = inner.append([1, 2, 3])
+    const pushed = outer.push(inner)
+    if @is_error(pushed) {
+        unsafe { inner.deinit() }
+        return pushed.?
+    }
+    fmt.println("outer {}", [outer.len()])?
+    return
+}
+```
+
+```text
+outer 1
+```
 
 ```va
 const fmt = @import("fmt")
@@ -614,19 +651,28 @@ the map. A fixed map that fills up returns `OutOfMemory` from
 the job: the map grows or fails when the load would pass about
 seventy percent. Replacing an existing key always succeeds.
 
-The same limitation as lists applies to keys, values, and entries,
-owning or fixed: a must-consume handle, or a type containing
-one, cannot be a map key or value, so
-`collections.Map(i64, fs.File)`,
-`collections.FixedMap(fs.File, i64)`,
-`collections.Entry(i64, fs.File)`, and for now
-`collections.Map(i64, collections.List(i32))` are rejected with
-error E0517. A
-map cannot preserve the obligation to finish each handle exactly
-once, because a handle could be forgotten in the map, replaced
-without being finished, or copied out and finished twice. Keep
-each handle in its own named binding, or in a struct or tuple with
-a named field for each handle, and finish each one explicitly.
+A must-consume value is admitted in an owning map, so
+`collections.Map(i64, fs.File)` and
+`collections.Map(i64, collections.List(i32))` work, and every
+map method resolves for handle values. `put` transfers the value
+in and finishes any previous value for the key exactly once;
+check the result, because on allocation failure the value is
+handed back to your binding. `take(key)` transfers the value
+out, `remove(key)` finishes it exactly once, `clear()` finishes
+every live value and keeps the storage, and `deinit()` finishes
+every remaining value, then returns the storage. `get` and
+`entries` copy values out while the map keeps them, so they are
+rejected with error E0517 for must-consume values. Borrow a
+value in place with `at(key)`, which returns a pointer to the
+value place or null when absent, under the same rules as
+`List.at`. A
+must-consume key stays rejected with E0517, because hashing and
+equality copy the key on every probe, and fixed storage stays
+rejected for values as it does for lists:
+`collections.FixedMap(i64, fs.File)` has no teardown to finish
+the values. The retained optional, error-union, slice, and
+unannotated aggregate forms are rejected for values exactly as
+for list elements.
 
 ```va
 const fmt = @import("fmt")
@@ -1434,8 +1480,11 @@ and explicit allocators, or cross to the operating system through FFI
   `*collections.List(T)` or a slice view such as `xs.view()`.
   Fixed containers owe nothing, are copyable, and convert with
   `to_owned(alloc)`. `FixedString` and `FixedBytes` are the fixed
-  text and byte forms. A must-consume element, nested owning
-  containers included, is E0517 for now.
+  text and byte forms. A must-consume element or map value,
+  nested owning containers included, is admitted and finished
+  recursively at teardown; retained optional, error-union,
+  slice, and unannotated aggregate forms, must-consume keys,
+  and handles in fixed storage stay E0517.
 - `io.Reader` and `io.Writer` are explicit interface values with
   in-memory adapters and hosted standard streams; `fmt` formats into
   buffers, frames, allocators, and any writer under the

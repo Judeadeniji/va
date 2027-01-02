@@ -275,7 +275,7 @@ that fails can block briefly while it finishes what you moved in,
 and the side effects above are visible even though no child ran.
 
 Some routes still cannot preserve the obligation and are rejected
-with error E0518 (E0517 for channel formations), including inside
+with error E0518, including inside
 `unsafe`, because `unsafe` asserts synchronization and cannot assert
 an obligation away:
 
@@ -283,9 +283,6 @@ an obligation away:
   that detaches instead of joining would strand the returned handle
   unfinished. Open the file or spawn the process in the parent, or
   pass the handle into the child.
-- Sending one through a channel or storing one in a synchronization
-  payload. A queued handle can be discarded when a receiver closes,
-  and one returned in a send error can be forgotten.
 - Capturing one into `thread.parallel_chunks`, or using one as a
   parallel element. The workers share the value, so no single worker
   owns the obligation.
@@ -551,15 +548,23 @@ escape it: returning it, storing it somewhere outer, or passing it
 to a function the compiler cannot prove borrow-only are compile
 errors.
 
-A must-consume handle cannot be the payload of `Mutex(T)`,
-`RwLock(T)`, `OnceValue(T)`, `Frozen(T)`, or `View(T)`, and neither
-can a type that contains one. Forming `sync.Mutex(fs.File)` is
-rejected with error E0517, including inside an `unsafe` block,
-because the payload is copied out when it is read and discarded
-when the primitive is deinitialized, so the obligation to finish
-each handle exactly once cannot be preserved. Keep the handle in
-its own named binding and finish it explicitly, and share plain
-data through the primitive instead. This is a current limitation.
+A must-consume payload is admitted in `Mutex(T)` and
+`RwLock(T)`, including an owning container such as
+`sync.Mutex(collections.List(i32))` and a file such as
+`sync.Mutex(fs.File)`. `init` transfers the payload in on
+success and hands it back to your binding on failure, so check
+the result. `set` finishes the replaced payload exactly once,
+`replace` transfers the old payload out, and the payload is
+finished exactly once when the last shared handle is deinited.
+`with`, `try_with`, and `wait_until` on a mutex and `write`
+and `try_write` on a rwlock borrow the payload place inside
+the callback, so they work for must-consume payloads. `get`,
+`RwLock.read`, and `RwLock.try_read` copy the payload out
+while the primitive keeps it, so they are rejected with error
+E0517 for must-consume payloads.
+`OnceValue(T)`, `Frozen(T)`, and `View(T)` copy their payload
+out on every read, so a must-consume payload there stays
+rejected with E0517; share plain data through them instead.
 
 ```va
 const sync = @import("sync")
@@ -615,28 +620,25 @@ Channels move values between threads. `Channel(T).init_page(n)`
 returns a sender and a receiver pair; `send` returns `null` on
 success or a `SendError(T)` carrying your value back, and `recv`
 returns the value or `RecvError.Closed` once every sender is gone
-and the queue is drained. `UnboundedChannel(T)` allocates per
-message instead of blocking on capacity. `BytesChannel` copies byte
-messages up to a fixed maximum. Container values such as
-`collections.List(T)` cannot be channel elements or mutex payloads
-yet; send elements, use `BytesChannel`, or share a `Frozen`
-snapshot. A file, file stream, or child process cannot be a channel element
-either: `sync.Channel(fs.File)`, `sync.Channel(fs.FileReader)`,
-`sync.Channel(fs.FileWriter)`, `sync.Channel(process.Child)`,
-and the matching `Sender`, `Receiver`, `UnboundedChannel`, and
-`SendError` forms are rejected with error E0517, because a file,
-stream, or child left queued when the receiver closes would be discarded
-without being finished, and one returned in a send error could be
-forgotten. Handles that are finished when a queued value is
-dropped, such as `backdrop.CancelSource` and
-`backdrop.OwnedBackdrop`, can be sent: `sync.Channel(backdrop.CancelSource)`
-is supported. Keep each file, stream, or child in its own named binding and
-finish it explicitly, or move it into a spawned child as an
-argument or capture, where spawn failure cleanup preserves the
-obligation.
+and the queue is drained. `UnboundedChannel(T).init_page()`
+allocates per message instead of blocking on capacity.
+`BytesChannel` copies byte messages up to a fixed maximum. A
+must-consume element is admitted, including an owning container,
+a file, a stream, and a child process: `send` and `try_send`
+transfer the element in, `recv` and `try_recv` transfer it out,
+a failed send hands it back inside the returned `SendError` for
+you to finish, closing a sender leaves queued elements for the
+receiver, and finishing the last receiver finishes every element
+still queued exactly once, bounded and unbounded. A queued file
+is closed, and a queued child is killed and reaped, so receiver
+teardown never waits for a process that may run for a long time.
+The retained optional, error-union, slice, and unannotated
+aggregate element forms stay rejected with error E0517, exactly
+as for list elements.
 
 The same obligation rule limits where a file, stream, or child can be kept
-on one thread. A retained optional or error-union binding, a
+on one thread, outside the container, payload, and channel
+storage above. A retained optional or error-union binding, a
 parameter or struct field wrapping the handle in an optional or
 error union, and heap slice or pointer storage (including
 allocating that storage with `mem.alloc_slice(fs.File, ...)` or

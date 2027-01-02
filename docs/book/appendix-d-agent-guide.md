@@ -236,9 +236,11 @@ apart from companion files the prose names.
   compile error, not cleanup. Blocking operations take the backdrop
   first (`counter.get(bd)?`, `tx.send(bd, value)`, `rx.recv(bd)?`);
   the `try_*` forms never block. `Mutex.with(bd, f)` hands the
-  callback a `*T` place that cannot escape it. Container values such
-  as `collections.List(T)` cannot be channel elements or mutex
-  payloads yet. The blocking primitives run on Linux; on other
+  callback a `*T` place that cannot escape it. A must-consume
+  payload or channel element, container values such as
+  `collections.List(T)` included, is admitted and finished at
+  teardown; copy-out operations on it are rejected, and the
+  payload place is borrowed through `with` or `write`. The blocking primitives run on Linux; on other
   targets the wait path is unverified, and `thread.spawn` and
   `thread.scope` are compile errors naming the target off Linux.
   Joining is not cancellable yet: there is no `join(bd)` form.
@@ -276,8 +278,15 @@ apart from companion files the prose names.
   (`FixedList`, `FixedMap`, `FixedString`, `FixedBytes`) cannot
   grow past their buffer, are copyable, have no `deinit`, and
   convert with `to_owned(alloc)` (annotate the result). A
-  must-consume element, including a nested owning container
-  such as `List(List(i32))`, is E0517 for now;
+  must-consume element or map value, including a nested owning
+  container such as `List(List(i32))`, is admitted and finished
+  recursively at teardown, with checked transfer in (failure
+  hands the element back), removal transferring out, replacement
+  and clear finishing the old elements, copy-out operations
+  rejected, and the element place borrowed through `at` (with
+  `swap` to reorder a list); retained optional, error-union, slice, and
+  unannotated aggregate forms, must-consume keys, and handles in
+  fixed storage stay E0517;
   `io.fixed_writer`/`io.slice_reader` with `fmt.write_str(bd, &w, s)`/`write_i64`
   and `w.write_all(bd, data)`/`r.read_exact(bd, buf)`/`dst.copy_from(bd, src, scratch)`.
   Stream errors are `io.IoError | backdrop.BackdropError`; `fmt.write(bd, writer, ...)`

@@ -76,7 +76,8 @@ expected type, the annotation or return type, and is required there.
 | `@unchecked_index` | `@unchecked_index(xs: []T, i: integer): T` | Index a slice (or a `str`, giving a `u8`) with no bounds check. Out of range is on you. | yes |
 | `@frozen_size` | `@frozen_size(T: type, value: *T): i64` | Size in bytes of the deep copy `sync.Frozen(T)` would make of the value at `value`, or a negative code: -1 for a cyclic graph, another negative value for out of memory. | no |
 | `@frozen_copy` | `@frozen_copy(T: type, src: *T, dst: *T): void` | Deep-copy the value at `src` into the frozen storage at `dst`, relocating slices and pointers into it. The destination must hold `@frozen_size` bytes. | no |
-| `@drop_value` | `@drop_value(T: type, value: T): void` | Run the cleanup of a must-consume value of type T without using it, as channel teardown does for queued elements. | yes |
+| `@drop_value` | `@drop_value(T: type, value: T): void` | Finish a must-consume value of type T through its receiver-only finisher, recursively, as container and channel teardown does for remaining elements. A file is closed and a child is killed and reaped. | yes |
+| `@zero_if_must_consume` | `@zero_if_must_consume(T: type, slot: *T): void` | Zero the slot when T is must-consume, so a vacated container slot cannot resurrect a stale element; plain element slots are left alone. Container teardown machinery. | yes |
 
 Status notes, verified against the current compiler:
 
@@ -88,8 +89,9 @@ Status notes, verified against the current compiler:
   a bad access. This may tighten in a future release.
 - `@unchecked_index` works on slices. Indexing an array value directly
   currently fails in code generation; pass a slice (`xs[0..2]`) instead.
-- `@frozen_size`, `@frozen_copy`, and `@drop_value` are the machinery
-  under `sync.Frozen(T)` and channel teardown. They are accepted by the
+- `@frozen_size`, `@frozen_copy`, `@drop_value`, and
+  `@zero_if_must_consume` are the machinery under `sync.Frozen(T)`
+  and container and channel teardown. They are accepted by the
   compiler, so they are listed here for completeness, but ordinary code
   should use the `sync` package instead of calling them directly. Their
   first argument must currently be a type parameter: writing a concrete
@@ -583,8 +585,11 @@ is a compile error.
 These three back `sync.Frozen(T)` (chapter 12). `@frozen_size(T, &copy)`
 measures the deep copy, `@frozen_copy(T, &copy, dst)` writes it into
 storage of that size, and `@drop_value(T, value)` finishes a
-must-consume value that will never be received, which is how a closed
-channel cleans up its queued elements. `@drop_value` requires
+must-consume value through its receiver-only finisher, recursively,
+which is how container teardown finishes remaining elements and a
+closed channel cleans up its queued elements.
+`@zero_if_must_consume(T, slot)` clears a vacated element slot so a
+stale copy cannot be finished twice. Both require
 `unsafe`; the other two do not, but a destination smaller than
 `@frozen_size` bytes is memory corruption the compiler cannot see, so
 treat all three as `sync` internals. Inside a type function they look

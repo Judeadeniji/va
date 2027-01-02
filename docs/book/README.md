@@ -162,9 +162,7 @@ What does not exist yet:
   local registry.
 - Returning a capturing closure is rejected even with an `fn[alloc]`
   return type: the allocated-environment form is designed but not yet
-  implemented. Joining a thread is not cancellable yet, and container
-  values such as `collections.List(T)` cannot be channel elements or
-  mutex payloads yet.
+  implemented. Joining a thread is not cancellable yet.
 - The safety promise is not met yet. Checked operations panic instead
   of invoking undefined behavior, but safe VA code can still double
   free and use freed memory through the manual allocator contract, so
