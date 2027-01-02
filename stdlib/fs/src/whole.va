@@ -72,12 +72,122 @@ pub fn read_file(bd: backdrop.Backdrop, alloc: mem.Allocator, path: str): collec
     return out
 }
 
-/// Write `data` to `path`, creating or truncating it.
-pub fn write_file(bd: backdrop.Backdrop, path: str, data: []const u8): void | handle.FsError | backdrop.BackdropError {
-    const file = handle.create(bd, path)?
+/// Append the decimal form of `value` to `buf` at `len`, returning
+/// the new length, or null when it does not fit.
+fn append_decimal(buf: []u8, len: usize, value: i64): ?usize {
+    var digits: [20]u8
+    var count: usize = 0
+    var rest = value
+    if rest < 0 { rest = 0 - rest }
+    while true {
+        digits[count] = u8(48 + rest % 10)
+        count = count + 1
+        rest = rest / 10
+        if rest == 0 { break }
+    }
+    if len + count > buf.len { return null }
+    var i: usize = 0
+    while i < count {
+        buf[len + i] = digits[count - 1 - i]
+        i = i + 1
+    }
+    return len + count
+}
+
+/// Build a temporary path beside `path` in `buf`: the target path
+/// plus a suffix carrying this process id and `attempt`, so the
+/// temporary file lands in the same directory and the final rename
+/// stays on one filesystem. Returns the temporary path length, or
+/// null when it does not fit in `buf`.
+fn build_temp_path(buf: []u8, path: str, attempt: usize): ?usize {
+    const path_bytes = mem.bytes_from_str(path)
+    const suffix = mem.bytes_from_str(".va-tmp-")
+    if path_bytes.len + suffix.len > buf.len { return null }
+    var len: usize = 0
+    while len < path_bytes.len {
+        buf[len] = path_bytes[len]
+        len = len + 1
+    }
+    var i: usize = 0
+    while i < suffix.len {
+        buf[len] = suffix[i]
+        len = len + 1
+        i = i + 1
+    }
+    const with_pid = append_decimal(buf, len, unsafe { internal.__va_host_getpid() })
+    if with_pid == null { return null }
+    len = with_pid.?
+    if len + 1 > buf.len { return null }
+    buf[len] = 45
+    len = len + 1
+    return append_decimal(buf, len, i64(attempt))
+}
+
+/// Create the temporary file for `path`, retrying with the next
+/// attempt number while the candidate name is taken. Returns the
+/// open file and the temporary path length in `buf`.
+fn create_temp(bd: backdrop.Backdrop, buf: []u8, path: str): [File, usize] | handle.FsError | backdrop.BackdropError {
+    var attempt: usize = 0
+    while attempt < 64 {
+        const len = build_temp_path(buf, path, attempt)
+        if len == null { return handle.FsError.InvalidPath }
+        // The temporary path is the caller's `str` path plus an
+        // ASCII suffix, so it is valid UTF-8.
+        const temp = unsafe { mem.str_from_bytes_unchecked(buf[0..len.?]) }
+        switch handle.create_new(bd, temp) {
+            case File => |file| { return [file, len.?] }
+            case FsError => |e| {
+                if e != handle.FsError.AlreadyExists { return e }
+            }
+            case BackdropError => |e| { return e }
+        }
+        attempt = attempt + 1
+    }
+    return handle.FsError.AlreadyExists
+}
+
+/// Write all of `data` to `file` and close it, returning the write
+/// error when there is one and otherwise the close error. A close
+/// error is a write failure: on some filesystems it is where a
+/// flush failure, such as a full quota, first appears. The handle
+/// is consumed either way.
+fn write_and_close(bd: backdrop.Backdrop, file: File, data: []const u8): void | handle.FsError | backdrop.BackdropError {
     const result = handle.write(bd, file, data)
-    _ = file.close()
-    return result
+    const closed = file.close()
+    result?
+    return closed
+}
+
+/// Write `data` to `path`, replacing it atomically. The data goes
+/// to a unique temporary file in the same directory first; only
+/// after the write and the close both succeed is the temporary
+/// file renamed over `path`. A failed or cancelled write, a close
+/// error, or a failed rename leaves the previous contents of
+/// `path` untouched and removes the temporary file. Cancellation
+/// is checked before the rename, so a backdrop cancelled while
+/// writing never replaces the file; once the rename succeeds the
+/// write is complete. The replacement is a new file with mode
+/// 0644 masked by the process umask: the previous file's
+/// permissions, ownership, and inode are not preserved, a symlink
+/// at `path` is replaced itself rather than followed, and other
+/// hard links to the previous file keep the old contents. Paths
+/// too long to hold beside the temporary suffix in an 8192 byte
+/// buffer fail with `FsError.InvalidPath`.
+pub fn write_file(bd: backdrop.Backdrop, path: str, data: []const u8): void | handle.FsError | backdrop.BackdropError {
+    handle.check_bd(bd)?
+    var buf: [8192]u8
+    const created = create_temp(bd, buf[0..8192], path)?
+    const file = created.0
+    const temp_len = created.1
+    const temp = unsafe { mem.str_from_bytes_unchecked(buf[0..temp_len]) }
+    // Cleanup removes the temporary file under the root backdrop,
+    // like close: a cancelled backdrop must not strand it. The
+    // errdefer runs on every error exit below and on no success
+    // path, because success means the rename consumed the name.
+    errdefer { _ = remove(backdrop.root(), temp) }
+    write_and_close(bd, file, data)?
+    handle.check_bd(bd)?
+    rename(bd, temp, path)?
 }
 
 fn round_trip_open(bd: backdrop.Backdrop, path: str): void | error {
@@ -113,4 +223,73 @@ test "fs round trip" {
         case FsError => |e| { _ = e }
         case BackdropError => |e| { _ = e }
     }
+}
+
+fn read_small(bd: backdrop.Backdrop, path: str, buf: []u8): usize | error {
+    const file = handle.open(bd, path)?
+    defer { _ = file.close() }
+    return handle.read(bd, file, buf)?
+}
+
+test "write_file replaces and preserves on failure" {
+    const bd = backdrop.root()
+    const path = "va-fs-atomic-test.txt"
+    _ = remove(bd, path)
+    assert(!@is_error(write_file(bd, path, mem.bytes_from_str("old contents, longer"))), "write old")
+    assert(!@is_error(write_file(bd, path, mem.bytes_from_str("new"))), "write new replaces")
+    var buf: [32]u8
+    const n = read_small(bd, path, buf[0..32])
+    assert(!@is_error(n), "read replaced")
+    if !@is_error(n) {
+        assert(n == 3, "replaced length")
+        assert(unsafe { mem.str_from_bytes_unchecked(buf[0..3]) } == "new", "replaced text")
+    }
+
+    // A cancelled write must leave the previous contents in place.
+    // The backdrop is cancelled before the call, which is the
+    // deterministic form of cancelling mid-write: the write either
+    // never starts or stops before the rename, and both paths
+    // preserve the file.
+    var storage: [512]u8
+    var fixed = mem.heap.fixed(storage[0..512])
+    defer unsafe { fixed.deinit() }
+    const pair = backdrop.with_cancel(fixed.allocator())
+    assert(!@is_error(pair), "with_cancel allocates")
+    if !@is_error(pair) {
+        const owned = pair.0
+        const src = pair.1
+        src.cancel()
+        assert(@is_error(write_file(owned.backdrop(), path, mem.bytes_from_str("must not land"))), "cancelled write errors")
+        src.close()
+        owned.close()
+    }
+    const n2 = read_small(bd, path, buf[0..32])
+    assert(!@is_error(n2), "read after cancelled write")
+    if !@is_error(n2) {
+        assert(n2 == 3, "cancelled write preserved length")
+        assert(unsafe { mem.str_from_bytes_unchecked(buf[0..3]) } == "new", "cancelled write preserved text")
+    }
+
+    // Writing over a directory fails at the rename, after the
+    // temporary file was written and closed; the directory and
+    // the cleanup both survive it.
+    const dir = "va-fs-atomic-test-dir"
+    _ = remove_dir(bd, dir)
+    assert(!@is_error(make_dir(bd, dir)), "make dir")
+    assert(@is_error(write_file(bd, dir, mem.bytes_from_str("nope"))), "write over dir errors")
+    const dir_exists = exists(bd, dir)
+    assert(!@is_error(dir_exists), "exists dir ok")
+    if !@is_error(dir_exists) { assert(dir_exists, "dir preserved") }
+    assert(!@is_error(remove_dir(bd, dir)), "remove dir")
+
+    // create_new refuses an existing file instead of truncating it.
+    switch handle.create_new(bd, path) {
+        case File => |f| {
+            assert(false, "create_new existing must fail")
+            _ = f.close()
+        }
+        case FsError => |e| { assert(e == handle.FsError.AlreadyExists, "create_new AlreadyExists") }
+        case BackdropError => |e| { _ = e }
+    }
+    assert(!@is_error(remove(bd, path)), "remove atomic test file")
 }

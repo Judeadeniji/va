@@ -19,3 +19,4 @@ pub extern "c" fn __va_host_mkdir(path: [*]u8, len: i64, mode: i64): i64
 pub extern "c" fn __va_host_rename(from: [*]u8, from_len: i64, to: [*]u8, to_len: i64): i64
 pub extern "c" fn __va_host_exists(path: [*]u8, len: i64): i64
 pub extern "c" fn __va_host_file_size(fd: i64): i64
+pub extern "c" fn __va_host_getpid(): i64

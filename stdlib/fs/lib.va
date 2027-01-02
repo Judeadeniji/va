@@ -31,6 +31,7 @@ pub const FileReader = handle.FileReader
 pub const FileWriter = handle.FileWriter
 pub const open = handle.open
 pub const create = handle.create
+pub const create_new = handle.create_new
 pub const append = handle.append
 pub const open_rw = handle.open_rw
 pub const read = handle.read

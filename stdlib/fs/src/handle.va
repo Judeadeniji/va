@@ -57,6 +57,7 @@ const O_RDWR: i64 = 2
 const O_CREAT: i64 = 64
 const O_TRUNC: i64 = 512
 const O_APPEND: i64 = 1024
+const O_EXCL: i64 = 128
 const O_CLOEXEC: i64 = 524288
 
 fn open_flags(bd: backdrop.Backdrop, path: str, flags: i64): File | FsError | backdrop.BackdropError {
@@ -79,6 +80,14 @@ pub fn open(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.Backdro
 /// Create or truncate a file for writing.
 pub fn create(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.BackdropError {
     return open_flags(bd, path, O_WRONLY | O_CREAT | O_TRUNC)
+}
+
+/// Create a new file for writing, failing with
+/// `FsError.AlreadyExists` when `path` already exists. Unlike
+/// `create`, an existing file is never truncated, so this is the
+/// building block for unique temporary files.
+pub fn create_new(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.BackdropError {
+    return open_flags(bd, path, O_WRONLY | O_CREAT | O_EXCL)
 }
 
 /// Open for appending, creating the file if needed.

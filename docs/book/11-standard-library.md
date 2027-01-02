@@ -1047,7 +1047,20 @@ first write. `io.stdin()`, `io.stdout()`, and `io.stderr()` are
 unchanged copyable views with no close obligation. Metadata operations check the backdrop
 before and after, because a block inside the kernel, such as a hung
 network filesystem, cannot be cancelled. `fs.exists(bd, path)`
-returns `bool | backdrop.BackdropError`. Cancelling
+returns `bool | backdrop.BackdropError`. `fs.write_file(bd, path,
+data)` replaces a file atomically: the data goes to a unique
+temporary file in the same directory, and only after the write and
+the close both succeed is it renamed over `path`. A failed or
+cancelled write, a close error, or a failed rename leaves the
+previous contents untouched and removes the temporary file, so a
+reader never sees a truncated half-write. The replacement is a new
+file with mode 0644 masked by the process umask: the previous
+file's permissions, ownership, and inode are not preserved, a
+symlink at `path` is replaced itself rather than followed, and
+other hard links keep the old contents. `fs.create_new(bd, path)`
+is the exclusive building block underneath: it creates a file for
+writing and fails with `FsError.AlreadyExists` instead of
+truncating an existing one, unlike `fs.create`. Cancelling
 `process.wait(bd, child)` stops waiting and never kills the child,
 which stays waitable afterwards: the child is consumed when it is
 successfully reaped, not when a wait is attempted, so a cancelled
