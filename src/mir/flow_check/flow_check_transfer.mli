@@ -24,11 +24,11 @@ type state = {
   origins : (int * int) list;
   global_addrs : int list;
   addr_slots : (int * int) list;
-  addr_fields : (int * (int * string)) list;
+  addr_fields : (int * (int * string * Hir.ty)) list;
   slot_depths : (int * int) list;
   scope_depth : int;
-  taken : (int * string) list;
-  extracted : (int * (int * string)) list;
+  taken : (int * string * bool) list;
+  extracted : (int * (int * string * oblig_state * Hir.ty)) list;
   finished : Span.t list;
   covered : Span.t list;
   zero_values : int list;
@@ -60,3 +60,4 @@ val ty_name : Hir.ty -> string
 val report : ctx -> Diagnostic.t -> unit
 val transfer_instr : ctx -> state -> Mir.instr -> state
 val discharge_value_id : state -> int -> state
+val return_covers_slot : ctx -> state -> int -> int -> bool

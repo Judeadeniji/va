@@ -281,7 +281,7 @@ pub fn main(): i32 {
     partial move:
     E0501: `p` is never finished on the exit path. Finish this Pair exactly once using one of: `close(self: Conn): void`; `detach(self: Conn): i32`, or transfer it to the caller by returning it
     field replacement:
-    E0501: field `c` is overwritten before the Conn it holds                              is finished with. Finish the old value first, or                              transfer it out before replacing it
+    E0501: field `c` is overwritten before the Conn it holds is finished with. Finish the old value first, or transfer it out before replacing it
     union forgotten:
     E0501: `u` is never finished on the exit path. Finish this (Conn | i32) exactly once using one of: `close(self: Conn): void`; `detach(self: Conn): i32`, or transfer it to the caller by returning it
     enum payload forgotten:

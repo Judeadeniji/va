@@ -27,11 +27,21 @@ type state = {
   origins : (int * int) list;
   global_addrs : int list;
   addr_slots : (int * int) list;
-  addr_fields : (int * (int * string)) list;
+  (* Address of a field place: root slot, dot path from the root,
+     and the root type, so a field finish or replacement can tell
+     whether the root obligation is discharged. *)
+  addr_fields : (int * (int * string * Hir.ty)) list;
   slot_depths : (int * int) list;
   scope_depth : int;
-  taken : (int * string) list;
-  extracted : (int * (int * string)) list;
+  (* Field places taken out of a root slot, by dot path. The flag
+     marks a final take (moved, finished, or transferred) as
+     opposed to a traversal extract on the way to a nested field:
+     only a final take of an ancestor covers the leaves under it. *)
+  taken : (int * string * bool) list;
+  (* A value extracted from a field place: root slot, dot path,
+     the root obligation as it was before the first extract in the
+     chain (what a borrow of the place puts back), and root type. *)
+  extracted : (int * (int * string * oblig_state * Hir.ty)) list;
   finished : Span.t list;
   covered : Span.t list;
   (* Value ids known to be the zero value, so storing one into an
@@ -158,6 +168,8 @@ let state_equal a b =
   && List.sort compare a.global_addrs = List.sort compare b.global_addrs
   && List.sort compare a.addr_slots = List.sort compare b.addr_slots
   && List.sort compare a.addr_fields = List.sort compare b.addr_fields
+  && List.sort compare a.taken = List.sort compare b.taken
+  && List.sort compare a.extracted = List.sort compare b.extracted
   && List.sort compare a.slot_depths = List.sort compare b.slot_depths
   && a.scope_depth = b.scope_depth
   && List.sort compare a.zero_values = List.sort compare b.zero_values
@@ -331,6 +343,54 @@ let finish_hint ctx ty =
       ^ String.concat "; " (List.map (fun sg -> "`" ^ sg ^ "`") sigs)
   | None -> "exactly once"
 
+let taken_paths st sid =
+  List.filter_map
+    (fun (s, path, final) -> if s = sid then Some (path, final) else None)
+    st.taken
+
+let path_join = Flow_check_place.path_join
+let path_ancestor = Flow_check_place.path_ancestor
+let mc_leaves ctx = Flow_check_place.mc_leaves (must_consume ctx) ctx.decls
+
+(* Every leaf is covered by a taken place: a final take of the
+   leaf or an ancestor of it, or a take at or under the leaf
+   (finishing the field inside an annotated wrapper). A traversal
+   extract of an ancestor covers nothing by itself. *)
+let leaves_covered ctx st sid root_ty =
+  let leaves = mc_leaves ctx [] "" root_ty in
+  leaves <> []
+  && List.for_all
+       (fun leaf ->
+         List.exists
+           (fun (path, final) ->
+             (final && path_ancestor path leaf) || path_ancestor leaf path)
+           (taken_paths st sid))
+       leaves
+
+let discharge_root_if_covered ctx st sid root_ty =
+  if not (leaves_covered ctx st sid root_ty) then st
+  else
+    let ss = slot_state st sid in
+    match ss.oblig with
+    | Live o | Maybe_live o ->
+        set_slot
+          { st with finished = o.ospan :: st.finished }
+          sid
+          { ss with oblig = Consumed }
+    | No_oblig -> set_slot st sid { ss with oblig = Consumed }
+    | Consumed -> st
+
+(* The place a value was loaded or extracted from, if any: root
+   slot, dot path, root obligation before the extract chain, and
+   root type. *)
+let place_of st v =
+  match List.assoc_opt v.Mir.vid st.extracted with
+  | Some place -> Some place
+  | None -> (
+      match List.assoc_opt v.Mir.vid st.origins with
+      | Some sid -> Some (sid, "", (slot_state st sid).oblig, v.Mir.vty)
+      | None -> None)
+
 let report ctx d =
   if
     ctx.collect
@@ -342,6 +402,40 @@ let report ctx d =
               && e.span.start_off = d.span.start_off)
             ctx.diags)
   then ctx.diags <- d :: ctx.diags
+
+(* Restoring an obligation a borrow put back must also un-finish
+   its span: the extract that covered the root recorded the span
+   as finished, and the exit check would otherwise suppress the
+   restored obligation if it is then forgotten. *)
+let remove_finished st = function
+  | Live o | Maybe_live o ->
+      let rec drop = function
+        | [] -> []
+        | (sp : Span.t) :: rest ->
+            if sp.start_off = o.ospan.start_off then rest else sp :: drop rest
+      in
+      { st with finished = drop st.finished }
+  | No_oblig | Consumed -> st
+
+(* Finishing a field place through a pointer receiver records the
+   final take of that place; the root obligation is discharged
+   only once every leaf is covered, so finishing one field of a
+   pair does not discharge its sibling. *)
+let finish_place ctx st span sid path root_ty =
+  if
+    List.exists
+      (fun (taken_path, _) -> path_ancestor taken_path path)
+      (taken_paths st sid)
+  then (
+    report ctx
+      (diag "E0502" span
+         "this handle was already taken out of its container, so it cannot be \
+          finished again");
+    st)
+  else
+    discharge_root_if_covered ctx
+      { st with taken = (sid, path, true) :: st.taken }
+      sid root_ty
 
 (* Allocator owner methods borrow or finish through a pointer
    receiver, so they are recognized by callee identity and receiver
@@ -461,8 +555,9 @@ let check_value_use ctx st v span =
    container value itself was consumed by that extraction. A
    repeated field is rejected by the taken check in [Extract]. *)
 let check_extract_use ctx st v span =
-  match List.assoc_opt v.Mir.vid st.origins with
-  | Some sid when List.exists (fun (s, _) -> s = sid) st.taken -> ()
+  match place_of st v with
+  | Some (sid, _, _, _) when List.exists (fun (s, _, _) -> s = sid) st.taken ->
+      ()
   | _ -> check_value_use ctx st v span
 
 let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
@@ -470,7 +565,7 @@ let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
   (match List.assoc_opt v.Mir.vid st.origins with
   | Some sid
     when must_consume ctx v.Mir.vty && (not allow_taken)
-         && List.exists (fun (s, _) -> s = sid) st.taken
+         && List.exists (fun (s, _, _) -> s = sid) st.taken
          && not
               (is_bare_hardcoded v.Mir.vty
               || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
@@ -497,6 +592,42 @@ let consume_value ?(allow_taken = false) ?(allow_pinned = false) ctx st v span =
                cannot also be finished or moved here"
               v.Mir.vname))
   | _ -> ());
+  (* Consuming a value taken from a field place is the final take
+     of that place: it covers the leaves under it, and the root
+     obligation is discharged once every leaf is covered. A
+     partially taken place cannot be consumed whole. *)
+  let st =
+    match List.assoc_opt v.Mir.vid st.extracted with
+    | Some (sid, path, _, root_ty) when must_consume ctx v.Mir.vty ->
+        if
+          (not allow_taken)
+          && List.exists
+               (fun (taken_path, _) ->
+                 taken_path <> path && path_ancestor path taken_path)
+               (taken_paths st sid)
+        then
+          report ctx
+            (diag "E0502" span
+               "this value contains a handle that was already taken out of it, \
+                so the whole value cannot be copied or moved now: that would \
+                duplicate the taken handle. Finish the remaining handles where \
+                they are");
+        if (slot_state st sid).deferred then
+          report ctx
+            (diag "E0502" span
+               (Printf.sprintf
+                  "`%s` is already scheduled to be finished by a `defer`, so \
+                   it cannot also be finished or moved here"
+                  v.Mir.vname));
+        let taken =
+          (sid, path, true)
+          :: List.filter
+               (fun (s, taken_path, _) -> not (s = sid && taken_path = path))
+               st.taken
+        in
+        discharge_root_if_covered ctx { st with taken } sid root_ty
+    | Some _ | None -> st
+  in
   match value_oblig st v with
   | (Live o | Maybe_live o) as oblig -> (
       ignore (oblig, o);
@@ -547,6 +678,40 @@ let discharge_value_id st vid =
       set_slot st sid { ss with oblig = No_oblig }
   | None -> st
 
+(* A plain member proves no handle is inside this place on this
+   path: record the place as finally taken and discharge the
+   root once every leaf is covered, instead of discharging the
+   whole root slot for one field. *)
+let discharge_place ctx st v =
+  match place_of st v with
+  | Some (sid, path, _, root_ty) when path <> "" ->
+      let taken =
+        (sid, path, true)
+        :: List.filter
+             (fun (s, taken_path, _) -> not (s = sid && taken_path = path))
+             st.taken
+      in
+      discharge_root_if_covered ctx
+        (set_value { st with taken } v No_oblig)
+        sid root_ty
+  | _ -> discharge_value st v
+
+(* Returning a value taken from a place covers the root slot
+   when that final take covers every leaf, as in [return o.p];
+   returning one field of a pair leaves the sibling owed. *)
+let return_covers_slot ctx st vid sid =
+  match List.assoc_opt vid st.extracted with
+  | Some (s, path, _, root_ty) when s = sid ->
+      let taken =
+        (sid, path, true)
+        :: List.filter
+             (fun (taken_sid, taken_path, _) ->
+               not (taken_sid = sid && taken_path = path))
+             st.taken
+      in
+      leaves_covered ctx { st with taken } sid root_ty
+  | _ -> false
+
 let operands_of = Flow_check_operands.operands_of
 
 let transfer_instr ctx st0 (instr : Mir.instr) =
@@ -569,7 +734,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
                     ctx.module_name slot.Mir.sty)
                && (not ss.deferred)
-               && not (List.exists (fun (s, _) -> s = slot.Mir.sid) st.taken) ->
+               && not (List.exists (fun (s, _, _) -> s = slot.Mir.sid) st.taken)
+          ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
@@ -605,7 +771,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                   again to take a sibling field; extraction rejects a
                   repeated field and whole-value copy rejects any
                   taken field, so this cannot duplicate a handle. *)
-               && not (List.exists (fun (s, _) -> s = slot.Mir.sid) st.taken) ->
+               && not (List.exists (fun (s, _, _) -> s = slot.Mir.sid) st.taken)
+          ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
@@ -769,7 +936,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         let st =
           {
             st with
-            taken = List.filter (fun (sid, _) -> sid <> slot.Mir.sid) st.taken;
+            taken =
+              List.filter (fun (sid, _, _) -> sid <> slot.Mir.sid) st.taken;
           }
         in
         set_slot st slot.Mir.sid
@@ -824,13 +992,21 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                        not cascade into a forgotten-owner report. *)
                     set_slot st sid { ss with oblig = Consumed })
                   else if om.om_method = "deinit" then
-                    let finished =
-                      match ss.oblig with
-                      | Live o | Maybe_live o -> o.ospan :: st.finished
-                      | No_oblig | Consumed -> st.finished
-                    in
-                    set_slot { st with finished } sid
-                      { ss with oblig = Consumed; pinned = false }
+                    match List.assoc_opt receiver.Mir.vid st.addr_fields with
+                    | Some (_, path, root_ty) when path <> "" ->
+                        let st = finish_place ctx st span sid path root_ty in
+                        let ss = slot_state st sid in
+                        if ss.oblig = Consumed then
+                          set_slot st sid { ss with pinned = false }
+                        else st
+                    | _ ->
+                        let finished =
+                          match ss.oblig with
+                          | Live o | Maybe_live o -> o.ospan :: st.finished
+                          | No_oblig | Consumed -> st.finished
+                        in
+                        set_slot { st with finished } sid
+                          { ss with oblig = Consumed; pinned = false }
                   else if om.om_method = "allocator" && om.om_inline then
                     set_slot st sid { ss with pinned = true }
                   else st)
@@ -851,7 +1027,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                 match
                   (arg.Mir.vty, List.assoc_opt arg.Mir.vid acc.addr_slots)
                 with
-                | Hir.Ty_pointer _, Some sid ->
+                | Hir.Ty_pointer _, Some sid -> (
                     let ss = slot_state acc sid in
                     if ss.deferred then
                       report ctx
@@ -862,13 +1038,33 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                                cannot also be finished or \
                                moved                                here"
                               arg.Mir.vname));
-                    let finished =
-                      match ss.oblig with
-                      | Live o | Maybe_live o -> o.ospan :: acc.finished
-                      | No_oblig | Consumed -> acc.finished
-                    in
-                    set_slot { acc with finished } sid
-                      { ss with oblig = Consumed; pinned = false }
+                    if
+                      (match List.assoc_opt arg.Mir.vid acc.addr_fields with
+                        | Some (_, path, _) -> path = ""
+                        | None -> true)
+                      && List.exists (fun (s, _, _) -> s = sid) acc.taken
+                    then
+                      report ctx
+                        (diag "E0502" span
+                           "this value contains a handle that was already \
+                            taken out of it, so the whole value cannot be \
+                            finished now: that would finish the taken handle \
+                            twice. Finish the remaining handles where they are");
+                    match List.assoc_opt arg.Mir.vid acc.addr_fields with
+                    | Some (_, path, root_ty) when path <> "" ->
+                        let acc = finish_place ctx acc span sid path root_ty in
+                        let ss = slot_state acc sid in
+                        if ss.oblig = Consumed then
+                          set_slot acc sid { ss with pinned = false }
+                        else acc
+                    | _ ->
+                        let finished =
+                          match ss.oblig with
+                          | Live o | Maybe_live o -> o.ospan :: acc.finished
+                          | No_oblig | Consumed -> acc.finished
+                        in
+                        set_slot { acc with finished } sid
+                          { ss with oblig = Consumed; pinned = false })
                 | _ -> acc)
             st
             (List.mapi (fun i arg -> (i, arg)) args)
@@ -925,60 +1121,106 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                     true
                 | _ -> false
               then
-                (* A borrowing use of a handle extracted from an
-                   aggregate puts it back: untake its field so a
-                   later borrow or finish can extract it again. *)
-                let acc =
-                  match List.assoc_opt arg.Mir.vid acc.extracted with
-                  | Some (sid, field) -> (
-                      let ss = slot_state acc sid in
-                      let acc =
-                        {
-                          acc with
-                          taken =
-                            List.filter (fun t -> t <> (sid, field)) acc.taken;
-                        }
-                      in
-                      match (ss.oblig, value_oblig acc arg) with
-                      | Consumed, (Live _ | Maybe_live _) ->
-                          set_slot acc sid
-                            {
-                              ss with
-                              oblig =
-                                Live
-                                  {
-                                    ospan = span;
-                                    oname = arg.Mir.vname;
-                                    oty = arg.Mir.vty;
-                                    odepth = acc.scope_depth;
-                                  };
-                            }
-                      | _ -> acc)
-                  | None -> acc
-                in
-                (* The load moved the obligation out of its slot;
-                   cancel only signals, so put it back. *)
-                match List.assoc_opt arg.Mir.vid acc.origins with
-                | Some sid -> (
+                (* A borrow of a place creates no obligation and
+                   discharges none: the extracted value is put back
+                   exactly as it was. Untake its path, discharge
+                   the extracted value, and restore the root
+                   obligation the extract chain had consumed, if
+                   any. A borrowed receiver restores to no
+                   obligation, a partially taken aggregate keeps
+                   its root obligation, and a temporary with no
+                   place keeps its obligation and is reported if
+                   forgotten. *)
+                match List.assoc_opt arg.Mir.vid acc.extracted with
+                | Some (sid, path, restore, _) -> (
+                    if
+                      List.exists
+                        (fun (taken_path, _) ->
+                          taken_path <> path && path_ancestor path taken_path)
+                        (taken_paths acc sid)
+                    then
+                      report ctx
+                        (diag "E0502" span
+                           "this value contains a handle that was already \
+                            taken out of it, so the whole value cannot be \
+                            borrowed now: that would duplicate the taken \
+                            handle. Finish the remaining handles where they \
+                            are");
+                    let acc =
+                      {
+                        acc with
+                        taken =
+                          List.filter
+                            (fun (s, taken_path, _) ->
+                              not (s = sid && taken_path = path))
+                            acc.taken;
+                      }
+                    in
+                    let acc = set_value acc arg Consumed in
                     let ss = slot_state acc sid in
-                    match value_oblig acc arg with
-                    | Live _ | Maybe_live _ ->
-                        if ss.deferred then acc
-                        else
-                          set_slot acc sid
-                            {
-                              ss with
-                              oblig =
-                                Live
-                                  {
-                                    ospan = span;
-                                    oname = arg.Mir.vname;
-                                    oty = arg.Mir.vty;
-                                    odepth = acc.scope_depth;
-                                  };
-                            }
-                    | No_oblig | Consumed -> acc)
-                | None -> acc
+                    match ss.oblig with
+                    | Consumed ->
+                        set_slot
+                          (remove_finished acc restore)
+                          sid
+                          { ss with oblig = restore }
+                    | Live _ | Maybe_live _ | No_oblig -> acc)
+                | None -> (
+                    match List.assoc_opt arg.Mir.vid acc.addr_fields with
+                    | Some (sid, path, _)
+                      when path <> ""
+                           && List.exists
+                                (fun (taken_path, _) ->
+                                  path_ancestor taken_path path)
+                                (taken_paths acc sid) ->
+                        report ctx
+                          (diag "E0502" span
+                             "this handle was already taken out of its \
+                              container, so it cannot be borrowed again");
+                        acc
+                    | _ -> (
+                        (* The load moved the obligation out of its
+                           slot; a borrow puts the same obligation
+                           back, not a fresh one. *)
+                        match List.assoc_opt arg.Mir.vid acc.origins with
+                        | Some sid -> (
+                            if
+                              must_consume ctx arg.Mir.vty
+                              && List.exists
+                                   (fun (s, _, _) -> s = sid)
+                                   acc.taken
+                              && not
+                                   (is_bare_hardcoded arg.Mir.vty
+                                   || Flow_check_mc.is_bare_annotated ctx.mc
+                                        ctx.decls ctx.module_name arg.Mir.vty)
+                            then
+                              report ctx
+                                (diag "E0502" span
+                                   "this value contains a handle that was \
+                                    already taken out of it, so the whole \
+                                    value cannot be borrowed now: that would \
+                                    duplicate the taken handle. Finish the \
+                                    remaining handles where they are");
+                            let ss = slot_state acc sid in
+                            let oblig = value_oblig acc arg in
+                            let acc =
+                              match oblig with
+                              | Live _ | Maybe_live _ ->
+                                  set_value acc arg Consumed
+                              | No_oblig | Consumed -> acc
+                            in
+                            match (ss.oblig, oblig) with
+                            | Consumed, (Live _ | Maybe_live _)
+                              when (not ss.deferred)
+                                   && not
+                                        (List.exists
+                                           (fun (s, _, _) -> s = sid)
+                                           acc.taken) ->
+                                set_slot
+                                  (remove_finished acc oblig)
+                                  sid { ss with oblig }
+                            | _ -> acc)
+                        | None -> acc))
               else
                 let acc =
                   let is_finish =
@@ -1022,6 +1264,14 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           List.fold_left
             (fun acc (i, arg) ->
               if not (List.mem i outs) then acc
+              else if
+                (* Writing a field through a pointer receiver is
+                   not an out-parameter write of the whole root:
+                   the root obligation stays where it was. *)
+                match List.assoc_opt arg.Mir.vid acc.addr_fields with
+                | Some (_, path, _) -> path <> ""
+                | None -> false
+              then acc
               else
                 match List.assoc_opt arg.Mir.vid acc.addr_slots with
                 | None ->
@@ -1105,43 +1355,91 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         else st
     | Mir.Store_ptr (addr, v) ->
         let st =
-          (* Replacing a field that still holds a live handle would
-             drop the old obligation. Replacing a field already taken
-             out and finished starts a fresh obligation. *)
+          (* Replacing a field place that still holds a live
+             handle would drop the old obligation. Replacing a
+             place whose leaves are all taken out and finished
+             starts a fresh obligation for the new value. *)
           match List.assoc_opt addr.Mir.vid st.addr_fields with
-          | Some (sid, field) when must_consume ctx v.Mir.vty ->
+          | Some (sid, path, root_ty)
+            when path <> "" && must_consume ctx v.Mir.vty ->
               let ss = slot_state st sid in
-              if List.mem (sid, field) st.taken then
-                set_slot
+              let field =
+                match List.rev (String.split_on_char '.' path) with
+                | last :: _ -> last
+                | [] -> path
+              in
+              let leaves_under =
+                List.filter
+                  (fun leaf ->
+                    path_ancestor path leaf || path_ancestor leaf path)
+                  (mc_leaves ctx [] "" root_ty)
+              in
+              let covered =
+                leaves_under <> []
+                && List.for_all
+                     (fun leaf ->
+                       List.exists
+                         (fun (taken_path, final) ->
+                           (final && path_ancestor taken_path leaf)
+                           || path_ancestor leaf taken_path)
+                         (taken_paths st sid))
+                     leaves_under
+              in
+              if
+                List.exists
+                  (fun (taken_path, _) ->
+                    taken_path <> path && path_ancestor taken_path path)
+                  (taken_paths st sid)
+              then (
+                report ctx
+                  (diag "E0502" span
+                     "this handle was already taken out of its container, so \
+                      it cannot be replaced here");
+                st)
+              else if covered then
+                let st =
                   {
                     st with
-                    taken = List.filter (fun t -> t <> (sid, field)) st.taken;
+                    taken =
+                      List.filter
+                        (fun (s, taken_path, _) ->
+                          not (s = sid && path_ancestor path taken_path))
+                        st.taken;
                   }
-                  sid
-                  {
-                    ss with
-                    oblig =
-                      Live
-                        {
-                          ospan = span;
-                          oname = addr.Mir.vname;
-                          oty = v.Mir.vty;
-                          odepth = st.scope_depth;
-                        };
-                  }
+                in
+                match ss.oblig with
+                | Live _ | Maybe_live _ -> st
+                | No_oblig | Consumed ->
+                    set_slot st sid
+                      {
+                        ss with
+                        oblig =
+                          Live
+                            {
+                              ospan = span;
+                              oname = field;
+                              oty = v.Mir.vty;
+                              odepth = st.scope_depth;
+                            };
+                      }
               else (
                 (match ss.oblig with
                 | Live _ | Maybe_live _ ->
                     report ctx
                       (diag "E0501" span
                          (Printf.sprintf
-                            "field `%s` is overwritten before the %s it \
-                             holds                              is finished \
-                             with. Finish the old value first, \
-                             or                              transfer it out \
-                             before replacing it"
+                            "field `%s` is overwritten before the %s it holds \
+                             is finished with. Finish the old value first, or \
+                             transfer it out before replacing it"
                             field (ty_name v.Mir.vty)))
-                | No_oblig | Consumed -> ());
+                | Consumed ->
+                    report ctx
+                      (diag "E0502" span
+                         (Printf.sprintf
+                            "`%s` was already finished with, so this %s cannot \
+                             be used again"
+                            addr.Mir.vname (ty_name root_ty)))
+                | No_oblig -> ());
                 st)
           | _ -> st
         in
@@ -1218,100 +1516,136 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           match instr.Mir.iresult with
           | Some result when must_consume ctx result.Mir.vty ->
               consume_value ctx st v span
-          | Some _ | None -> discharge_value st v
+          | Some _ | None -> (
+              match place_of st v with
+              | Some (sid, path, _, root_ty) when path <> "" ->
+                  let taken =
+                    (sid, path, true)
+                    :: List.filter
+                         (fun (s, taken_path, _) ->
+                           not (s = sid && taken_path = path))
+                         st.taken
+                  in
+                  discharge_root_if_covered ctx
+                    (set_value { st with taken } v No_oblig)
+                    sid root_ty
+              | _ -> discharge_value st v)
         else
-          (* Taking a must-consume element out of a container records
-           that element as taken; sibling elements stay available, so
-           [pair.0] then [pair.1] works and a second [pair.0] fails. *)
           match instr.Mir.iresult with
-          | Some result when must_consume ctx result.Mir.vty -> (
+          | Some result when must_consume ctx result.Mir.vty ->
               check_extract_use ctx st v span;
-              (match List.assoc_opt v.Mir.vid st.origins with
-              | Some sid
+              (match place_of st v with
+              | Some (sid, _, _, _)
                 when (slot_state st sid).pinned
                      && Mir.contains_allocator_owner_ty_in ctx.decls
                           result.Mir.vty ->
                   report ctx (pin_diag span v.Mir.vname result.Mir.vty)
               | _ -> ());
-              match List.assoc_opt v.Mir.vid st.origins with
-              | Some sid ->
-                  if List.mem (sid, field) st.taken then (
-                    report ctx
-                      (diag "E0502" span
-                         "this handle was already taken out of its container, \
-                          so it cannot be taken out again");
-                    st)
-                  else
-                    let taken = (sid, field) :: st.taken in
-                    let fields =
-                      match v.Mir.vty with
-                      | Hir.Ty_tuple elems ->
-                          List.mapi
-                            (fun i elem -> (string_of_int i, elem))
-                            elems
-                      | Hir.Ty_record rec_fields ->
-                          List.map (fun (n, t, _) -> (n, t)) rec_fields
-                      | Hir.Ty_named path -> (
-                          match
-                            List.find_map
-                              (function
-                                | Mir.Decl_struct (p, sfields, _, _)
-                                  when p = String.concat "." path ->
-                                    Some
-                                      (List.map
-                                         (fun (f : Hir.field) ->
-                                           (f.Hir.fname, f.Hir.fty))
-                                         sfields)
-                                | _ -> None)
-                              ctx.decls
-                          with
-                          | Some fields -> fields
-                          | None -> [])
-                      | _ -> []
-                    in
-                    let all_taken =
-                      fields <> []
-                      && List.for_all
-                           (fun (name, ty) ->
-                             (not (must_consume ctx ty))
-                             || List.mem (sid, name) taken)
-                           fields
-                    in
-                    if all_taken then
-                      let finished =
-                        match value_oblig st v with
-                        | Live o | Maybe_live o -> o.ospan :: st.finished
-                        | No_oblig | Consumed -> (
-                            match (slot_state st sid).oblig with
-                            | Live o | Maybe_live o -> o.ospan :: st.finished
-                            | No_oblig | Consumed -> st.finished)
+              (* Taking a must-consume element out of a place
+                 records that path as taken; sibling paths stay
+                 available, so [pair.0] then [pair.1] and
+                 [o.p.a] then [o.p.b] work and a second take of
+                 the same path fails. A traversal extract is
+                 refined by the nested extract that follows it:
+                 [o.p] on the way to [o.p.a] takes [p], then
+                 [a] replaces that with [p.a]. *)
+              let st =
+                match place_of st v with
+                | Some (sid, prefix, _, root_ty) ->
+                    let path = path_join prefix field in
+                    if
+                      List.exists
+                        (fun (taken_path, _) ->
+                          taken_path <> prefix && path_ancestor taken_path path)
+                        (taken_paths st sid)
+                    then (
+                      report ctx
+                        (diag "E0502" span
+                           "this handle was already taken out of its \
+                            container, so it cannot be taken out again");
+                      (* Error recovery: drop the taken entry so
+                         the rest of this place chain does not
+                         cascade the same diagnostic. *)
+                      {
+                        st with
+                        taken =
+                          List.filter
+                            (fun (s, taken_path, _) ->
+                              not (s = sid && path_ancestor taken_path path))
+                            st.taken;
+                      })
+                    else
+                      let taken =
+                        (sid, path, false)
+                        :: List.filter
+                             (fun (s, taken_path, _) ->
+                               not
+                                 (s = sid && prefix <> "" && taken_path = prefix))
+                             st.taken
                       in
-                      let ss = slot_state st sid in
-                      set_slot
-                        { st with taken; finished }
-                        sid
-                        { ss with oblig = Consumed }
-                    else { st with taken }
-              | None -> st)
+                      discharge_root_if_covered ctx { st with taken } sid
+                        root_ty
+                | None -> st
+              in
+              (* The container value is refined into the extracted
+                 value; discharge it when the extracted field
+                 covers every must-consume leaf of the container,
+                 so a forgotten temporary reports once. A partial
+                 extraction keeps the container obligation for
+                 the siblings. *)
+              let leaves = mc_leaves ctx [] "" v.Mir.vty in
+              if
+                place_of st0 v <> None
+                || leaves <> []
+                   && List.for_all (fun leaf -> path_ancestor field leaf) leaves
+              then set_value st v Consumed
+              else st
           | Some _ | None -> (
               check_extract_use ctx st v span;
-              (* Reading a plain field borrows the container: the load
-               moved a bare handle obligation out of its slot, so put
-               it back for the finish that is still owed. *)
-              match (value_oblig st v, List.assoc_opt v.Mir.vid st.origins) with
-              | (Live o | Maybe_live o), Some sid
-                when must_consume ctx v.Mir.vty
-                     && (is_bare_hardcoded v.Mir.vty
-                        || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
-                             ctx.module_name v.Mir.vty)
-                     && (slot_state st sid).oblig = Consumed
-                     && not (List.exists (fun (s, _) -> s = sid) st.taken) ->
+              (* Reading a plain field borrows the place it came
+                 from: put the extracted place back exactly as a
+                 borrow call does, and put a bare handle load back
+                 into its slot for the finish still owed. *)
+              match List.assoc_opt v.Mir.vid st.extracted with
+              | Some (sid, path, restore, _) -> (
+                  let st =
+                    {
+                      st with
+                      taken =
+                        List.filter
+                          (fun (s, taken_path, _) ->
+                            not (s = sid && taken_path = path))
+                          st.taken;
+                    }
+                  in
+                  let st = set_value st v Consumed in
                   let ss = slot_state st sid in
-                  if ss.deferred then st
-                  else
-                    set_slot (set_value st v No_oblig) sid
-                      { ss with oblig = Live o }
-              | _ -> st))
+                  match ss.oblig with
+                  | Consumed ->
+                      set_slot
+                        (remove_finished st restore)
+                        sid
+                        { ss with oblig = restore }
+                  | Live _ | Maybe_live _ | No_oblig -> st)
+              | None -> (
+                  match
+                    (value_oblig st v, List.assoc_opt v.Mir.vid st.origins)
+                  with
+                  | (Live o | Maybe_live o), Some sid
+                    when must_consume ctx v.Mir.vty
+                         && (is_bare_hardcoded v.Mir.vty
+                            || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
+                                 ctx.module_name v.Mir.vty)
+                         && (slot_state st sid).oblig = Consumed
+                         && not
+                              (List.exists (fun (s, _, _) -> s = sid) st.taken)
+                    ->
+                      let ss = slot_state st sid in
+                      if ss.deferred then st
+                      else
+                        set_slot (set_value st v No_oblig) sid
+                          { ss with oblig = Live o }
+                  | _ -> st)))
     | Mir.Load_ptr v -> (
         (* Copying a handle out of slice, array, or pointer storage
            duplicates the obligation: the element stays in place and
@@ -1330,7 +1664,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         match instr.Mir.iresult with
         | Some result when must_consume ctx result.Mir.vty ->
             consume_value ~allow_taken:true ctx st v span
-        | Some _ when must_consume ctx v.Mir.vty -> discharge_value st v
+        | Some _ when must_consume ctx v.Mir.vty -> discharge_place ctx st v
         | Some _ | None ->
             check_value_use ctx st v span;
             st)
@@ -1342,7 +1676,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         match instr.Mir.iresult with
         | Some result when must_consume ctx result.Mir.vty ->
             consume_value ~allow_taken:true ctx st v span
-        | Some _ when must_consume ctx v.Mir.vty -> discharge_value st v
+        | Some _ when must_consume ctx v.Mir.vty -> discharge_place ctx st v
         | Some _ | None ->
             check_value_use ctx st v span;
             st)
@@ -1406,7 +1740,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         | Mir.Load slot -> (
             match (slot_state st0 slot.Mir.sid).oblig with
             | Consumed
-              when List.exists (fun (s, _) -> s = slot.Mir.sid) st.taken ->
+              when List.exists (fun (s, _, _) -> s = slot.Mir.sid) st.taken ->
                 Live
                   {
                     ospan = span;
@@ -1442,12 +1776,34 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
       in
       match instr.Mir.idesc with
       | Mir.Extract (v, field) -> (
-          match List.assoc_opt v.Mir.vid st.origins with
-          | Some sid ->
+          match place_of st0 v with
+          | Some (sid, prefix, restore, root_ty) ->
+              let is_enum_or_union =
+                match v.Mir.vty with
+                | Hir.Ty_union _ -> true
+                | Hir.Ty_named path ->
+                    List.exists
+                      (function
+                        | Mir.Decl_enum (n, _, _, _) -> (
+                            n = Mir.decl_key path
+                            || n = String.concat "." path
+                            ||
+                            match
+                              (String.split_on_char '\x00' n, List.rev path)
+                            with
+                            | [ _; decl_name ], last :: _ -> decl_name = last
+                            | _ -> false)
+                        | Mir.Decl_struct _ | Mir.Decl_alias _ -> false)
+                      ctx.decls
+                | _ -> false
+              in
+              let path =
+                if is_enum_or_union then prefix else path_join prefix field
+              in
               {
                 st with
                 extracted =
-                  (result.Mir.vid, (sid, field))
+                  (result.Mir.vid, (sid, path, restore, root_ty))
                   :: List.remove_assoc result.Mir.vid st.extracted;
               }
           | None -> st)
@@ -1456,15 +1812,24 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
       | Mir.Unwrap_optional v
       | Mir.Make_error_union (v, false)
       | Mir.Make_optional (Some v) -> (
-          match List.assoc_opt v.Mir.vid st.origins with
-          | Some sid ->
+          match List.assoc_opt v.Mir.vid st0.extracted with
+          | Some place ->
               {
                 st with
-                origins =
-                  (result.Mir.vid, sid)
-                  :: List.remove_assoc result.Mir.vid st.origins;
+                extracted =
+                  (result.Mir.vid, place)
+                  :: List.remove_assoc result.Mir.vid st.extracted;
               }
-          | None -> st)
+          | None -> (
+              match List.assoc_opt v.Mir.vid st.origins with
+              | Some sid ->
+                  {
+                    st with
+                    origins =
+                      (result.Mir.vid, sid)
+                      :: List.remove_assoc result.Mir.vid st.origins;
+                  }
+              | None -> st))
       | Mir.Load slot ->
           {
             st with
@@ -1480,6 +1845,9 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
             addr_slots =
               (result.Mir.vid, slot.Mir.sid)
               :: List.remove_assoc result.Mir.vid st.addr_slots;
+            addr_fields =
+              (result.Mir.vid, (slot.Mir.sid, "", slot.Mir.sty))
+              :: List.remove_assoc result.Mir.vid st.addr_fields;
           }
       | (Mir.Field_addr (base, _) | Mir.Index_addr (base, _)) as desc ->
           let field =
@@ -1488,13 +1856,22 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           let st =
             match List.assoc_opt base.Mir.vid st.addr_slots with
             | Some sid ->
+                let prefix, root_ty =
+                  match List.assoc_opt base.Mir.vid st.addr_fields with
+                  | Some (_, prefix, root_ty) -> (prefix, root_ty)
+                  | None ->
+                      ( "",
+                        match base.Mir.vty with
+                        | Hir.Ty_pointer inner -> inner
+                        | ty -> ty )
+                in
                 {
                   st with
                   addr_slots =
                     (result.Mir.vid, sid)
                     :: List.remove_assoc result.Mir.vid st.addr_slots;
                   addr_fields =
-                    (result.Mir.vid, (sid, field))
+                    (result.Mir.vid, (sid, path_join prefix field, root_ty))
                     :: List.remove_assoc result.Mir.vid st.addr_fields;
                 }
             | None -> st
@@ -1528,6 +1905,9 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
             addr_slots =
               (result.Mir.vid, slot.Mir.sid)
               :: List.remove_assoc result.Mir.vid st.addr_slots;
+            addr_fields =
+              (result.Mir.vid, (slot.Mir.sid, "", slot.Mir.sty))
+              :: List.remove_assoc result.Mir.vid st.addr_fields;
           }
       | (Mir.Field_addr (base, _) | Mir.Index_addr (base, _)) as desc ->
           let field =
@@ -1536,13 +1916,22 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           let st =
             match List.assoc_opt base.Mir.vid st.addr_slots with
             | Some sid ->
+                let prefix, root_ty =
+                  match List.assoc_opt base.Mir.vid st.addr_fields with
+                  | Some (_, prefix, root_ty) -> (prefix, root_ty)
+                  | None ->
+                      ( "",
+                        match base.Mir.vty with
+                        | Hir.Ty_pointer inner -> inner
+                        | ty -> ty )
+                in
                 {
                   st with
                   addr_slots =
                     (result.Mir.vid, sid)
                     :: List.remove_assoc result.Mir.vid st.addr_slots;
                   addr_fields =
-                    (result.Mir.vid, (sid, field))
+                    (result.Mir.vid, (sid, path_join prefix field, root_ty))
                     :: List.remove_assoc result.Mir.vid st.addr_fields;
                 }
             | None -> st

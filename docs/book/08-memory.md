@@ -652,6 +652,44 @@ Enforcement is active for user-declared types, the same as for standard library 
 
 Only the listed finishers discharge the obligation. An unlisted method defined with the type borrows it: the caller still owes a finisher afterwards, and the defining module is trusted not to drop, duplicate, or stash the value. Passing a `Conn` to a function outside its defining module transfers the obligation, and dropping it inside that function is the same forgotten-value error, so there is no way to launder a handle through a helper. A finisher may hand ownership back through its return type: a listed method returning `Conn`, another must-consume type, a tuple of handles, or an error union carrying one moves the obligation to the result. Finishing a wrapper never implicitly discharges nested must-consume fields: the compiler checks the field obligations inside the finisher, so a `Pool` holding a `Conn` must finish or transfer that `Conn` in `Pool.close`. `mem.zeroed(Conn)` is rejected, because all-zero bytes are not an acquired handle.
 
+Borrowing through a field is still borrowing. A borrow method called on a field place, such as `self.bytes.len()` inside a wrapper over a must-consume field, creates no new obligation: the wrapper still owes its finisher, and the field is still there to finish. Moving a field out with `var x = holder.field` transfers that field obligation to `x`, sibling fields stay available to finish where they are, and finishing or borrowing the whole wrapper afterwards is an error, because that would finish or duplicate the field that already left. Replacing a field is allowed only after the old value was moved out or finished; the replacement then carries a fresh obligation.
+
+```va
+#[must_consume(using = [close])]
+struct Box {
+    v: i32
+}
+
+fn Box.get(self: Box): i32 {
+    return self.v
+}
+
+fn Box.close(self: Box): void {
+}
+
+#[must_consume(using = [deinit])]
+struct Holder {
+    b: Box
+}
+
+fn Holder.peek(self: Holder): i32 {
+    return self.b.get()
+}
+
+fn Holder.deinit(self: *Holder): void {
+    self.b.close()
+}
+
+fn main(): i32 {
+    var holder = Holder { b: Box { v: 7 } }
+    const n = holder.peek()
+    holder.deinit()
+    return n
+}
+```
+
+This program exits with code 7.
+
 ## Common mistakes
 
 - **Returning a view of a local.** The E0510 diagnostic is not being difficult; the memory really does go away. Return a copy, fill a caller-provided buffer, or allocate.

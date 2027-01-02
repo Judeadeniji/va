@@ -92,7 +92,14 @@ let check_exits ctx st (fn : Mir.fn) term =
   | _ -> ());
   List.iter
     (fun slot ->
-      if Some slot.Mir.sid <> returned_slot then
+      if
+        Some slot.Mir.sid <> returned_slot
+        && not
+             (match returned_vid with
+             | Some vid ->
+                 Flow_check_transfer.return_covers_slot ctx st vid slot.Mir.sid
+             | None -> false)
+      then
         match (slot_state st slot.Mir.sid).oblig with
         | Live o ->
             if
@@ -166,7 +173,9 @@ let param_derived mc decls module_name (fn : Mir.fn) =
     List.mapi (fun i (param : Mir.value) -> (param.Mir.vid, i)) fn.Mir.fparams
   in
   let slot_param = ref [] in
+  let slot_exact = ref [] in
   let value_param = ref param_index in
+  let value_exact = ref param_index in
   let instrs =
     List.concat_map (fun (b : Mir.block) -> b.Mir.binstrs) fn.Mir.fblocks
   in
@@ -175,20 +184,49 @@ let param_derived mc decls module_name (fn : Mir.fn) =
       (fun (instr : Mir.instr) ->
         match (instr.Mir.idesc, instr.Mir.iresult) with
         | Mir.Store (slot, v), _ -> (
-            match List.assoc_opt v.Mir.vid !value_param with
+            (match List.assoc_opt v.Mir.vid !value_param with
             | Some i ->
                 slot_param :=
                   (slot.Mir.sid, i)
                   :: List.remove_assoc slot.Mir.sid !slot_param
+            | None -> ());
+            match List.assoc_opt v.Mir.vid !value_exact with
+            | Some i ->
+                slot_exact :=
+                  (slot.Mir.sid, i)
+                  :: List.remove_assoc slot.Mir.sid !slot_exact
             | None -> ())
         | Mir.Load slot, Some result -> (
-            match List.assoc_opt slot.Mir.sid !slot_param with
+            (match List.assoc_opt slot.Mir.sid !slot_param with
             | Some i ->
                 value_param :=
                   (result.Mir.vid, i)
                   :: List.remove_assoc result.Mir.vid !value_param
+            | None -> ());
+            match List.assoc_opt slot.Mir.sid !slot_exact with
+            | Some i ->
+                value_exact :=
+                  (result.Mir.vid, i)
+                  :: List.remove_assoc result.Mir.vid !value_exact
             | None -> ())
-        | (Mir.Convert (v, _) | Mir.Field_addr (v, _)), Some result -> (
+        | Mir.Convert (v, _), Some result -> (
+            (match List.assoc_opt v.Mir.vid !value_param with
+            | Some i ->
+                value_param :=
+                  (result.Mir.vid, i)
+                  :: List.remove_assoc result.Mir.vid !value_param
+            | None -> ());
+            match List.assoc_opt v.Mir.vid !value_exact with
+            | Some i ->
+                value_exact :=
+                  (result.Mir.vid, i)
+                  :: List.remove_assoc result.Mir.vid !value_exact
+            | None -> ())
+        | Mir.Field_addr (v, _), Some result -> (
+            (* A field address derived from a parameter is not the
+               parameter itself: writing a field through a pointer
+               receiver does not overwrite the caller's whole
+               obligation the way an out-parameter write does. *)
             match List.assoc_opt v.Mir.vid !value_param with
             | Some i ->
                 value_param :=
@@ -205,7 +243,7 @@ let param_derived mc decls module_name (fn : Mir.fn) =
            | Mir.Store_ptr (addr, v)
              when Flow_check_mc.must_consume_in mc decls module_name v.Mir.vty
              ->
-               List.assoc_opt addr.Mir.vid !value_param
+               List.assoc_opt addr.Mir.vid !value_exact
            | _ -> None)
          instrs),
     List.map fst !value_param )
