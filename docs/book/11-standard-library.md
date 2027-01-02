@@ -536,6 +536,10 @@ reclaim everything else allocated from it at once. Deiniting an
 arena-backed container returns its storage to the arena, which is
 harmless, and resetting first and deiniting after would free into
 reclaimed memory.
+A generic must-consume wrapper holding a container is the same
+story one level up: its finisher drops the wrapped container at
+the concrete specialization, exactly once, before any arena reset
+reclaims the storage underneath it (chapter 8).
 
 Two specializations cover the common byte and text cases.
 `collections.Bytes` is an alias for `List(u8)`, created with

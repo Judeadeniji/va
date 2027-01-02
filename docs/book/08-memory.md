@@ -702,6 +702,59 @@ fn main(): i32 {
 
 This program exits with code 7.
 
+A generic wrapper over a value of unknown type declares the same
+obligation, and its finisher drops the wrapped value with
+`@drop_value(T, value)` inside `unsafe` (Appendix B). The drop is
+resolved when the wrapper is specialized, at compile time, with no
+runtime finisher dispatch: when `T` is a must-consume type, the
+specialized finisher finishes the value exactly once through its
+receiver-only finisher, recursively; when `T` is plain data, the
+drop does nothing and the wrapper behaves as before. A generic
+helper over the wrapper specializes the same way at its call sites,
+so the finisher is only ever generated for a concrete `T`. Writing
+`_ = self.value` instead is not a finisher: at a specialization
+where the value is must-consume, it is the forgotten-value error
+naming `value`. This is a wrapper pattern, not an allocator: the
+`mem.heap.Arena` allocator above still reclaims storage with
+`reset()` and `deinit()`, and containers built on it still owe
+their own `deinit()` first (chapter 11).
+
+```va
+const collections = @import("collections")
+const mem = @import("mem")
+
+#[must_consume(using = [deinit])]
+fn Arena(T: type): type {
+    return struct { pub value: T }
+}
+
+fn Arena(T: type).deinit(self: Arena(T)): void {
+    unsafe { @drop_value(T, self.value) }
+}
+
+fn finish_arena(T: type, a: Arena(T)): void {
+    var local = a
+    local.deinit()
+}
+
+fn main(): i32 {
+    var xs: collections.List(i32) = collections.List(i32).init(mem.heap.page())
+    _ = xs.push(42)
+    var held: Arena(collections.List(i32)) = { value: xs }
+    held.deinit()
+    const plain: Arena(i32) = { value: 42 }
+    finish_arena(i32, plain)
+    return 42
+}
+```
+
+This program exits with code 42. Safe VA code can still double
+free and use freed memory through a wrong `unsafe` assertion, and
+`@drop_value` is one of those assertions: it states that the value
+is uniquely owned and not yet finished, so dropping the same value
+twice, or dropping a value another owner will also finish, is
+undefined behavior at that site.
+
 ## Common mistakes
 
 - **Returning a view of a local.** The E0510 diagnostic is not being difficult; the memory really does go away. Return a copy, fill a caller-provided buffer, or allocate.
