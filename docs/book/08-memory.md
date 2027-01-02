@@ -637,7 +637,7 @@ Here is the exact guarantee. Compiler-checked operations (bounds, slicing, check
 
 ## Declaring a must-consume type
 
-Some values own a resource that must be released exactly once: a file, a child process, a join handle, an owning container. VA calls these must-consume handles, and they are checked on every exit path (chapters 11 and 12). The owning containers declare it the same way this section teaches: `List(T)`, `Map(K, V)`, and `String` carry `#[must_consume(using = [deinit])]`, and `Bytes`, an alias for `List(u8)`, inherits it. A type declares its own finishing methods with an attribute on the struct, the enum, or the type function returning one:
+Some values own a resource that must be released exactly once: a file, a child process, a join handle, an owning container. VA calls these must-consume handles, and they are checked on every exit path (chapters 11 and 12). The owning containers declare it the same way this section teaches: `List(T)`, `Map(K, V)`, and `String` carry `#[must_consume(using = [deinit])]`, and `Bytes`, an alias for `List(u8)`, inherits it. The allocator owners declare it too: `mem.heap.Gpa`, `mem.heap.Fixed`, `mem.heap.Arena`, `mem.heap.DebugAllocator`, and `testing.FailingAllocator` each carry `#[must_consume(using = [deinit])]`, on top of the move and pinning rules above. A type declares its own finishing methods with an attribute on the struct, the enum, or the type function returning one:
 
 ```va
 #[must_consume(using = [close, detach])]
