@@ -7,7 +7,8 @@ exactly once: child return values, retained optional and
 error-union bindings, heap slice and pointer storage (including
 the allocation that creates it), and aggregates wrapping a handle
 in an optional or error union are error E0518, including inside
-unsafe. Channel formations stay E0517. Transient
+unsafe. Channel elements are admitted and queued elements are
+finished when the last receiver is finished. Transient
 fallible returns with immediate ? or switch extraction, handing a
 child back through a WaitOutcome-style payload, by-value transfer,
 and a struct field finished through the struct keep working.

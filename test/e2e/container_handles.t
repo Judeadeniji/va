@@ -1,10 +1,10 @@
-Must-consume handles in containers: forming a list, map, entry, or
-sync payload type whose element, key, value, or payload contains a
-must-consume handle at any depth is error E0517, because the
-container cannot preserve the obligation to finish each handle
-exactly once. Channel formations are rejected only for files and
-child processes, which would be discarded queued; a queued
-CancelSource is finished when dropped and stays legal. Generic
+Must-consume handles in containers: an owning list, map value, sync
+payload, or channel element that is itself a must-consume handle
+with a receiver-only finisher is admitted, and teardown finishes
+every remaining element exactly once. Error E0517 rejects the forms
+teardown cannot finish: a handle retained in an optional or error
+union, an unannotated aggregate containing a handle, a handle under
+a slice, a must-consume map key, and copy-out payloads. Generic
 definitions are accepted and the check fires at the concrete
 instantiation. No rejected program also reports the accidental
 generic-body E0501.
@@ -35,7 +35,7 @@ nested, and slice-element positions:
   > pub fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check list_matrix.va 2>&1 | grep -ac 'error\[E0517\]'
-  13
+  5
   $ ../../src/main.exe check list_matrix.va 2>&1 | grep -ac 'error\[E0501\]' || true
   0
   $ ../../src/main.exe check list_matrix.va 2>&1 | grep -am 1 -o '`Holder` contains `backdrop.CancelSource`'
@@ -56,14 +56,15 @@ Map and entry formations, key and value:
   > pub fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check map_matrix.va 2>&1 | grep -ac 'error\[E0517\]'
-  5
-  $ ../../src/main.exe check map_matrix.va 2>&1 | grep -am 1 -o 'finish each `process.Child` value exactly once'
-  finish each `process.Child` value exactly once
+  3
+  $ ../../src/main.exe check map_matrix.va 2>&1 | grep -am 1 -o 'unannotated aggregate containing a handle'
+  unannotated aggregate containing a handle
   $ ../../src/main.exe check map_matrix.va 2>&1 | grep -am 1 -o 'finish each `backdrop.OwnedBackdrop` key exactly once'
   finish each `backdrop.OwnedBackdrop` key exactly once
 
-Sync payload and channel formations. The channel of cancel sources
-in the same file is not rejected:
+Sync payload and channel formations. Mutex, RwLock, and channel
+payloads that are handles are admitted; copy-out payloads and an
+unannotated aggregate channel element are rejected:
 
   $ cat > sync_matrix.va <<'EOF'
   > const sync = @import("sync")
@@ -85,11 +86,12 @@ in the same file is not rejected:
   > pub fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check sync_matrix.va 2>&1 | grep -ac 'error\[E0517\]'
-  11
+  4
   $ ../../src/main.exe check sync_matrix.va 2>&1 | grep -ac 'error\[E0501\]' || true
   0
 
-File formations across container kinds:
+File formations across container kinds are admitted; teardown
+closes each remaining file exactly once:
 
   $ cat > file_matrix.va <<'EOF'
   > const collections = @import("collections")
@@ -101,10 +103,8 @@ File formations across container kinds:
   > pub fn d(m: sync.Channel(fs.File)): void { }
   > pub fn main(): i32 { return 0 }
   > EOF
-  $ ../../src/main.exe check file_matrix.va 2>&1 | grep -ac 'error\[E0517\]'
-  4
-  $ ../../src/main.exe check file_matrix.va 2>&1 | grep -am 1 -o '`collections.List(fs.File)` is not supported yet'
-  `collections.List(fs.File)` is not supported yet
+  $ ../../src/main.exe check file_matrix.va 2>&1 | grep -ac 'error\[E0517\]' || true
+  0
 
 A generic wrapper definition is accepted; the concrete instantiation
 is rejected at the wrapper call site. The same wrapper instantiated
@@ -113,16 +113,17 @@ with plain data is accepted:
   $ cat > wrapper.va <<'EOF'
   > const collections = @import("collections")
   > const backdrop = @import("backdrop")
+  > pub struct Holder { pub src: backdrop.CancelSource }
   > fn make(T: type): collections.List(T) { unreachable }
   > pub fn main(): i32 {
-  >     var xs = make(backdrop.CancelSource)
+  >     var xs = make(Holder)
   >     _ = xs
   >     return 0
   > }
   > EOF
   $ ../../src/main.exe check wrapper.va 2>&1 | grep -ac 'error\[E0517\]'
   1
-  $ ../../src/main.exe check wrapper.va 2>&1 | grep -aA 2 'error\[E0517\]' | grep -ac 'wrapper.va:5'
+  $ ../../src/main.exe check wrapper.va 2>&1 | grep -aA 2 'error\[E0517\]' | grep -ac 'wrapper.va:6'
   1
   $ cat > wrapper_ok.va <<'EOF'
   > const collections = @import("collections")
@@ -144,10 +145,11 @@ re-exported container name is still the same container:
   > const collections = @import("collections")
   > const backdrop = @import("backdrop")
   > const List = collections.List
-  > pub fn f(xs: List(backdrop.CancelSource)): void { }
+  > pub struct Holder { pub src: backdrop.CancelSource }
+  > pub fn f(xs: List(Holder)): void { }
   > pub fn main(): i32 {
   >     unsafe {
-  >         var xs: collections.List(backdrop.OwnedBackdrop)
+  >         var xs: collections.FixedList(backdrop.OwnedBackdrop)
   >         _ = xs
   >     }
   >     return 0
@@ -156,7 +158,8 @@ re-exported container name is still the same container:
   $ ../../src/main.exe check unsafe_reexport.va 2>&1 | grep -ac 'error\[E0517\]'
   2
 
-Imported holder and alias element types are seen through:
+Imported holder element types are seen through and rejected; an
+imported alias for a handle is admitted as the handle itself:
 
   $ cat > holder_lib.va <<'EOF'
   > const backdrop = @import("backdrop")
@@ -171,26 +174,39 @@ Imported holder and alias element types are seen through:
   > pub fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check imported.va 2>&1 | grep -ac 'error\[E0517\]'
-  2
+  1
 
-Push and put on a rejected container report the formation once,
-with no generic-body cascade:
+Push and put transfer a handle in. The result must be checked:
+on failure the element is handed back to the caller's binding and
+is still the caller's to finish exactly once:
 
   $ cat > push_put.va <<'EOF'
   > const collections = @import("collections")
   > const backdrop = @import("backdrop")
   > pub fn f(xs: collections.List(backdrop.CancelSource), src: backdrop.CancelSource): void | error {
-  >     xs.push(src)?
+  >     var local = xs
+  >     defer unsafe { local.deinit() }
+  >     const pushed = local.push(src)
+  >     if @is_error(pushed) {
+  >         src.close()
+  >         return pushed.?
+  >     }
   >     return
   > }
   > pub fn g(m: collections.Map(i64, backdrop.CancelSource), src: backdrop.CancelSource): void | error {
-  >     m.put(1, src)?
+  >     var local = m
+  >     defer unsafe { local.deinit() }
+  >     const put = local.put(1, src)
+  >     if @is_error(put) {
+  >         src.close()
+  >         return put.?
+  >     }
   >     return
   > }
   > pub fn main(): i32 { return 0 }
   > EOF
-  $ ../../src/main.exe check push_put.va 2>&1 | grep -ac 'error\[E0517\]'
-  2
+  $ ../../src/main.exe check push_put.va 2>&1 | grep -ac 'error\[E0517\]' || true
+  0
   $ ../../src/main.exe check push_put.va 2>&1 | grep -ac 'error\[E0501\]' || true
   0
 
@@ -247,7 +263,7 @@ The explanation names the fix without internal identifiers:
 
   $ ../../src/main.exe explain E0517
   E0517
-  E0517: This container cannot preserve the obligation to finish each handle it holds exactly once, so a handle inside it could be forgotten or copied out and finished twice. Keep each handle in its own named binding, or in a struct or tuple with a named field for each handle, and finish each one explicitly.
+  E0517: This container form cannot preserve the obligation to finish each handle it holds exactly once. An owning container, mutex, rwlock, or channel admits a must-consume element with a receiver-only finisher and finishes every remaining element at teardown. A handle retained in an optional or error union, an unannotated aggregate containing a handle, a handle under a slice, a must-consume map key, a handle in fixed storage, and a handle payload that is copied out on read stay rejected, as do operations that copy an admitted element out while the container keeps it. Store the handle itself as the element, annotate the aggregate with a finisher, or keep each handle in its own named binding and finish it explicitly.
 
 Aggregates containing a must-consume handle move as a whole. Copying
 a struct, tuple, optional, or union that contains a handle moves the

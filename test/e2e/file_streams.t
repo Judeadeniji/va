@@ -494,8 +494,9 @@ used-after-close, and defer-then-move streams are rejected:
   $ ../../src/main.exe check streams_obligation.va 2>&1 | grep -ac 'error\[E050[12]\]'
   6
 
-Containers, channels, and storage reject streams with the same
-classification as File and Child; a spawn argument is admitted:
+Containers, channels, and mutex payloads admit streams with the
+same classification as File and Child; teardown closes each
+remaining stream exactly once. A spawn argument is admitted:
 
   $ cat > streams_classify.va <<'EOF'
   > const fs = @import("fs")
@@ -517,8 +518,8 @@ classification as File and Child; a spawn argument is admitted:
   >     return
   > }
   > EOF
-  $ ../../src/main.exe check streams_classify.va 2>&1 | grep -ac 'error\[E0517\]'
-  3
+  $ ../../src/main.exe check streams_classify.va 2>&1 | grep -ac 'error\[E0517\]' || true
+  0
   $ ../../src/main.exe check streams_classify.va 2>&1 | grep -ac 'error\[E0518\]'
   0
   [1]
@@ -539,8 +540,8 @@ classification as File and Child; a spawn argument is admitted:
   $ ../../src/main.exe check streams_store.va 2>&1 | grep -ac 'error\[E0518\]'
   2
 
-Aggregates containing a stream are tracked, nested and generic
-containers are rejected, and stdio is unchanged:
+Aggregates containing a stream are tracked, a generic container
+of streams is admitted, and stdio is unchanged:
 
   $ cat > streams_aggregate.va <<'EOF'
   > const fs = @import("fs")
@@ -580,8 +581,8 @@ containers are rejected, and stdio is unchanged:
   >     return 0
   > }
   > EOF
-  $ ../../src/main.exe check streams_generic.va 2>&1 | grep -ac 'error\[E0517\]'
-  1
+  $ ../../src/main.exe check streams_generic.va 2>&1 | grep -ac 'error\[E0517\]' || true
+  0
 
 Platforms: signatures check for macOS, Windows, and WASI, and
 freestanding rejects the fs import:

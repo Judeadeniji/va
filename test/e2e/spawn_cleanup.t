@@ -178,8 +178,9 @@ and fails the outer spawn:
   exit=0
 
 Routes with no safe generated finish stay rejected: a file
-returned from a child, a file queued in a channel, a must-consume
-handle under a slice, and a file captured by parallel workers:
+returned from a child, a must-consume handle under a slice, and a
+file captured by parallel workers. A file queued in a channel is
+admitted and closed when the last receiver is finished:
 
   $ cat > reject.va <<'EOF'
   > const thread = @import("thread")
@@ -209,8 +210,8 @@ handle under a slice, and a file captured by parallel workers:
   >     return
   > }
   > EOF
-  $ ../../src/main.exe check reject.va 2>&1 | grep -ac 'error\[E0517\]'
-  1
+  $ ../../src/main.exe check reject.va 2>&1 | grep -ac 'error\[E0517\]' || true
+  0
   $ ../../src/main.exe check reject.va 2>&1 | grep -ac 'error\[E0518\]'
   3
 

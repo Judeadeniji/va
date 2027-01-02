@@ -2,7 +2,7 @@ Owning containers are must-consume: List(T), Map(K, V), and String
 declare #[must_consume(using = [deinit])], and Bytes inherits it as
 an alias for List(u8). Copying moves, forgetting is E0501 naming
 deinit, finishing twice is E0502, and a nested owning container is
-E0517 for now. A by-value parameter takes ownership (bind a mutable
+a must-consume element that teardown finishes recursively. A by-value parameter takes ownership (bind a mutable
 local to finish it); read-only helpers take *List(T) or a slice
 view. Arena-backed containers deinit before the arena reset.
 Fixed containers stay copyable with no obligation.
@@ -116,19 +116,20 @@ Forgetting an owning container names the finisher:
   $ ../../src/main.exe check forgotten.va 2>&1 | grep -a 'error\[E0501\]' | head -1; true
   error[E0501]: `xs` is never finished on the exit path. Finish this List(i32) exactly once using one of: `deinit(self: *List(T)): void`, or transfer it to the caller by returning it
 
-A nested owning container is a must-consume element, rejected
-with E0517 until containers finish their elements recursively:
+A nested owning container formation is admitted:
 
   $ cat > nested.va <<'EOF'
   > const collections = @import("collections")
-  > pub fn a(xs: collections.List(collections.List(i32))): void { }
-  > pub fn b(xs: collections.List(collections.String)): void { }
-  > pub fn c(m: collections.Map(i64, collections.List(i32))): void { }
+  > pub fn a(xs: collections.List(collections.List(i32))): void { var local = xs
+  >     unsafe { local.deinit() } }
+  > pub fn b(xs: collections.List(collections.String)): void { var local = xs
+  >     unsafe { local.deinit() } }
+  > pub fn c(m: collections.Map(i64, collections.List(i32))): void { var local = m
+  >     unsafe { local.deinit() } }
+  > pub fn main(): i32 { return 0 }
   > EOF
-  $ ../../src/main.exe check nested.va 2>&1 | grep -ac 'error\[E0517\]'
-  3
-  $ ../../src/main.exe check nested.va 2>&1 | grep -ao '`collections.List(collections.List(i32))` is not supported yet' | head -1; true
-  `collections.List(collections.List(i32))` is not supported yet
+  $ ../../src/main.exe check nested.va; echo exit=$?
+  exit=0
 
 A Bytes field borrows in place, a Bytes parameter transfers, and
 an errdeferred container can be returned inside an optional:
