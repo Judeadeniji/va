@@ -8,7 +8,10 @@ const list = @import("./list")
 /// `String.init(alloc)`. For a string over a caller-provided
 /// buffer that cannot grow, use `FixedString`. Text appended
 /// with `push_str` is already valid UTF-8 because it starts as
-/// `str`.
+/// `str`. Must-consume finished by `deinit()`: copying moves,
+/// and exactly one `deinit()` inside `unsafe` is owed on every
+/// exit path.
+#[must_consume(using = [deinit])]
 pub struct String {
     bytes: list.List(u8)
 }

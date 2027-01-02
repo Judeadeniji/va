@@ -4,8 +4,12 @@
 /// `List(T)`, `Map(K, V)`, `String`, and `Bytes` (an alias for
 /// `List(u8)`) grow through an explicit `mem.Allocator`
 /// (`List(T).init(alloc)`, `Map(K, V).init(alloc, hash, eq)`,
-/// `String.init(alloc)`) and owe `deinit()` inside `unsafe` to
-/// return their storage, however they were allocated. The
+/// `String.init(alloc)`) and are must-consume finished by
+/// `deinit()` inside `unsafe`: copying moves, and exactly one
+/// `deinit()` is owed on every exit path, however they were
+/// allocated (arena-backed containers deinit before the reset).
+/// A must-consume element, including a nested owning container,
+/// is rejected for now. The
 /// fixed-storage containers `FixedList(T)`, `FixedMap(K, V)`,
 /// `FixedString`, and `FixedBytes` (an alias for
 /// `FixedList(u8)`) write into a caller-provided buffer

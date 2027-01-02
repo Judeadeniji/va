@@ -8,11 +8,11 @@ fn main(): void | error {
   defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   var s = collections.String.init(alloc)
+  defer unsafe { s.deinit() }
   for i in 0..100000 {
     s.push_str("hello va ")?
     _ = i
   }
   fmt.println("{}", [s.len()])?
-  unsafe { s.deinit() }
   return
 }

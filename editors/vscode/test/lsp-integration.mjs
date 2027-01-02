@@ -2070,6 +2070,7 @@ fn run_generics(): i32 | error {
     var fixed = mem.heap.fixed(storage[0..8192])
     var alloc = fixed.allocator()
     var xs = collections.List(i32).init(alloc)
+    defer unsafe { xs.deinit() }
     var buf: [4]i32
     var ys = collections.FixedList(i32).on_buf(buf[0..4])
     var entries: [16]collections.Entry(str, i32)
@@ -2107,7 +2108,6 @@ fn run_generics(): i32 | error {
     const a = twice(i32, 1)
     const b = twice(str, "x")
     const wrapped_id = wrap_id(i32, 3)
-    unsafe { xs.deinit() }
     _ = dlist
     return total + v + w + chained + got.? + dnum + pick(5) + boxed + counter.n + a + i32(b.len) + wrapped_id
 }
@@ -3019,7 +3019,9 @@ fn main(): i32 {
     var fixed = mem.heap.fixed(storage[0..64])
     var alloc = fixed.allocator()
     var list: collections.List(i32) = collections.List(i32).init(alloc)
+    defer unsafe { list.deinit() }
     var inferred = collections.List(i32).init(alloc)
+    defer unsafe { inferred.deinit() }
     var total = q.x + o.inner.v + i32(s.len) + i32(xs.len)
     total += make().x + ps[0].x + anon.x + i32(list.len()) + i32(inferred.len())
     for item in ps {

@@ -19,7 +19,10 @@ pub fn Entry(K: type, V: type): type {
 /// `FixedMap(K, V)`. Hash and equality are explicit: there is
 /// no default hash for an arbitrary key type. Use
 /// `Map(str, V).str_init(alloc)` or
-/// `Map(i64, V).int_init(alloc)` for common keys.
+/// `Map(i64, V).int_init(alloc)` for common keys. Must-consume
+/// finished by `deinit()`: copying moves, and exactly one
+/// `deinit()` inside `unsafe` is owed on every exit path.
+#[must_consume(using = [deinit])]
 pub fn Map(K: type, V: type): type {
     return struct {
         entries: []Entry(K, V),

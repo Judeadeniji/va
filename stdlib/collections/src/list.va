@@ -7,8 +7,10 @@ const mem = @import("mem")
 /// through an explicit allocator. For a list over a
 /// caller-provided buffer that cannot grow, use `FixedList(T)`.
 /// Fields are private; use `len()`, `cap()`, `view()`, and the
-/// other receiver methods. Call `deinit()` inside `unsafe` to
-/// return the storage.
+/// other receiver methods. Must-consume finished by `deinit()`:
+/// copying moves, and exactly one `deinit()` inside `unsafe` is
+/// owed on every exit path to return the storage.
+#[must_consume(using = [deinit])]
 pub fn List(T: type): type {
     return struct {
         items: []T,
@@ -306,6 +308,8 @@ pub fn FixedList(T: type).to_owned(self: FixedList(T), alloc: mem.Allocator): Li
 
 /// A growable byte buffer that owns its storage:
 /// `Bytes.init(alloc)`, with the `List(u8)` receiver methods.
+/// As an alias it inherits the must-consume `deinit()`
+/// obligation.
 /// For bytes over a caller-provided buffer, use `FixedBytes`.
 pub const Bytes = List(u8)
 

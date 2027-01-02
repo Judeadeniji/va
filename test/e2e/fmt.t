@@ -51,6 +51,7 @@ longer parsed.
   >     var fx = mem.heap.fixed(storage[0..65536])
   >     defer unsafe { fx.deinit() }
   >     var xs = collections.List(i32).init(fx.allocator())
+  >     defer unsafe { xs.deinit() }
   >     var i: i32 = 0
   >     while i < 10 {
   >         if @is_error(xs.push(i * i)) { return 3 }

@@ -110,11 +110,11 @@ the values that carry them:
   >     defer unsafe { _ = gpa.deinit() }
   >     const alloc = gpa.allocator()
   >     var xs = collections.List(i32).init(alloc)
+  >     defer unsafe { xs.deinit() }
   >     const a = xs.push(40)
   >     const b = xs.push(2)
   >     if @is_error(a) || @is_error(b) { return 1 }
   >     const total = xs.view()[0] + xs.view()[1]
-  >     unsafe { xs.deinit() }
   >     return total
   > }
   > EOF

@@ -11,6 +11,7 @@ fn main(): void | error {
     defer unsafe { _ = state.deinit() }
     var alloc = state.allocator()
     var xs: collections.List(i64) = collections.List(i64).init(alloc)
+    defer unsafe { xs.deinit() }
     var last_cap: usize = 0
     var i: i64 = 0
     while i < 100000 {
@@ -23,14 +24,13 @@ fn main(): void | error {
     }
     const stale = xs.view()
     fmt.println("list final len {} cap_bytes {} retained_bytes {} stale_first {}", [xs.len(), xs.cap() * 8, xs.retained_bytes(), stale[0]])?
-    unsafe { xs.deinit() }
     var s = collections.String.init(alloc)
+    defer unsafe { s.deinit() }
     var n: usize = 0
     while n < 10000 {
         s.push_str("0123456789")?
         n = n + 1
     }
     fmt.println("string len {} cap_bytes {} retained_bytes {}", [s.len(), s.cap(), s.retained_bytes()])?
-    unsafe { s.deinit() }
     return
 }

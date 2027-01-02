@@ -19,13 +19,13 @@ compiler-backed fmt print family keeps working alongside them.
   >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     var xs: collections.List(i32) = collections.List(i32).init(alloc)
+  >     defer unsafe { xs.deinit() }
   >     var i: i32 = 0
   >     while i < 20 {
   >         xs.push(i)?
   >         i = i + 1
   >     }
   >     fmt.println("list len {} cap {} last {}", [xs.len(), xs.cap(), xs.get(19).?])?
-  >     unsafe { xs.deinit() }
   >     var entries: [16]collections.Entry(str, i32)
   >     var m: collections.FixedMap(str, i32) = collections.FixedMap(str, i32).str_on_buf(entries[0..16])
   >     m.put("answer", 42)?
@@ -264,6 +264,7 @@ List view() stays mutable.
   >     const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
   >     const eq = fn(a: i64, b: i64): bool { return a == b }
   >     var m: collections.Map(i64, i64) = collections.Map(i64, i64).init(alloc, hash, eq)
+  >     defer unsafe { m.deinit() }
   >     var i: i64 = 0
   >     while i < 11 {
   >         m.put(i, i * 10)?
@@ -288,13 +289,11 @@ List view() stays mutable.
   >         j = j + 1
   >     }
   >     fmt.println("stale len {} live {} sum {} now len {} get0 {}", [stale.len, live, sum, m.len(), m.get(0).?])?
-  >     unsafe { m.deinit() }
-  >     fmt.println("after deinit entries {}", [m.entries().len])?
   >     var xs: collections.List(i64) = collections.List(i64).init(alloc)
+  >     defer unsafe { xs.deinit() }
   >     xs.push(1)?
   >     xs.view()[0] = 42
   >     fmt.println("list view write {}", [xs.get(0).?])?
-  >     unsafe { xs.deinit() }
   >     return
   > }
   > EOF
@@ -310,7 +309,6 @@ List view() stays mutable.
   42 |     return
      |     ^^^^^^
   stale len 16 live 11 sum 550 now len 112 get0 999
-  after deinit entries 0
   list view write 42
   $ cat > map_safe_deinit.va <<'EOF'
   > const mem = @import("mem")
@@ -724,6 +722,7 @@ before growth still reads its old contents afterwards.
   >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var xs: collections.List(i64) = collections.List(i64).init(alloc)
+  >     defer unsafe { xs.deinit() }
   >     var i: i64 = 0
   >     while i < 4 {
   >         xs.push(i)?
@@ -735,6 +734,7 @@ before growth still reads its old contents afterwards.
   >         i = i + 1
   >     }
   >     var s = collections.String.init(alloc)
+  >     defer unsafe { s.deinit() }
   >     s.push_str("hello")?
   >     const stale_text = s.as_str()
   >     var n: usize = 0
@@ -743,8 +743,6 @@ before growth still reads its old contents afterwards.
   >         n = n + 1
   >     }
   >     fmt.println("{} {} {} {} {}", [stale.len, stale[3], stale_text, xs.cap(), xs.retained_bytes() > xs.cap() * 8])?
-  >     unsafe { xs.deinit() }
-  >     unsafe { s.deinit() }
   >     return
   > }
   > EOF

@@ -21,17 +21,17 @@ owning type.
   >     var copy = xs
   >     fmt.println("copy {} pop {}", [copy.get(0).?, copy.pop().?])?
   >     var owned: collections.List(i32) = xs.to_owned(alloc)?
+  >     defer unsafe { owned.deinit() }
   >     owned.push(4)?
   >     fmt.println("owned {} {} fixed {}", [owned.len(), owned.get(3).?, xs.len()])?
-  >     unsafe { owned.deinit() }
   >     var sbuf: [8]u8
   >     var s = unsafe { collections.FixedString.on_buf(sbuf[0..8]) }
   >     s.push_str("hello")?
   >     fmt.println("str {} err {}", [s.as_str(), @is_error(s.push_str("world!"))])?
   >     var os = s.to_owned(alloc)?
+  >     defer unsafe { os.deinit() }
   >     os.push_str(" owned")?
   >     fmt.println("owned str {}", [os.as_str()])?
-  >     unsafe { os.deinit() }
   >     var entries: [8]collections.Entry(i64, i64)
   >     var m: collections.FixedMap(i64, i64) = collections.FixedMap(i64, i64).int_on_buf(entries[0..8])
   >     var i: i64 = 0
@@ -41,9 +41,9 @@ owning type.
   >     }
   >     fmt.println("map err {} replace {}", [@is_error(m.put(99, 1)), @is_error(m.put(1, 42))])?
   >     var om: collections.Map(i64, i64) = m.to_owned(alloc)?
+  >     defer unsafe { om.deinit() }
   >     om.put(99, 1)?
   >     fmt.println("owned map {} {} fixed {}", [om.get(1).?, om.get(99).?, m.len()])?
-  >     unsafe { om.deinit() }
   >     return
   > }
   > EOF

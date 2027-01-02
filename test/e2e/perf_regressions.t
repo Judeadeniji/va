@@ -11,12 +11,12 @@ and sequential spawn/join does not race child teardown.
   >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var xs: collections.List(i64) = collections.List(i64).init(alloc)
+  >     defer unsafe { xs.deinit() }
   >     for i in 0..1000 { xs.push(i64(i))? }
   >     var total: i64 = 0
   >     const view = xs.view()
   >     for i in 0..view.len { total += view[i] }
   >     fmt.println("{} {}", [xs.len(), total])?
-  >     unsafe { xs.deinit() }
   >     return
   > }
   > EOF

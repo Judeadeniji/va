@@ -8,6 +8,7 @@ fn main(): void | error {
   defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   var xs: collections.List(i64) = collections.List(i64).init(alloc)
+  defer unsafe { xs.deinit() }
   for i in 0..10000000 {
     xs.push(i64(i))?
   }
@@ -15,6 +16,5 @@ fn main(): void | error {
   const view = xs.view()
   for i in 0..view.len { total += view[i] }
   fmt.println("{} {}", [xs.len(), total])?
-  unsafe { xs.deinit() }
   return
 }

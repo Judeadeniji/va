@@ -126,7 +126,8 @@ with plain data is accepted:
   1
   $ cat > wrapper_ok.va <<'EOF'
   > const collections = @import("collections")
-  > fn store(T: type, xs: collections.List(T)): void { }
+  > fn store(T: type, xs: collections.List(T)): void { var local = xs
+  >     unsafe { local.deinit() } }
   > pub fn f(xs: collections.List(i64)): void {
   >     store(i64, xs)
   >     return
@@ -219,10 +220,14 @@ bindings, and a tuple of handles extracted and finished:
   > const collections = @import("collections")
   > const backdrop = @import("backdrop")
   > pub struct Holder { pub n: i64 }
-  > pub fn a(_xs: collections.List(i64)): void { }
-  > pub fn b(_xs: collections.List(str)): void { }
-  > pub fn c(_xs: collections.List(Holder)): void { }
-  > pub fn d(_m: collections.Map(str, i64)): void { }
+  > pub fn a(xs: collections.List(i64)): void { var local = xs
+  >     unsafe { local.deinit() } }
+  > pub fn b(xs: collections.List(str)): void { var local = xs
+  >     unsafe { local.deinit() } }
+  > pub fn c(xs: collections.List(Holder)): void { var local = xs
+  >     unsafe { local.deinit() } }
+  > pub fn d(m: collections.Map(str, i64)): void { var local = m
+  >     unsafe { local.deinit() } }
   > pub fn e(first: backdrop.CancelSource, second: backdrop.CancelSource): void {
   >     first.close()
   >     second.close()

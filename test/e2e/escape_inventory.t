@@ -11,9 +11,12 @@ Heap list element:
   > fn bad(): collections.List([]i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
   >     var xs = collections.List([]i32).init(mem.heap.page())
+  >     errdefer unsafe { xs.deinit() }
   >     xs.push(buf[0..2])?
   >     return xs }
-  > fn main(): i32 { _ = bad()
+  > fn main(): i32 { const r = bad()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
   $ ../../src/main.exe check heap_list_elem.va 2>&1 | grep -o E0510 | head -1; true
@@ -28,9 +31,12 @@ Heap list append:
   >     var buf: [4]i32 = [40,2,3,4]
   >     var inner: [1][]i32 = [buf[0..2]]
   >     var xs = collections.List([]i32).init(mem.heap.page())
+  >     errdefer unsafe { xs.deinit() }
   >     xs.append(inner[0..1])?
   >     return xs }
-  > fn main(): i32 { _ = bad()
+  > fn main(): i32 { const r = bad()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
   $ ../../src/main.exe check list_append.va 2>&1 | grep -o E0510 | head -1; true
@@ -44,10 +50,13 @@ Heap list set:
   > fn bad(): collections.List([]i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
   >     var xs = collections.List([]i32).init(mem.heap.page())
+  >     errdefer unsafe { xs.deinit() }
   >     xs.push(buf[0..0])?
   >     _ = xs.set(0, buf[0..2])
   >     return xs }
-  > fn main(): i32 { _ = bad()
+  > fn main(): i32 { const r = bad()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
   $ ../../src/main.exe check list_set.va 2>&1 | grep -o E0510 | head -1; true
@@ -61,9 +70,12 @@ Heap map value:
   > fn bad(): collections.Map(i64, []i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
   >     var m = collections.Map(i64, []i32).int_init(mem.heap.page())
+  >     errdefer unsafe { m.deinit() }
   >     m.put(1, buf[0..2])?
   >     return m }
-  > fn main(): i32 { _ = bad()
+  > fn main(): i32 { const r = bad()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
   $ ../../src/main.exe check heap_map_value.va 2>&1 | grep -o E0510 | head -1; true
@@ -165,11 +177,14 @@ Helper that pushes into a list:
   > const collections = @import("collections")
   > fn wrap(xs: []i32): collections.List([]i32) | error {
   >     var list = collections.List([]i32).init(mem.heap.page())
+  >     errdefer unsafe { list.deinit() }
   >     list.push(xs)?
   >     return list }
   > fn bad(): collections.List([]i32) | error { var buf: [4]i32 = [40,2,3,4]
   >     return wrap(buf[0..2]) }
-  > fn main(): i32 { _ = bad()
+  > fn main(): i32 { const r = bad()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
   $ ../../src/main.exe check helper_list_push.va 2>&1 | grep -o E0510 | head -1; true
@@ -202,6 +217,7 @@ Local container use is legal:
   > fn good(): i32 | error {
   >     var buf: [4]i32 = [40,2,3,4]
   >     var xs = collections.List([]i32).init(mem.heap.page())
+  >     defer unsafe { xs.deinit() }
   >     xs.push(buf[0..2])?
   >     return xs.view()[0][0] }
   > fn main(): i32 { _ = good()
@@ -218,6 +234,7 @@ Local map use is legal:
   > fn good(): i32 | error {
   >     var buf: [4]i32 = [40,2,3,4]
   >     var m = collections.Map(i64, []i32).int_init(mem.heap.page())
+  >     defer unsafe { m.deinit() }
   >     m.put(1, buf[0..2])?
   >     const got = m.get(1)
   >     if got == null { return 0 }
@@ -248,15 +265,20 @@ String push_str copies bytes:
   > const collections = @import("collections")
   > fn good(): collections.String | error { var buf: [4]u8 = [104,105,0,0]
   >     var s = collections.String.init(mem.heap.page())
+  >     errdefer unsafe { s.deinit() }
   >     s.push_str(unsafe { mem.str_from_bytes_unchecked(buf[0..2]) })?
   >     return s }
-  > fn main(): i32 { _ = good()
+  > fn main(): i32 { const r = good()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
   $ ../../src/main.exe check string_push_frame2.va 2>/dev/null; echo exit=$?
   exit=0
 
-Defer pushing into a returned list:
+Defer pushing into a returned list: the deferred push captures the
+list by reference, so returning it is rejected before the escape
+check, because the cleanup would run against the returned header:
 
   $ cat > defer_push_return.va <<'VAEOF'
   > const mem = @import("mem")
@@ -266,11 +288,13 @@ Defer pushing into a returned list:
   >     var xs = collections.List([]i32).init(mem.heap.page())
   >     defer { _ = xs.push(buf[0..2]) }
   >     return xs }
-  > fn main(): i32 { _ = bad()
+  > fn main(): i32 { const r = bad()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
-  $ ../../src/main.exe check defer_push_return.va 2>&1 | grep -o E0510 | head -1; true
-  E0510
+  $ ../../src/main.exe check defer_push_return.va 2>&1 | grep -o E0502 | head -1; true
+  E0502
 
 Alias of a list pushing, original returned:
 
@@ -281,27 +305,37 @@ Alias of a list pushing, original returned:
   >     var buf: [4]i32 = [40,2,3,4]
   >     var xs = collections.List([]i32).init(mem.heap.page())
   >     var ys = xs
-  >     ys.push(buf[0..2])?
-  >     return xs }
-  > fn main(): i32 { _ = bad()
+  >     const r = ys.push(buf[0..2])
+  >     if @is_error(r) {
+  >         unsafe { ys.deinit() }
+  >         return r
+  >     }
+  >     return ys }
+  > fn main(): i32 { const r = bad()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
   $ ../../src/main.exe check alias_push.va 2>&1 | grep -o E0510 | head -1; true
   E0510
 
-Callback mutating a captured list:
+Callback mutating a captured list through a pointer to it:
 
   $ cat > callback_push.va <<'VAEOF'
   > const mem = @import("mem")
   > const collections = @import("collections")
   > fn call_it(f: fn(): void): void { f() }
+  > fn push_it(p: *collections.List([]i32), s: []i32): void { _ = p.push(s) }
   > fn bad(): collections.List([]i32) | error {
   >     var buf: [4]i32 = [40,2,3,4]
   >     var xs = collections.List([]i32).init(mem.heap.page())
-  >     call_it(fn(): void { _ = xs.push(buf[0..2])
+  >     const p = &xs
+  >     call_it(fn(): void { push_it(p, buf[0..2])
   >         return })
   >     return xs }
-  > fn main(): i32 { _ = bad()
+  > fn main(): i32 { const r = bad()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
   $ ../../src/main.exe check callback_push.va 2>&1 | grep -o E0510 | head -1; true
@@ -315,11 +349,17 @@ Helper aliasing its list before pushing:
   > fn wrap(xs: []i32): collections.List([]i32) | error {
   >     var list = collections.List([]i32).init(mem.heap.page())
   >     var alias = list
-  >     alias.push(xs)?
-  >     return list }
+  >     const r = alias.push(xs)
+  >     if @is_error(r) {
+  >         unsafe { alias.deinit() }
+  >         return r
+  >     }
+  >     return alias }
   > fn bad(): collections.List([]i32) | error { var buf: [4]i32 = [40,2,3,4]
   >     return wrap(buf[0..2]) }
-  > fn main(): i32 { _ = bad()
+  > fn main(): i32 { const r = bad()
+  >     if !@is_error(r) { var v = r
+  >         unsafe { v.deinit() } }
   >     return 0 }
   > VAEOF
   $ ../../src/main.exe check helper_alias_push.va 2>&1 | grep -o E0510 | head -1; true
