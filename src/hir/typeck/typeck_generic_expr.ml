@@ -579,7 +579,7 @@ let rec transform_expr_expected ops st depth subst (locals : locals)
       e
   | Ast.Expr_name [ id ] -> (
       match List.assoc_opt id.name subst with
-      | Some ty -> mk (Ast.Expr_type ty)
+      | Some ty -> mk (Ast.Expr_type (ops.ty st depth subst ty))
       | None ->
           if List.mem_assoc id.name locals then e
           else
@@ -804,7 +804,9 @@ let rec transform_expr_expected ops st depth subst (locals : locals)
                 }
             | Ast.Expr_name [ tid ] when List.mem_assoc tid.name subst ->
                 {
-                  Ast.edesc = Ast.Expr_type (List.assoc tid.name subst);
+                  Ast.edesc =
+                    Ast.Expr_type
+                      (ops.ty st depth subst (List.assoc tid.name subst));
                   espan = a.espan;
                 }
             | _ when id.name = "type_eq" -> (
@@ -1350,7 +1352,10 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
           let ty = List.assoc id.name subst in
           mk
             (Ast.Expr_call
-               ( { Ast.edesc = Ast.Expr_type ty; espan = callee.espan },
+               ( {
+                   Ast.edesc = Ast.Expr_type (ops.ty st depth subst ty);
+                   espan = callee.espan;
+                 },
                  go_args args ))
       | _ -> (
           (* Qualified template call: m.max(i32, ...), re.helper.max(...),
