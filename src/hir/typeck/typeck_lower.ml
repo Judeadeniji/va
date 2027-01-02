@@ -323,7 +323,9 @@ let lower_file checker ~target ~name ?(user_modules = [])
       synchronized_types = imported.synchronized_types;
       must_consume_decls =
         List.sort_uniq compare
-          (imported.must_consume_decls @ imported_must_consume);
+          (Typeck_must_consume.join_handle_decl
+           :: Typeck_must_consume.backdrop_surface_decls
+          @ imported.must_consume_decls @ imported_must_consume);
       local_reexports = local_reexports_of pruned.fitems imported import_aliases;
       namespace_aliases =
         namespace_aliases_of pruned.fitems imported import_aliases;
@@ -504,7 +506,10 @@ let lower_file checker ~target ~name ?(user_modules = [])
     let layout_ctx =
       {
         ctx_base with
-        must_consume_decls = must_consume_decls @ imported.must_consume_decls;
+        must_consume_decls =
+          Typeck_must_consume.join_handle_decl
+          :: Typeck_must_consume.backdrop_surface_decls
+          @ must_consume_decls @ imported.must_consume_decls;
         decls = prelim_decls;
         comptime_consts = consts1;
         const_widths = widths1;
@@ -600,7 +605,10 @@ let lower_file checker ~target ~name ?(user_modules = [])
       ~type_pred:(Typeck_mem_gate.type_pred_of_ast layout_ctx)
       ~mem_gate:(Typeck_mem_gate.check_instantiation layout_ctx)
       ~imported:imported_template_paths ~alias_paths
-      ~must_consume:(must_consume_decls @ imported.must_consume_decls)
+      ~must_consume:
+        (Typeck_must_consume.join_handle_decl
+         :: Typeck_must_consume.backdrop_surface_decls
+        @ must_consume_decls @ imported.must_consume_decls)
       ~decl_tys:
         (let of_hir tys = List.map Typeck_container_gate.ast_of_hir_ty tys in
          List.map
@@ -697,7 +705,10 @@ let lower_file checker ~target ~name ?(user_modules = [])
                   [])
             pruned.fitems;
       must_consume_decls =
-        List.sort_uniq compare (must_consume_decls @ imported.must_consume_decls);
+        List.sort_uniq compare
+          (Typeck_must_consume.join_handle_decl
+           :: Typeck_must_consume.backdrop_surface_decls
+          @ must_consume_decls @ imported.must_consume_decls);
     }
   in
   let comptime_fns = comptime_fns_of pruned.fitems in

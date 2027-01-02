@@ -321,8 +321,7 @@ and zero_valid_named ctx seen path ty =
                     | [ "mem"; "Allocator" ]
                     | [ "io"; "Reader" ]
                     | [ "io"; "Writer" ]
-                    | [ "backdrop"; "Backdrop" ]
-                    | [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ] ->
+                    | [ "backdrop"; "Backdrop" ] ->
                         invalid
                           "%s is a vtable value, and all-zero bytes are not a \
                            valid one"

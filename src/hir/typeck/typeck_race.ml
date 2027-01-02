@@ -140,12 +140,13 @@ let owner_reason path =
      thread and send plain data, or share a `mem.heap.Gpa` through \
      `gpa.thread_safe_allocator()` views while one thread keeps the owner"
 
+(* Must-consume recognition is the attribute metadata. Allocator
+   owners stay named here until the pinning gate, because their
+   single-thread classification is a pinning property, not only an
+   obligation. *)
 let is_must_consume_named ctx path =
   Typeck_must_consume.is_annotated_named ctx (canonical ctx path)
-  || is_named ctx path
-       (handle_names @ owner_names
-       @ [ [ "backdrop"; "CancelSource" ]; [ "backdrop"; "OwnedBackdrop" ] ])
-  || is_sync_handle_path (canonical ctx path)
+  || is_named ctx path owner_names
 
 (* Types carried inside a named type: struct fields, enum payloads,
    or an alias target. *)

@@ -4,22 +4,6 @@ module Ast = Va_syntax.Ast
 
 type handle = { display : string; file_child : bool; noun : string }
 
-let sync_handle_bases =
-  [
-    "Mutex";
-    "RwLock";
-    "Frozen";
-    "Sender";
-    "Receiver";
-    "BytesSender";
-    "BytesReceiver";
-    "Once";
-    "OnceValue";
-    "Semaphore";
-    "WaitGroup";
-    "Condvar";
-  ]
-
 let primitives =
   [
     "bool";
@@ -131,11 +115,6 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
               file_child = is_user_annotated st names;
               noun = "handle";
             }
-      else if pkg = Some "sync" && List.mem last sync_handle_bases then
-        if file_child_only then find_all args
-        else
-          Some
-            { display = pretty_ty st ty; file_child = false; noun = "handle" }
       else if
         pkg = Some "sync"
         && List.mem last [ "Channel"; "UnboundedChannel" ]
@@ -149,7 +128,6 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
   | Ast.Ty_name path -> (
       let names = List.map (fun i -> i.Ast.name) path in
       let last = last_name names in
-      let base = base_name last in
       let pkg = path_pkg st names in
       let bare_handle display noun =
         if file_child_only then None
@@ -245,34 +223,6 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
              | None -> "mem.heap")
              last ty)
           "allocator owner"
-      else if pkg = Some "backdrop" && last = "CancelSource" then
-        bare_handle
-          (handle_display st "backdrop" "CancelSource" ty)
-          "cancel source"
-      else if pkg = Some "backdrop" && last = "OwnedBackdrop" then
-        bare_handle
-          (handle_display st "backdrop" "OwnedBackdrop" ty)
-          "owned backdrop"
-      else if
-        List.mem base sync_handle_bases
-        && (pkg = Some "sync" || String.contains last '$')
-      then
-        if file_child_only then
-          (* The payload of a sync handle may itself hold a file or
-             child, for example [Mutex(fs.File)] sent over a channel. *)
-          match List.assoc_opt last st.struct_insts with
-          | Some (_, args) -> find_all args
-          | None -> None
-        else
-          let display =
-            match List.assoc_opt last st.struct_insts with
-            | Some (_, args) ->
-                "sync." ^ base ^ "("
-                ^ String.concat ", " (List.map (pretty_ty st) args)
-                ^ ")"
-            | None -> pretty_ty st ty
-          in
-          Some { display; file_child = false; noun = "handle" }
       else if List.mem last seen then None
       else
         let seen = last :: seen in
@@ -477,7 +427,6 @@ let rec find_undroppable st seen (ty : Ast.ty) : rejection option =
   | Ast.Ty_name path -> (
       let names = List.map (fun i -> i.Ast.name) path in
       let last = last_name names in
-      let base = base_name last in
       let pkg = path_pkg st names in
       if
         (pkg = Some "fs" && List.mem last [ "File"; "FileReader"; "FileWriter" ])
@@ -538,19 +487,7 @@ let rec find_undroppable st seen (ty : Ast.ty) : rejection option =
                   | Some handle -> reject handle "finisher"
                   | None -> None)
             | None -> (
-                if
-                  List.mem base sync_handle_bases
-                  && (pkg = Some "sync" || String.contains last '$')
-                then
-                  match List.assoc_opt last st.struct_insts with
-                  | Some (_, args) ->
-                      if List.mem base [ "OnceValue"; "Frozen"; "View" ] then
-                        match List.find_map (find_handle st false) args with
-                        | Some handle -> reject handle "copyout_payload"
-                        | None -> None
-                      else find_all args
-                  | None -> None
-                else if List.mem last seen then None
+                if List.mem last seen then None
                 else
                   let seen = last :: seen in
                   let find = find_undroppable st seen in
