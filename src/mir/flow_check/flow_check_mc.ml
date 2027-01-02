@@ -38,27 +38,66 @@ let is_stdlib_decl (d : decl) =
   | [ pkg; _ ] -> Mir.identity_in_package pkg module_id
   | _ -> false
 
+(* An imported generic instantiation is a bare mangled name
+   ([Mutex$<hash>$i32]) in the importing module, where the hash is
+   the first eight hex digits of the digest of the defining
+   module's canonical identity. The [$] cannot be written in
+   source, so that segment names the defining module as surely as
+   a qualified path does. Without it, an annotated generic type
+   reached from another module matches no declaration here: sync
+   handles then fall back to the hardcoded table for the
+   obligation but not for borrow/finish recognition, so the
+   private helpers inside their own methods look like they forget
+   [self], and a user generic handle is not enforced at all. *)
+let digest8 identity = String.sub (Digest.to_hex (Digest.string identity)) 0 8
+
+let is_hash_segment segment =
+  String.length segment = 8
+  && String.for_all
+       (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+       segment
+
+let instantiation_hash name =
+  match String.split_on_char '$' name with
+  | _ :: hash :: _ :: _ when is_hash_segment hash -> Some hash
+  | _ -> None
+
+let symbol_has_module_hash decl symbol =
+  List.mem (digest8 (decl_module decl)) (String.split_on_char '$' symbol)
+
 (* The annotated declaration for a bare named type, following alias
    declarations to the original type. Generic instantiations carry
-   the declaration base name before the [$] mangling. *)
+   the declaration base name before the [$] mangling. A hash match
+   wins over a same-module match, so a local type that merely
+   shares the base name never claims an imported instantiation. *)
 let rec decl_of_ty mc decls module_name ty =
-  match ty with
-  | Hir.Ty_named [ name ] ->
-      (* A bare named type is local to the module being checked. *)
-      List.find_opt
-        (fun (d : decl) ->
-          decl_type_name d = base_name name
-          && same_module (decl_module d) module_name)
-        mc
-  | Hir.Ty_named [ module_id; name ] -> (
-      let found =
+  let find name module_id =
+    let by_hash =
+      match instantiation_hash name with
+      | Some hash ->
+          List.find_opt
+            (fun (d : decl) ->
+              decl_type_name d = base_name name
+              && digest8 (decl_module d) = hash)
+            mc
+      | None -> None
+    in
+    match by_hash with
+    | Some _ as hit -> hit
+    | None ->
         List.find_opt
           (fun (d : decl) ->
             decl_type_name d = base_name name
             && same_module (decl_module d) module_id)
           mc
-      in
-      match found with
+  in
+  match ty with
+  | Hir.Ty_named [ name ] ->
+      (* A bare named type is local to the module being checked,
+         unless its mangling carries a defining-module hash. *)
+      find name module_name
+  | Hir.Ty_named [ module_id; name ] -> (
+      match find name module_id with
       | Some _ as hit -> hit
       | None -> (
           match Mir.decl_fields_reexport decls [ module_id; name ] with
@@ -183,17 +222,54 @@ let rec finisher_sigs mc decls module_name seen ty =
 let finisher_sigs_of mc decls module_name ty =
   finisher_sigs mc decls module_name [] ty
 
-(* Callee symbol shapes: [Owner$method], generic instantiation
-   [Owner$method$hash$args], specialization [Owner$pattern_h<hash>$method],
-   or a plain free-function name. *)
-let parse_symbol symbol =
+(* Callee symbol shapes, read against the declaration they might
+   belong to: a method [Owner$method], its generic instantiation
+   [Owner$method$hash$args] (the method name may itself contain
+   underscores, as [wait_until] does), a specialization
+   [Owner$pattern_h<hash>$method] with the same optional
+   instantiation suffix, a plain free-function name, or a generic
+   free function [name$hash$args]. The last shape is how the
+   private helpers inside sync methods arrive ([mutex_state],
+   [sender_state]): a defining-module free function taking [self]
+   is a listed borrower or finisher, so its first segment is the
+   function name, not an owner. Reading it as [Owner$method] made
+   the helper look like an orphan that forgets [self]. *)
+let is_specialization_segment segment =
+  let n = String.length segment in
+  n > 10
+  && String.sub segment (n - 10) 2 = "_h"
+  && is_hash_segment (String.sub segment (n - 8) 8)
+
+let parse_symbol decl symbol =
   match String.split_on_char '$' symbol with
   | [ name ] -> (None, name)
-  | owner :: second :: rest ->
-      if String.contains second '_' && rest <> [] then
-        (Some owner, List.hd (List.rev rest))
+  | owner :: second :: rest when owner = decl_type_name decl ->
+      if is_specialization_segment second then
+        match rest with
+        | method_name :: _ -> (Some owner, method_name)
+        | [] -> (Some owner, second)
       else (Some owner, second)
+  | first :: _ :: _
+    when List.mem first decl.mc_finishers
+         || List.mem_assoc first decl.mc_borrowers ->
+      (None, first)
+  | owner :: second :: _ -> (Some owner, second)
   | [] -> (None, symbol)
+
+(* A callee is defined in the type's defining module when its
+   qualified identity names that module, when it is unqualified in
+   that module, or when its instantiation mangling carries that
+   module's hash. The hash case is the imported generic: the
+   instantiation lives in the importing module, so neither the
+   module being checked nor a qualifier names the defining module,
+   and a local orphan method (no hash, or another module's hash)
+   still transfers. *)
+let defining_callee decl module_name module_id symbol =
+  symbol_has_module_hash decl symbol
+  ||
+  match module_id with
+  | Some identity -> same_module identity (decl_module decl)
+  | None -> same_module module_name (decl_module decl)
 
 type call_class = Borrow | Finish | Transfer
 
@@ -215,17 +291,8 @@ let classify_call mc decls module_name path args arg_index arg_ty =
         | identity :: rest -> (Some identity, String.concat "." rest)
         | [] -> (None, "")
       in
-      let owner, method_name = parse_symbol symbol in
-      let defining =
-        match module_id with
-        | Some identity -> same_module identity (decl_module decl)
-        | None ->
-            (* An unqualified callee is defined in the module being
-               checked; it is the defining module only when the type
-               is declared here, so a local orphan method transfers. *)
-            same_module module_name (decl_module decl)
-      in
-      if not defining then Transfer
+      let owner, method_name = parse_symbol decl symbol in
+      if not (defining_callee decl module_name module_id symbol) then Transfer
       else
         let owner_ok =
           match owner with
@@ -269,44 +336,45 @@ type entry_class = Entry_borrow | Entry_finish | Entry_normal
 
 (* Classify the receiver parameter inside the function being checked.
    The function name is unqualified inside its defining module and
-   module-qualified after merging; an orphan method on the type in
-   another module is a transfer, never a borrow or a finisher. *)
+   module-qualified after merging; an imported generic instantiation
+   is unqualified in the importing module and names its defining
+   module only through the mangling hash. An orphan method on the
+   type in another module is a transfer, never a borrow or a
+   finisher. *)
 let classify_entry mc decls module_name (fn : Mir.fn) param_ty =
   let receiver_ty =
     match param_ty with Hir.Ty_pointer inner -> inner | ty -> ty
   in
   match decl_of_ty mc decls module_name receiver_ty with
   | None -> Entry_normal
-  | Some decl -> (
-      let symbol =
-        let name = fn.Mir.fname in
+  | Some decl ->
+      let name = fn.Mir.fname in
+      let module_id, symbol =
         match String.rindex_opt name '.' with
         | Some i ->
             (* Merged modules qualify the name with the defining
                module identity, which may be an implementation module
-               inside the type's package. *)
-            let identity = String.sub name 0 i in
-            if same_module identity (decl_module decl) then
-              Some (String.sub name (i + 1) (String.length name - i - 1))
-            else None
-        | None ->
-            if same_module module_name (decl_module decl) then Some name
-            else None
+               inside the type's package. The symbol itself carries
+               no dot, so the last dot is the qualifier boundary
+               even when the identity is a file path. *)
+            ( Some (String.sub name 0 i),
+              String.sub name (i + 1) (String.length name - i - 1) )
+        | None -> (None, name)
       in
-      match symbol with
-      | None -> Entry_normal
-      | Some symbol ->
-          let owner, method_name = parse_symbol symbol in
-          let owner_ok =
-            match owner with
-            | Some owner -> owner = decl_type_name decl
-            | None -> true
-          in
-          if not owner_ok then Entry_normal
-          else if List.mem method_name decl.mc_finishers then Entry_finish
-          else if List.mem_assoc method_name decl.mc_borrowers then Entry_borrow
-          else if owner = None then Entry_normal
-          else Entry_borrow)
+      if not (defining_callee decl module_name module_id symbol) then
+        Entry_normal
+      else
+        let owner, method_name = parse_symbol decl symbol in
+        let owner_ok =
+          match owner with
+          | Some owner -> owner = decl_type_name decl
+          | None -> true
+        in
+        if not owner_ok then Entry_normal
+        else if List.mem method_name decl.mc_finishers then Entry_finish
+        else if List.mem_assoc method_name decl.mc_borrowers then Entry_borrow
+        else if owner = None then Entry_normal
+        else Entry_borrow
 
 (* An optional or error-union node wrapping a resource-like handle,
    retained in storage: extraction is the only step that creates a
