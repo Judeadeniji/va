@@ -858,15 +858,8 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                    cannot run here";
               if is_thread "spawn" then (
                 let hargs =
-                  List.map
-                    (fun (a : Ast.arg) ->
-                      {
-                        Hir.aname = None;
-                        aspread = a.arg_spread;
-                        aexpr = check_expr ctx env ~expected:None a.arg_expr;
-                        aspan = a.arg_span;
-                      })
-                    args
+                  Typeck_call_args.check_spawn_args ctx env span args
+                    ~check_expr
                 in
                 Typeck_race.check_spawn ctx env span
                   (List.map (fun (a : Hir.arg) -> a.aexpr) hargs);

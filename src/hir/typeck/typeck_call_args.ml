@@ -332,3 +332,153 @@ let check_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr ~skip_first
         ^ ", got " ^ string_of_int total_args)
   end;
   hargs
+
+(* thread.spawn(f, [args]): the argument tuple is checked against the
+   spawned function's parameters, so literals take the parameter
+   types (an i64 parameter gets an i64 literal, not the i32 default)
+   and a mismatched tuple is a diagnostic here instead of invalid
+   LLVM from the spawn trampoline. *)
+let check_spawn_args ctx env span args ~check_expr =
+  let mk_arg (a : Ast.arg) he =
+    { Hir.aname = None; aspread = a.arg_spread; aexpr = he; aspan = a.arg_span }
+  in
+  List.iter
+    (fun (a : Ast.arg) ->
+      if a.arg_spread then
+        error ctx "E0302" a.arg_span
+          "thread.spawn does not take a spread argument. Write \
+           `thread.spawn(f, [args])` with the arguments in a tuple";
+      match a.arg_name with
+      | Some id ->
+          error ctx "E0302" a.arg_span
+            ("thread.spawn arguments are positional, so `" ^ id.name
+           ^ ":` does not belong here. Write `thread.spawn(f, [args])`")
+      | None -> ())
+    args;
+  match args with
+  | [] ->
+      error ctx "E0302" span
+        "thread.spawn takes a function, and an argument tuple when the \
+         function takes arguments: `thread.spawn(f)` or `thread.spawn(f, \
+         [args])`";
+      []
+  | f_arg :: rest ->
+      (match rest with
+      | _ :: (extra : Ast.arg) :: _ ->
+          error ctx "E0302" extra.arg_span
+            "thread.spawn takes a function and one argument tuple: \
+             `thread.spawn(f, [args])`. Put every argument inside the tuple"
+      | _ -> ());
+      let hf = check_expr ctx env ~expected:None f_arg.arg_expr in
+      let params =
+        match hf.Hir.ety with
+        | Hir.Ty_fn f -> Some f.Hir.params
+        | Hir.Ty_invalid -> None
+        | t ->
+            error ctx "E0303" f_arg.arg_span
+              ("thread.spawn takes a function, found " ^ Hir_pp.ty_to_string t
+             ^ ". Spawn a named function or a closure literal");
+            None
+      in
+      let hrest =
+        match (rest, params) with
+        | [], Some (_ :: _ as ps) ->
+            error ctx "E0302" span
+              ("the spawned function takes "
+              ^ string_of_int (List.length ps)
+              ^ " argument(s), so pass them as a tuple: `thread.spawn(f, \
+                 [args])`");
+            []
+        | [], _ -> []
+        | (a : Ast.arg) :: _, None ->
+            [ mk_arg a (check_expr ctx env ~expected:None a.arg_expr) ]
+        | (a : Ast.arg) :: _, Some ps ->
+            let param_tys = List.map (fun (_, t, _) -> t) ps in
+            let list_len =
+              match a.arg_expr.Ast.edesc with
+              | Ast.Expr_list elems -> Some (List.length elems)
+              | _ -> None
+            in
+            let arity_mismatch =
+              match list_len with
+              | Some n -> n <> List.length param_tys
+              | None -> false
+            in
+            if arity_mismatch then
+              error ctx "E0302" a.arg_span
+                ("the spawned function takes "
+                ^ string_of_int (List.length param_tys)
+                ^ " argument(s), but the argument tuple has "
+                ^ string_of_int (Option.value list_len ~default:0)
+                ^ ". Match the tuple to the function's parameters");
+            let expected =
+              match (list_len, param_tys) with
+              | None, [ single ] -> single
+              | _ -> Hir.Ty_tuple param_tys
+            in
+            let he =
+              check_expr ctx env
+                ~expected:(if arity_mismatch then None else Some expected)
+                a.arg_expr
+            in
+            (* A tuple literal takes the expected tuple type even when
+               an element does not fit, so check elements directly. *)
+            (match he.Hir.edesc with
+            | Hir.Expr_list elems when List.length elems = List.length param_tys
+              ->
+                List.iter2
+                  (fun (elem : Hir.expr) param_ty ->
+                    if not (T.assignable ctx elem.Hir.ety param_ty) then
+                      let expected_s, found_s =
+                        Hir_pp.mismatch_pair param_ty elem.Hir.ety
+                      in
+                      error ctx "E0303" elem.Hir.espan
+                        ("spawn argument type mismatch: expected " ^ expected_s
+                       ^ ", found " ^ found_s
+                       ^ ". Convert the value to the parameter type it fills"))
+                  elems param_tys
+            | _ -> ());
+            (match he.Hir.ety with
+            | Hir.Ty_tuple elems ->
+                if
+                  (not arity_mismatch)
+                  && List.length elems <> List.length param_tys
+                then
+                  error ctx "E0302" a.arg_span
+                    ("the spawned function takes "
+                    ^ string_of_int (List.length param_tys)
+                    ^ " argument(s), but the argument tuple has "
+                    ^ string_of_int (List.length elems)
+                    ^ ". Match the tuple to the function's parameters")
+                else if
+                  (not arity_mismatch)
+                  && not (T.assignable ctx he.Hir.ety expected)
+                then
+                  let expected_s, found_s =
+                    Hir_pp.mismatch_pair expected he.Hir.ety
+                  in
+                  error ctx "E0303" a.arg_span
+                    ("spawn argument type mismatch: expected " ^ expected_s
+                   ^ ", found " ^ found_s
+                   ^ ". Convert each value to the parameter type it fills")
+            | Hir.Ty_invalid -> ()
+            | t -> (
+                match param_tys with
+                | [ single ] when t = single -> ()
+                | [ single ] ->
+                    error ctx "E0303" a.arg_span
+                      ("spawn argument type mismatch: expected "
+                     ^ Hir_pp.ty_to_string single ^ ", found "
+                     ^ Hir_pp.ty_to_string t
+                     ^ ". Pass the argument in a tuple, `thread.spawn(f, \
+                        [value])`, converting it to the parameter type first \
+                        if needed")
+                | _ ->
+                    error ctx "E0303" a.arg_span
+                      ("thread.spawn arguments go in a tuple matching the \
+                        function's parameters, expected "
+                      ^ Hir_pp.ty_to_string expected
+                      ^ ", found " ^ Hir_pp.ty_to_string t)));
+            [ mk_arg a he ]
+      in
+      mk_arg f_arg hf :: hrest

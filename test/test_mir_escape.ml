@@ -38,7 +38,7 @@ let%expect_test "backdrop escape" =
 const thread = @import("thread")
 fn bad(): void {
     const bd = backdrop.root().child()
-    const handle = thread.spawn(fn(x: i32): i32 { return x }, [bd])
+    const handle = thread.spawn(fn(x: backdrop.Backdrop): i32 { return 0 }, [bd])
     handle.detach()
 }
 |};
@@ -47,7 +47,7 @@ fn bad(): void {
 const thread = @import("thread")
 fn good(): void {
     const bd = backdrop.root()
-    const handle = thread.spawn(fn(x: i32): i32 { return x }, [bd])
+    const handle = thread.spawn(fn(x: backdrop.Backdrop): i32 { return 0 }, [bd])
     handle.detach()
 }
 |};

@@ -96,6 +96,8 @@ Output:
 42
 ```
 
+The tuple is checked against the spawned function's parameters, exactly like a direct call's arguments: literals in it take the parameter types, so `thread.spawn(count_chunk, [2])` passes an `i64` literal to an `i64` parameter with no conversion written, and a tuple with the wrong number of values or a value of the wrong type is a compile error naming the mismatch. A function that takes arguments needs its tuple; omitting it is also a compile error.
+
 ## Panics stop at the thread boundary
 
 A panic in a child thread does not take down the parent. It unwinds the child, runs its

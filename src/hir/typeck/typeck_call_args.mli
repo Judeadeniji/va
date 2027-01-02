@@ -12,3 +12,11 @@ val check_against :
   check_expr:Typeck_expr_common.check_expr_fn ->
   skip_first:bool ->
   Hir.arg list
+
+val check_spawn_args :
+  Typeck_state.ctx ->
+  Name_res.env ->
+  Va_base.Span.t ->
+  Va_syntax.Ast.arg list ->
+  check_expr:Typeck_expr_common.check_expr_fn ->
+  Hir.arg list
