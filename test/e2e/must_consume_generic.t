@@ -209,3 +209,178 @@ is an error.
   > VAEOF
   $ timeout 60 ../../src/main.exe check arena_forgotten.va 2>&1 | grep -o 'E0501]: `inner` is never finished' | head -1
   E0501]: `inner` is never finished
+
+A generic must-consume wrapper over a must-consume value: the
+finisher drops the wrapped value through `@drop_value(T, ...)`,
+which is resolved at each concrete specialization. There is no
+runtime finisher dispatch: `Arena(List(Record))` finishes the
+records in reverse order then returns the list storage,
+`Arena(Arena(Record))` recurses, `Arena(i32)` drops nothing, and
+a generic helper over `Arena(T)` specializes at its call sites.
+All programs below report GPA leaks 0.
+
+  $ cat > arena_specialized.va <<'VAEOF'
+  > const collections = @import("collections")
+  > const mem = @import("mem")
+  > const fmt = @import("fmt")
+  > const sync = @import("sync")
+  > 
+  > #[must_consume(using = [deinit])]
+  > struct Record { pub name: collections.String, pub id: i32 }
+  > 
+  > fn Record.deinit(self: *Record): void {
+  >     _ = fmt.println("finish {}", [self.id])
+  >     unsafe { self.name.deinit() }
+  > }
+  > 
+  > #[must_consume(using = [deinit])]
+  > fn Arena(T: type): type {
+  >     return struct { pub value: T }
+  > }
+  > 
+  > fn Arena(T: type).deinit(self: Arena(T)): void {
+  >     unsafe { @drop_value(T, self.value) }
+  > }
+  > 
+  > fn finish_arena(T: type, a: Arena(T)): void {
+  >     var local = a
+  >     local.deinit()
+  > }
+  > 
+  > fn make_record(alloc: mem.Allocator, id: i32): Record {
+  >     var nm = collections.String.init(alloc)
+  >     _ = nm.push_str("a record name that allocates here")
+  >     return Record { name: nm, id: id }
+  > }
+  > 
+  > fn run(): i32 | error {
+  >     var state = mem.heap.gpa()
+  >     defer {
+  >         const leaks = unsafe { state.deinit() }
+  >         _ = fmt.println("leaks {}", [leaks])
+  >     }
+  >     const alloc = state.allocator()
+  >     var xs: collections.List(Record) = collections.List(Record).init(alloc)
+  >     var r1 = make_record(alloc, 1)
+  >     const p1 = xs.push(r1)
+  >     if @is_error(p1) { unsafe { r1.deinit() } unsafe { xs.deinit() } return p1.? }
+  >     var r2 = make_record(alloc, 2)
+  >     const p2 = xs.push(r2)
+  >     if @is_error(p2) { unsafe { r2.deinit() } unsafe { xs.deinit() } return p2.? }
+  >     var a: Arena(collections.List(Record)) = { value: xs }
+  >     a.deinit()
+  >     const inner: Arena(Record) = { value: make_record(alloc, 3) }
+  >     var outer: Arena(Arena(Record)) = { value: inner }
+  >     outer.deinit()
+  >     const plain: Arena(i32) = { value: 42 }
+  >     finish_arena(i32, plain)
+  >     var zero: Arena(collections.List(i32))
+  >     zero.deinit()
+  >     const m = sync.Mutex(i64).init_page(42)?
+  >     var held: Arena(sync.Mutex(i64)) = { value: m }
+  >     held.deinit()
+  >     return 42
+  > }
+  > 
+  > fn main(): i32 {
+  >     const r = run()
+  >     if @is_error(r) { return 1 }
+  >     return r
+  > }
+  > VAEOF
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run arena_specialized.va; echo exit=$?
+  finish 2
+  finish 1
+  finish 3
+  leaks 0
+  exit=42
+
+Discarding the wrapped value instead of dropping it is the
+forgotten-value error at the specialization where the value is
+must-consume, and finishing a wrapper twice is an error.
+
+  $ cat > arena_discard.va <<'VAEOF'
+  > const collections = @import("collections")
+  > const mem = @import("mem")
+  > #[must_consume(using = [deinit])]
+  > fn Arena(T: type): type {
+  >     return struct { pub value: T }
+  > }
+  > fn Arena(T: type).deinit(self: Arena(T)): void {
+  >     _ = self.value
+  > }
+  > fn main(): i32 {
+  >     var xs: collections.List(i32) = collections.List(i32).init(mem.heap.page())
+  >     var a: Arena(collections.List(i32)) = { value: xs }
+  >     a.deinit()
+  >     return 42
+  > }
+  > VAEOF
+  $ timeout 60 ../../src/main.exe check arena_discard.va 2>&1 | grep -o 'E0501]: `value` is never finished' | head -1
+  E0501]: `value` is never finished
+
+  $ cat > arena_double.va <<'VAEOF'
+  > #[must_consume(using = [deinit])]
+  > fn Arena(T: type): type {
+  >     return struct { pub value: T }
+  > }
+  > fn Arena(T: type).deinit(self: Arena(T)): void {
+  >     unsafe { @drop_value(T, self.value) }
+  > }
+  > fn main(): i32 {
+  >     var a: Arena(i32) = { value: 42 }
+  >     a.deinit()
+  >     a.deinit()
+  >     return 42
+  > }
+  > VAEOF
+  $ timeout 60 ../../src/main.exe check arena_double.va 2>&1 | grep -o 'E0502]: `a` was already finished' | head -1
+  E0502]: `a` was already finished
+
+The `mem.heap` arena allocator keeps its own contract beside the
+wrapper: containers built on it deinit first, reset may repeat,
+deinit finishes the owner exactly once, and resetting while a
+container still owes its deinit is the forgotten-value error.
+
+  $ cat > arena_allocator.va <<'VAEOF'
+  > const mem = @import("mem")
+  > const collections = @import("collections")
+  > const fmt = @import("fmt")
+  > fn main(): i32 {
+  >     var state = mem.heap.gpa()
+  >     defer {
+  >         const leaks = unsafe { state.deinit() }
+  >         _ = fmt.println("leaks {}", [leaks])
+  >     }
+  >     const arena_r = mem.heap.arena(state.allocator(), 4096)
+  >     if @is_error(arena_r) { return 1 }
+  >     var arena = arena_r
+  >     var xs: collections.List(i32) = collections.List(i32).init(arena.allocator())
+  >     _ = xs.push(42)
+  >     unsafe { xs.deinit() }
+  >     unsafe { arena.reset() }
+  >     unsafe { arena.reset() }
+  >     unsafe { arena.deinit() }
+  >     return 42
+  > }
+  > VAEOF
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run arena_allocator.va; echo exit=$?
+  leaks 0
+  exit=42
+
+  $ cat > arena_reset_live.va <<'VAEOF'
+  > const mem = @import("mem")
+  > const collections = @import("collections")
+  > fn main(): i32 {
+  >     var arena_r = mem.heap.arena(mem.heap.page(), 4096)
+  >     if @is_error(arena_r) { return 1 }
+  >     var arena = arena_r
+  >     defer unsafe { arena.deinit() }
+  >     var xs: collections.List(i32) = collections.List(i32).init(arena.allocator())
+  >     _ = xs.push(42)
+  >     unsafe { arena.reset() }
+  >     return 42
+  > }
+  > VAEOF
+  $ timeout 60 ../../src/main.exe check arena_reset_live.va 2>&1 | grep -o 'E0501]: `xs` is never finished' | head -1
+  E0501]: `xs` is never finished
