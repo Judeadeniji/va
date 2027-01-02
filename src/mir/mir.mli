@@ -186,7 +186,6 @@ type module_ = {
 }
 
 val normalize_stdlib_path : string list -> string list
-val is_sync_handle_ty : ty -> bool
 
 val identity_in_package : string -> string -> bool
 (** [identity_in_package package identity] is true when [identity] is the
@@ -207,8 +206,9 @@ val is_allocator_owner_ty : ty -> bool
     transferred. *)
 
 val is_must_consume_ty : ty -> bool
-(** [thread.JoinHandle(T)] and [backdrop.CancelSource] (D-CTL-9, D-MEM-9): the
-    v0.1 non-copyable, must-consume types. *)
+(** Allocator-owner obligation containment only. Every other must-consume type
+    is recognized through its #[must_consume] declaration metadata; owners keep
+    this identity table until the pinning gate. *)
 
 val decl_key : string list -> string
 val decl_fields : type_decl list -> string list -> ty list option
@@ -222,7 +222,6 @@ val is_resource_handle_ty : ty -> bool
 
 val contains_resource_handle_ty_in : type_decl list -> ty -> bool
 val contains_allocator_owner_ty_in : type_decl list -> ty -> bool
-val contains_non_owner_must_consume_ty_in : type_decl list -> ty -> bool
 
 val contains_retained_handle_form_in : type_decl list -> ty -> bool
 (** True when the type contains an optional or error-union node wrapping a

@@ -1,9 +1,9 @@
 open Va_hir
 
 (* #[must_consume(using = [...])] metadata in MIR flow checking.
-   The hardcoded stdlib recognition in [Mir] stays as the equivalence
-   backstop this gate; annotated types, user or stdlib, are enforced
-   through the same obligation machinery. *)
+   Annotated types, user or stdlib, are the sole source of
+   non-allocator must-consume recognition; allocator owners keep
+   their identity table until the pinning gate. *)
 
 type decl = Hir.must_consume_decl
 
@@ -92,6 +92,10 @@ let rec decl_of_ty mc decls module_name ty =
           mc
   in
   match ty with
+  | Hir.Ty_join_handle _ ->
+      List.find_opt
+        (fun (d : decl) -> d.mc_path = [ "thread"; "JoinHandle" ])
+        mc
   | Hir.Ty_named [ name ] ->
       (* A bare named type is local to the module being checked,
          unless its mangling carries a defining-module hash. *)
@@ -151,6 +155,23 @@ let must_consume_in mc decls module_name ty =
   Mir.is_must_consume_ty_in decls ty
   || contains_annotated_in mc decls module_name ty
 
+(* A must-consume obligation that is not an allocator owner's: a
+   zero value containing only allocator owners carries no
+   obligation, because a zero owner is not an owner; a zero value
+   that also contains another handle keeps that obligation. *)
+let is_allocator_decl (d : decl) =
+  match d.mc_path with
+  | [ module_id; name ] ->
+      Mir.identity_in_package "mem" module_id
+      && List.mem name [ "Gpa"; "Fixed"; "Arena"; "DebugAllocator" ]
+      || Mir.identity_in_package "testing" module_id
+         && name = "FailingAllocator"
+  | _ -> false
+
+let contains_non_owner_in mc decls module_name ty =
+  let non_owner = List.filter (fun d -> not (is_allocator_decl d)) mc in
+  contains_annotated_in non_owner decls module_name ty
+
 (* A user annotated type is a resource handle for storage purposes:
    retained optionals, pointer storage, and container formation keep
    the rejections [fs.File] and [process.Child] already have. Stdlib
@@ -187,12 +208,6 @@ let rec finisher_sigs mc decls module_name seen ty =
   | Some d -> Some d.mc_finisher_sigs
   | None -> (
       match ty with
-      | Hir.Ty_join_handle _ ->
-          Some
-            [
-              "join(self: thread.JoinHandle(T)): T | thread.PanicError";
-              "detach(self: thread.JoinHandle(T)): void";
-            ]
       | Hir.Ty_named path ->
           if List.mem path seen then None
           else
@@ -215,8 +230,8 @@ let rec finisher_sigs mc decls module_name seen ty =
       | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
       | Hir.Ty_char | Hir.Ty_str | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
       | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _ | Hir.Ty_fn _ | Hir.Ty_error
-      | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-      | Hir.Ty_invalid ->
+      | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+      | Hir.Ty_type | Hir.Ty_invalid ->
           None)
 
 let finisher_sigs_of mc decls module_name ty =
@@ -271,6 +286,24 @@ let defining_callee decl module_name module_id symbol =
   | Some identity -> same_module identity (decl_module decl)
   | None -> same_module module_name (decl_module decl)
 
+(* A method on one annotated type borrowing a sibling handle of the
+   same defining package: [Mutex.wait_until] takes the [Condvar] it
+   waits on, and the caller keeps that obligation. The owner must
+   itself be annotated in the same package and the method must be
+   one of its borrowers or finishers, so an ordinary function or a
+   method on a plain type never borrows this way. *)
+let sibling_borrow mc decl owner method_name =
+  match owner with
+  | None -> false
+  | Some owner_name ->
+      List.exists
+        (fun (d : decl) ->
+          decl_type_name d = owner_name
+          && same_module (decl_module d) (decl_module decl)
+          && (List.mem method_name d.mc_finishers
+             || List.mem_assoc method_name d.mc_borrowers))
+        mc
+
 type call_class = Borrow | Finish | Transfer
 
 (* Classify one argument of a call. Only a listed finisher finishes;
@@ -292,14 +325,26 @@ let classify_call mc decls module_name path args arg_index arg_ty =
         | [] -> (None, "")
       in
       let owner, method_name = parse_symbol decl symbol in
-      if not (defining_callee decl module_name module_id symbol) then Transfer
+      (* Compiler-backed surface methods arrive unqualified when the
+         defining package is not loaded. Borrowing only keeps the
+         obligation live, so a borrower name on a stdlib declaration
+         is trusted without module identity; finishers are not. *)
+      let surface_borrow =
+        module_id = None && is_stdlib_decl decl
+        && List.mem_assoc method_name decl.mc_borrowers
+      in
+      if
+        (not (defining_callee decl module_name module_id symbol))
+        && not surface_borrow
+      then Transfer
       else
         let owner_ok =
           match owner with
           | Some owner -> owner = decl_type_name decl
           | None -> true
         in
-        if not owner_ok then Transfer
+        if not owner_ok then
+          if sibling_borrow mc decl owner method_name then Borrow else Transfer
         else
           match
             List.find_index (fun f -> f = method_name) decl.mc_finishers
@@ -370,7 +415,9 @@ let classify_entry mc decls module_name (fn : Mir.fn) param_ty =
           | Some owner -> owner = decl_type_name decl
           | None -> true
         in
-        if not owner_ok then Entry_normal
+        if not owner_ok then
+          if sibling_borrow mc decl owner method_name then Entry_borrow
+          else Entry_normal
         else if List.mem method_name decl.mc_finishers then Entry_finish
         else if List.mem_assoc method_name decl.mc_borrowers then Entry_borrow
         else if owner = None then Entry_normal

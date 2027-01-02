@@ -147,10 +147,8 @@ type module_ = {
   msynchronized : string list list;
 }
 
-(* Sync handle types (decision 0088): must-consume, copy is a move,
-   [share()] is the only second handle. Generic handles arrive as
-   mangled instantiation names ([Mutex$<hash>$i64]); concrete ones as
-   [sync.Once] and friends. *)
+(* Standard library package names, for canonical identity
+   normalization below. *)
 let stdlib_packages =
   [
     "mem";
@@ -177,37 +175,6 @@ let normalize_stdlib_path = function
       | pkg :: _ :: _ when List.mem pkg stdlib_packages -> [ pkg; name ]
       | _ -> [ module_id; name ])
   | path -> path
-
-let sync_handle_bases =
-  [
-    "Mutex";
-    "RwLock";
-    "Frozen";
-    "Sender";
-    "Receiver";
-    "BytesSender";
-    "BytesReceiver";
-    "Once";
-    "OnceValue";
-    "Semaphore";
-    "WaitGroup";
-    "Condvar";
-  ]
-
-let is_sync_handle_ty = function
-  | Hir.Ty_named path -> (
-      match List.rev path with
-      | last :: _ ->
-          let base =
-            match String.index_opt last '$' with
-            | Some i -> String.sub last 0 i
-            | None -> last
-          in
-          List.mem base sync_handle_bases
-          && (List.mem "sync" (normalize_stdlib_path path)
-             || String.contains last '$')
-      | [] -> false)
-  | _ -> false
 
 (* Canonical defining-module identity for a standard library package:
    the entry module carries the package name itself ([fs]), an
@@ -247,33 +214,26 @@ let is_allocator_owner_ty ty =
   || is_package_ty "mem" "DebugAllocator" ty
   || is_package_ty "testing" "FailingAllocator" ty
 
+(* Allocator-owner obligation containment. Every other must-consume
+   type is recognized through its #[must_consume] declaration
+   metadata, never by package and name here; allocator owners keep
+   this identity table until the pinning gate. *)
 let rec is_must_consume_ty ty =
-  if is_sync_handle_ty ty then true
-  else
-    match ty with
-    | Hir.Ty_join_handle _ -> true
-    | Hir.Ty_named _ as t
-      when is_package_ty "backdrop" "CancelSource" t
-           || is_package_ty "backdrop" "OwnedBackdrop" t
-           || is_allocator_owner_ty t
-           || is_package_ty "fs" "File" t
-           || is_package_ty "fs" "FileReader" t
-           || is_package_ty "fs" "FileWriter" t
-           || is_package_ty "process" "Child" t ->
-        true
-    | Hir.Ty_optional t | Hir.Ty_array (_, t) | Hir.Ty_vec (t, _) ->
-        is_must_consume_ty t
-    | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists is_must_consume_ty ts
-    | Hir.Ty_range t -> is_must_consume_ty t
-    | Hir.Ty_record fields ->
-        List.exists (fun (_, t, _) -> is_must_consume_ty t) fields
-    | Hir.Ty_error_union (t, _) -> is_must_consume_ty t
-    | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
-    | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_pointer _
-    | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-    | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_literal _ | Hir.Ty_null
-    | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
-        false
+  match ty with
+  | Hir.Ty_named _ as t when is_allocator_owner_ty t -> true
+  | Hir.Ty_optional t | Hir.Ty_array (_, t) | Hir.Ty_vec (t, _) ->
+      is_must_consume_ty t
+  | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists is_must_consume_ty ts
+  | Hir.Ty_range t -> is_must_consume_ty t
+  | Hir.Ty_record fields ->
+      List.exists (fun (_, t, _) -> is_must_consume_ty t) fields
+  | Hir.Ty_error_union (t, _) -> is_must_consume_ty t
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_pointer _
+  | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
+  | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _
+  | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      false
 
 (* Named types expand through module decls, cycle-guarded, so a struct
    or enum containing a handle/slice is seen by must-consume and spawn
@@ -375,20 +335,6 @@ let contains_resource_handle_ty_in decls ty =
 
 let contains_allocator_owner_ty_in decls ty =
   ty_contains decls [] is_allocator_owner_ty ty
-
-(* A must-consume handle that is not an allocator owner. A zero
-   value of a type that only contains allocator owners carries no
-   obligation, because a zero owner is not an owner; a zero value
-   that also contains another handle keeps that handle's
-   obligation. *)
-let contains_non_owner_must_consume_ty_in decls ty =
-  ty_contains decls []
-    (function
-      | Hir.Ty_join_handle _ -> true
-      | Hir.Ty_named _ as ty ->
-          is_must_consume_ty ty && not (is_allocator_owner_ty ty)
-      | _ -> false)
-    ty
 
 (* An optional or error-union node wrapping a resource handle.
    Transient fallible returns are fine; retaining one in a binding,

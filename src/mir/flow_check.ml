@@ -459,15 +459,13 @@ let check_fn target module_name mc decls out_params (fn : Mir.fn) =
                        (List.assoc_opt callee.Mir.vid fn_refs)
                        ~default:[ callee.Mir.vname ])
                 in
-                let last = match List.rev path with x :: _ -> x | [] -> "" in
                 List.filter_map
                   (fun (arg_index, arg) ->
                     if
                       List.mem arg.Mir.vid candidates
-                      && (Flow_check_mc.classify_call mc decls module_name path
-                            args arg_index arg.Mir.vty
-                          = Flow_check_mc.Borrow
-                         || borrows_handle path last arg_index arg.Mir.vty)
+                      && Flow_check_mc.classify_call mc decls module_name path
+                           args arg_index arg.Mir.vty
+                         = Flow_check_mc.Borrow
                     then Some arg.Mir.vid
                     else None)
                   (List.mapi (fun i arg -> (i, arg)) args)
@@ -493,40 +491,14 @@ let check_fn target module_name mc decls out_params (fn : Mir.fn) =
   in
   let blocks_by_id = List.map (fun b -> (b.Mir.bid, b)) fn.Mir.fblocks in
   let entry_state =
-    (* Sync method receivers borrow: the caller keeps the obligation.
-       Only deinit/close consume their receiver. The fs and process
-       packages likewise borrow their handle parameter inside the
-       package: close and wait consume at the call site, and the
-       obligation is the caller's until then. *)
-    let borrow_receiver =
-      let base = fn.Mir.fname in
-      List.exists
-        (fun prefix -> String.starts_with ~prefix base)
-        [
-          "Mutex$";
-          "RwLock$";
-          "Frozen$";
-          "Sender$";
-          "Receiver$";
-          "Once$";
-          "OnceValue$";
-          "Semaphore$";
-          "WaitGroup$";
-          "Condvar$";
-          "BytesSender$";
-          "BytesReceiver$";
-          "fs.";
-          "process.";
-        ]
-      (* deinit/close consume the receiver at the call site; inside
-         the body the receiver obligation is the finish itself. *)
-    in
+    (* Defining-module method receivers borrow: the caller keeps
+       the obligation. Only listed finishers consume their receiver,
+       and inside a finisher body the receiver obligation is the
+       finish itself. *)
     List.fold_left
       (fun st param ->
         let entry =
-          if param.Mir.vname = "self" then
-            Flow_check_mc.classify_entry mc decls module_name fn param.Mir.vty
-          else Flow_check_mc.Entry_normal
+          Flow_check_mc.classify_entry mc decls module_name fn param.Mir.vty
         in
         let receiver_discharge =
           match entry with
@@ -542,10 +514,7 @@ let check_fn target module_name mc decls out_params (fn : Mir.fn) =
         in
         if
           Flow_check_mc.must_consume_in mc decls module_name param.Mir.vty
-          && (not receiver_discharge)
-          && not
-               (borrow_receiver
-               && (param.Mir.vname = "self" || param.Mir.vname = "cond"))
+          && not receiver_discharge
         then
           set_value st param
             (Live
@@ -569,35 +538,11 @@ let check_fn target module_name mc decls out_params (fn : Mir.fn) =
   | [] -> ());
   let run_block collect block =
     let borrow_receiver =
-      let base = fn.Mir.fname in
       List.exists
-        (fun prefix -> String.starts_with ~prefix base)
-        [
-          "Mutex$";
-          "RwLock$";
-          "Frozen$";
-          "Sender$";
-          "Receiver$";
-          "Once$";
-          "OnceValue$";
-          "Semaphore$";
-          "WaitGroup$";
-          "Condvar$";
-          "BytesSender$";
-          "BytesReceiver$";
-          "fs.";
-          "process.";
-        ]
-    in
-    let borrow_receiver =
-      borrow_receiver
-      || List.exists
-           (fun (param : Mir.value) ->
-             param.Mir.vname = "self"
-             && Flow_check_mc.classify_entry mc decls module_name fn
-                  param.Mir.vty
-                <> Flow_check_mc.Entry_normal)
-           fn.Mir.fparams
+        (fun (param : Mir.value) ->
+          Flow_check_mc.classify_entry mc decls module_name fn param.Mir.vty
+          <> Flow_check_mc.Entry_normal)
+        fn.Mir.fparams
     in
     let ctx =
       {

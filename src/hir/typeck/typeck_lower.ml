@@ -942,7 +942,9 @@ let lower_file checker ~target ~name ?(user_modules = [])
         mwarnings = diagnostics ctx;
         mmust_consume =
           List.sort_uniq compare
-            ((Typeck_must_consume.join_handle_decl :: must_consume_decls)
-            @ imported.must_consume_decls @ imported_must_consume);
+            (Typeck_must_consume.join_handle_decl
+             :: Typeck_must_consume.backdrop_surface_decls
+            @ must_consume_decls @ imported.must_consume_decls
+            @ imported_must_consume);
         msynchronized = ctx.synchronized_types;
       }

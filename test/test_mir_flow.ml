@@ -100,9 +100,9 @@ fn bad(): void {
   [%expect
     {|
     leaked cancel source:
-    E0501: `src` is never finished on the exit path. Finish this backdrop.CancelSource exactly once, or transfer it to the caller by returning it
+    E0501: `src` is never finished on the exit path. Finish this backdrop.CancelSource exactly once using one of: `close(self: CancelSource): void`, or transfer it to the caller by returning it
     leaked owned backdrop:
-    E0501: `owned` is never finished on the exit path. Finish this backdrop.OwnedBackdrop exactly once, or transfer it to the caller by returning it
+    E0501: `owned` is never finished on the exit path. Finish this backdrop.OwnedBackdrop exactly once using one of: `close(self: OwnedBackdrop): void`, or transfer it to the caller by returning it
     deferred closes and clone ok:
     ok
     use after owned close:

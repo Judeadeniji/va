@@ -244,58 +244,6 @@ let state_equal a b =
 let diag code span message = Diagnostic.error ~code ~span message
 let ty_name ty = Hir_pp.ty_to_string ty
 
-let is_bare_hardcoded ty =
-  Mir.is_sync_handle_ty ty
-  ||
-  match ty with
-  | Hir.Ty_join_handle _ -> true
-  | Hir.Ty_named _ as t
-    when Mir.is_package_ty "backdrop" "CancelSource" t
-         || Mir.is_package_ty "backdrop" "OwnedBackdrop" t
-         || Mir.is_package_ty "fs" "File" t
-         || Mir.is_package_ty "fs" "FileReader" t
-         || Mir.is_package_ty "fs" "FileWriter" t
-         || Mir.is_package_ty "process" "Child" t
-         || Mir.is_allocator_owner_ty t ->
-      true
-  | _ -> false
-
-(* Sync method calls borrow their receiver (and the condvar argument
-   of [wait_until]); only [deinit]/[close] consume. Callee identity:
-   instantiated generic names carry the sync module digest, concrete
-   methods arrive under the sync module path. *)
-let sync_method_base path =
-  let last = match List.rev path with x :: _ -> x | [] -> "" in
-  let base, hash =
-    match String.split_on_char '$' last with
-    | owner :: method_name :: h :: _ -> (owner ^ "$" ^ method_name, Some h)
-    | _ -> (last, None)
-  in
-  let sync_hashes =
-    List.map
-      (fun m -> String.sub (Digest.to_hex (Digest.string m)) 0 8)
-      ("sync"
-      :: List.map
-           (fun m -> "sync/src/" ^ m ^ ".va")
-           [
-             "atomics";
-             "channel";
-             "condvar";
-             "frozen";
-             "handle";
-             "mutex";
-             "once";
-             "rwlock";
-             "semaphore";
-             "waitgroup";
-           ])
-  in
-  if
-    (match hash with Some h -> List.mem h sync_hashes | None -> false)
-    || List.mem "sync" (Mir.normalize_stdlib_path path)
-  then Some base
-  else None
-
 (* Insertion operations whose failure hands the element back to
    the caller: [List.push], [Map.put], [List.set] (false when out
    of bounds), and Mutex/RwLock [init]/[set]/[replace] on an
@@ -356,83 +304,6 @@ let resolve_conditional st result_vid success =
             st.conditionals;
       }
 
-(* Handle operations that only use the handle borrow it instead of
-   consuming it: signalling a cancel source, cloning or viewing an
-   owned backdrop, reading, writing, seeking, sizing, adapting a
-   file to a stream, reading its descriptor, and reading or
-   signalling a child pid. Close and wait are the consuming
-   operations. The callee path head is the defining module identity
-   and the argument type resolves to the same package, so a user
-   function or type that shares a name does not borrow. *)
-let borrows_handle path last arg_index arg_ty =
-  let callee_in package =
-    match path with
-    | [ _ ] ->
-        (* No defining-module identity reached MIR (fallback callee
-           name only): the argument type package and method name
-           decide, as before identity recognition. Borrowing only
-           keeps the obligation live, so this cannot discharge it. *)
-        true
-    | identity :: _ -> Mir.identity_in_package package identity
-    | [] -> false
-  in
-  callee_in "backdrop"
-  && ((last = "cancel" || last = "CancelSource$cancel")
-      && Mir.is_package_ty "backdrop" "CancelSource" arg_ty
-     || List.mem last
-          [
-            "clone"; "OwnedBackdrop$clone"; "backdrop"; "OwnedBackdrop$backdrop";
-          ]
-        && Mir.is_package_ty "backdrop" "OwnedBackdrop" arg_ty)
-  || callee_in "fs"
-     && Mir.is_package_ty "fs" "File" arg_ty
-     && ((arg_index = 1 && List.mem last [ "read"; "write"; "seek" ])
-        || arg_index = 0
-           && List.mem last
-                [
-                  "size";
-                  "file_fd";
-                  "file_reader";
-                  "file_writer";
-                  "fd";
-                  "reader";
-                  "writer";
-                  "File$size";
-                  "File$fd";
-                  "File$reader";
-                  "File$writer";
-                ])
-  || callee_in "fs"
-     && Mir.is_package_ty "fs" "FileReader" arg_ty
-     && arg_index = 0
-     && List.mem last
-          [
-            "FileReader$read";
-            "FileReader$read_exact";
-            "FileReader$seek";
-            "FileReader$size";
-            "FileReader$fd";
-          ]
-  || callee_in "fs"
-     && Mir.is_package_ty "fs" "FileWriter" arg_ty
-     && arg_index = 0
-     && List.mem last
-          [
-            "FileWriter$write";
-            "FileWriter$write_all";
-            "FileWriter$flush";
-            "FileWriter$seek";
-            "FileWriter$size";
-            "FileWriter$fd";
-          ]
-  || callee_in "process"
-     && Mir.is_package_ty "process" "Child" arg_ty
-     && arg_index = 0
-     && List.mem last
-          [
-            "child_pid"; "pid"; "child_kill"; "kill"; "Child$pid"; "Child$kill";
-          ]
-
 let callee_name (callee : Mir.value) instrs =
   (* Fn_ref result values are defined by an earlier instr in the fn;
      caller passes a vid -> path map built once per fn. *)
@@ -475,6 +346,13 @@ type ctx = {
 
 let must_consume ctx ty =
   Flow_check_mc.must_consume_in ctx.mc ctx.decls ctx.module_name ty
+
+(* A bare handle with no nested obligation loads as a move: an
+   annotated type (stdlib or user, allocator owners included) or a
+   thread join handle. *)
+let is_bare_handle ctx ty =
+  Mir.is_allocator_owner_ty ty
+  || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls ctx.module_name ty
 
 let finish_hint ctx ty =
   match Flow_check_mc.finisher_sigs_of ctx.mc ctx.decls ctx.module_name ty with
@@ -735,10 +613,7 @@ let consume_value ?(allow_taken = false) ?(allow_pinned = false)
   | Some sid
     when must_consume ctx v.Mir.vty && (not allow_taken)
          && List.exists (fun (s, _, _) -> s = sid) st.taken
-         && not
-              (is_bare_hardcoded v.Mir.vty
-              || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
-                   ctx.module_name v.Mir.vty) ->
+         && not (is_bare_handle ctx v.Mir.vty) ->
       report ctx
         (diag "E0502" span
            "this value contains a handle that was already taken out of it, so \
@@ -977,9 +852,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
            Container slots keep it until a payload is extracted. *)
         let st =
           if
-            (is_bare_hardcoded slot.Mir.sty
-            || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls ctx.module_name
-                 slot.Mir.sty
+            (is_bare_handle ctx slot.Mir.sty
             ||
             match (slot.Mir.sty, ss.oblig) with
             | Hir.Ty_fn _, (Live _ | Maybe_live _) -> true
@@ -1081,8 +954,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                         && Mir.contains_allocator_owner_ty_in ctx.decls
                              slot.Mir.sty
                         && not
-                             (Mir.contains_non_owner_must_consume_ty_in
-                                ctx.decls slot.Mir.sty)))
+                             (Flow_check_mc.contains_non_owner_in ctx.mc
+                                ctx.decls ctx.module_name slot.Mir.sty)))
                   && not
                        (ctx.borrow_receiver
                        && (slot.Mir.sname = "self" || slot.Mir.sname = "cond"))
@@ -1425,21 +1298,6 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                     Flow_check_mc.classify_call ctx.mc ctx.decls ctx.module_name
                       path args arg_index arg.Mir.vty
                     = Flow_check_mc.Borrow
-                    || borrows_handle path last arg_index arg.Mir.vty
-                    ||
-                    match sync_method_base path with
-                    | Some base
-                      when (not
-                              (String.ends_with ~suffix:"$deinit" base
-                              || base = "deinit"
-                              || String.ends_with ~suffix:"$close" base
-                              || base = "close"))
-                           && Mir.is_sync_handle_ty arg.Mir.vty
-                           && (arg_index = 0
-                              || String.ends_with ~suffix:"$wait_until" base
-                                 && arg_index = 2) ->
-                        true
-                    | _ -> false
                   then
                     (* A borrow of a place creates no obligation and
                  discharges none: the extracted value is put back
@@ -1510,11 +1368,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                                   && List.exists
                                        (fun (s, _, _) -> s = sid)
                                        acc.taken
-                                  && not
-                                       (is_bare_hardcoded arg.Mir.vty
-                                       || Flow_check_mc.is_bare_annotated ctx.mc
-                                            ctx.decls ctx.module_name
-                                            arg.Mir.vty)
+                                  && not (is_bare_handle ctx arg.Mir.vty)
                                 then
                                   report ctx
                                     (diag "E0502" span
@@ -1550,24 +1404,6 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                         Flow_check_mc.classify_call ctx.mc ctx.decls
                           ctx.module_name path args arg_index arg.Mir.vty
                         = Flow_check_mc.Finish
-                        || List.mem last
-                             [
-                               "join";
-                               "detach";
-                               "close";
-                               "deinit";
-                               "file_close";
-                               "File$close";
-                               "FileReader$close";
-                               "FileWriter$close";
-                               "wait";
-                             ]
-                        ||
-                        match sync_method_base path with
-                        | Some base ->
-                            String.ends_with ~suffix:"$deinit" base
-                            || String.ends_with ~suffix:"$close" base
-                        | None -> false
                       in
                       match value_oblig acc arg with
                       | Live o | Maybe_live o ->
@@ -2039,9 +1875,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                   with
                   | (Live o | Maybe_live o), Some sid
                     when must_consume ctx v.Mir.vty
-                         && (is_bare_hardcoded v.Mir.vty
-                            || Flow_check_mc.is_bare_annotated ctx.mc ctx.decls
-                                 ctx.module_name v.Mir.vty)
+                         && is_bare_handle ctx v.Mir.vty
                          && (slot_state st sid).oblig = Consumed
                          && not
                               (List.exists (fun (s, _, _) -> s = sid) st.taken)
@@ -2207,8 +2041,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           when (slot_state st0 slot.Mir.sid).oblig = No_oblig
                && Mir.contains_allocator_owner_ty_in ctx.decls slot.Mir.sty
                && not
-                    (Mir.contains_non_owner_must_consume_ty_in ctx.decls
-                       slot.Mir.sty) ->
+                    (Flow_check_mc.contains_non_owner_in ctx.mc ctx.decls
+                       ctx.module_name slot.Mir.sty) ->
             { st with zero_values = result.Mir.vid :: st.zero_values }
         | _ -> st
       in

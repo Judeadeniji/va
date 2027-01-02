@@ -78,7 +78,6 @@ type ctx = {
   borrow_extracts : int list;
 }
 
-val borrows_handle : string list -> string -> int -> Hir.ty -> bool
 val empty_state : state
 val slot_state : state -> int -> slot_state
 val set_value : state -> Mir.value -> oblig_state -> state
@@ -93,6 +92,5 @@ val report : ctx -> Diagnostic.t -> unit
 val transfer_instr : ctx -> state -> Mir.instr -> state
 val discharge_value_id : state -> int -> state
 val return_covers_slot : ctx -> state -> int -> int -> bool
-
 val conditional_op_of_name : string -> (int * bool) option
 val resolve_conditional : state -> int -> bool -> state

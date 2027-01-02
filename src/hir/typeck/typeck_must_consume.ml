@@ -27,6 +27,29 @@ let join_handle_decl =
     mc_borrowers = [];
   }
 
+(* Compiler-backed backdrop surface: when the backdrop package is
+   not loaded (in-memory checking), these declarations carry the
+   same obligation the annotated stdlib types declare, so deleting
+   the hardcoded recognition table cannot lose it. When the package
+   is loaded the real declarations say the same thing. *)
+let backdrop_surface_decls =
+  [
+    {
+      Hir.mc_path = [ "backdrop"; "CancelSource" ];
+      mc_finishers = [ "close" ];
+      mc_finisher_sigs = [ "close(self: CancelSource): void" ];
+      mc_self_indices = [ 0 ];
+      mc_borrowers = [ ("cancel", 0) ];
+    };
+    {
+      Hir.mc_path = [ "backdrop"; "OwnedBackdrop" ];
+      mc_finishers = [ "close" ];
+      mc_finisher_sigs = [ "close(self: OwnedBackdrop): void" ];
+      mc_self_indices = [ 0 ];
+      mc_borrowers = [ ("backdrop", 0); ("clone", 0) ];
+    };
+  ]
+
 let is_type_fn (f : Ast.item) =
   match f.idesc with
   | Ast.Item_fn fn -> (

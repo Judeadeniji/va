@@ -242,16 +242,18 @@ pub fn Conn.detach(self: *Conn): i32 {
     mir.Va_mir.Mir.mmust_consume;
   [%expect
     {|
+    backdrop.CancelSource using close
+    backdrop.OwnedBackdrop using close
     main.Conn using close, detach
     thread.JoinHandle using join, detach
     |}]
 
-(* Equivalence cross-check for the migration census: every
-   non-allocator type that will declare the attribute is still
-   recognized by the hardcoded table this gate, so adding the
-   declaration cannot reduce detected ownership errors. The stdlib
-   declarations themselves are checked by compiling each package. *)
-let%expect_test "hardcoded recognition covers the migration census" =
+(* Gate 3: the MIR identity table recognizes allocator owners
+   only. Every non-allocator census type is recognized through its
+   #[must_consume] declaration metadata instead, proven by the
+   per-type flow probes and by compiling each stdlib package; this
+   test pins that the table no longer names them. *)
+let%expect_test "hardcoded recognition is allocator owners only" =
   let census =
     [
       [ "fs"; "File" ];
@@ -288,24 +290,23 @@ let%expect_test "hardcoded recognition covers the migration census" =
            (Va_hir.Hir.Ty_join_handle Va_hir.Hir.Ty_void)));
   [%expect
     {|
-    fs.File: true
-    fs.FileReader: true
-    fs.FileWriter: true
-    process.Child: true
-    backdrop.CancelSource: true
-    backdrop.OwnedBackdrop: true
-    sync.Mutex: true
-    sync.RwLock: true
-    sync.Frozen: true
-    sync.Sender: true
-    sync.Receiver: true
-    sync.BytesSender: true
-    sync.BytesReceiver: true
-    sync.Once: true
-    sync.OnceValue: true
-    sync.Semaphore: true
-    sync.WaitGroup: true
-    sync.Condvar: true
-    thread.JoinHandle: true
+    fs.File: false
+    fs.FileReader: false
+    fs.FileWriter: false
+    process.Child: false
+    backdrop.CancelSource: false
+    backdrop.OwnedBackdrop: false
+    sync.Mutex: false
+    sync.RwLock: false
+    sync.Frozen: false
+    sync.Sender: false
+    sync.Receiver: false
+    sync.BytesSender: false
+    sync.BytesReceiver: false
+    sync.Once: false
+    sync.OnceValue: false
+    sync.Semaphore: false
+    sync.WaitGroup: false
+    sync.Condvar: false
+    thread.JoinHandle: false
     |}]
-

@@ -317,73 +317,6 @@ let binary st result op a b checked unwind =
              ll (S.operand st a) (S.operand st b))
       else checked_arith st result op a b checked unwind
 
-let base_name_of_path path =
-  match List.rev path with
-  | last :: _ -> (
-      match String.index_opt last '$' with
-      | Some i -> String.sub last 0 i
-      | None -> last)
-  | [] -> ""
-
-let annotated_decl_of ctx ty =
-  match ty with
-  | Hir.Ty_named path ->
-      let base = base_name_of_path path in
-      let identity = match path with id :: _ -> id | [] -> "" in
-      (* A generic instantiation reached through another generic
-         body carries only its mangled name ([List$<digest>$i32]),
-         and a user type named in the main module may carry only its
-         plain name, with no module identity segment. The finisher names of
-         every declaration with that base name are then candidates;
-         the finisher function itself is still selected by exact
-         receiver type, so a same-named type from another module
-         cannot be finished by the wrong function. *)
-      let single_segment = match path with [ _ ] -> true | _ -> false in
-      if single_segment then
-        match
-          List.filter
-            (fun (d : Hir.must_consume_decl) ->
-              match d.mc_path with
-              | [ _; decl_name ] -> decl_name = base
-              | _ -> false)
-            ctx.T.mc
-        with
-        | [] -> None
-        | first :: rest ->
-            Some
-              {
-                first with
-                Hir.mc_finishers =
-                  List.sort_uniq compare
-                    (List.concat_map
-                       (fun (d : Hir.must_consume_decl) -> d.mc_finishers)
-                       (first :: rest));
-              }
-      else
-        List.find_opt
-          (fun (d : Hir.must_consume_decl) ->
-            match d.mc_path with
-            | [ decl_module; decl_name ] ->
-                decl_name = base
-                && (decl_module = identity
-                   || List.exists
-                        (fun pkg ->
-                          Mir.identity_in_package pkg decl_module
-                          && Mir.identity_in_package pkg identity)
-                        [
-                          "collections";
-                          "sync";
-                          "fs";
-                          "process";
-                          "backdrop";
-                          "mem";
-                          "testing";
-                          "thread";
-                        ])
-            | _ -> false)
-          ctx.T.mc
-  | _ -> None
-
 (* Drop a transferable value (decision 0088): sync handles decref and
    free at zero, JoinHandle detaches, CancelSource closes,
    OwnedBackdrop releases one ownership reference (only the final
@@ -408,30 +341,8 @@ let rec emit_drop st ty op =
   in
   let align_up n a = if a <= 1 then n else (n + a - 1) / a * a in
 
-  let annotated_decl ty = annotated_decl_of ctx ty in
-  let rec contains_drop seen ty =
-    Mir.is_must_consume_ty_in ctx.T.decls ty
-    || annotated_decl ty <> None
-    ||
-    match ty with
-    | Hir.Ty_named path -> (
-        (not (List.mem path seen))
-        &&
-        match Mir.decl_fields_reexport ctx.T.decls path with
-        | Some tys -> List.exists (contains_drop (path :: seen)) tys
-        | None -> false)
-    | Hir.Ty_optional inner
-    | Hir.Ty_array (_, inner)
-    | Hir.Ty_vec (inner, _)
-    | Hir.Ty_range inner
-    | Hir.Ty_error_union (inner, _) ->
-        contains_drop seen inner
-    | Hir.Ty_tuple members | Hir.Ty_union members ->
-        List.exists (contains_drop seen) members
-    | Hir.Ty_record fields ->
-        List.exists (fun (_, t, _) -> contains_drop seen t) fields
-    | _ -> false
-  in
+  let annotated_decl ty = T.annotated_decl_of ctx ty in
+  let contains_drop _seen ty = T.must_consume_ty ctx ty in
   (* The receiver-only finisher for an annotated type, as a function
      in this program. Generic finishers reach the program because
      checking a [@drop_value] of the element type instantiates the
@@ -443,7 +354,7 @@ let rec emit_drop st ty op =
     | None -> None
     | Some decl -> (
         let base =
-          base_name_of_path (match ty with Hir.Ty_named p -> p | _ -> [])
+          T.base_name_of_path (match ty with Hir.Ty_named p -> p | _ -> [])
         in
         let candidates =
           List.filter_map
@@ -570,7 +481,7 @@ let rec emit_drop st ty op =
       let r = S.fresh st in
       S.line st (Printf.sprintf "  %s = call i64 @__va_host_wait(i64 %s)" r pid)
   | Hir.Ty_named _ when emit_finisher ty op -> ()
-  | Hir.Ty_named path when Mir.is_sync_handle_ty ty ->
+  | Hir.Ty_named path when T.is_sync_annotated ctx ty ->
       let token = extract 0 ty in
       let state = S.fresh st in
       S.line st (Printf.sprintf "  %s = extractvalue { ptr } %s, 0" state token);
@@ -764,9 +675,7 @@ let intrinsic st result name ty_arg field args unwind =
          stale-contents quarantine reading, while a stale handle
          slot must not resurrect a finished handle. *)
       match ty_arg with
-      | Some ty
-        when Mir.is_must_consume_ty_in ctx.T.decls ty
-             || annotated_decl_of ctx ty <> None ->
+      | Some ty when T.must_consume_ty ctx ty ->
           S.line st
             (Printf.sprintf "  store %s zeroinitializer, ptr %s"
                (T.llvm_ty ctx ty) (S.operand st a))

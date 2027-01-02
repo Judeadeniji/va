@@ -65,6 +65,119 @@ let decl_of ctx path =
       in
       match matches with [ only ] -> Some only | _ -> None)
 
+let base_name_of_path path =
+  match List.rev path with
+  | last :: _ -> (
+      match String.index_opt last '$' with
+      | Some i -> String.sub last 0 i
+      | None -> last)
+  | [] -> ""
+
+(* The #[must_consume] declaration for a named type, if any. A
+   generic instantiation reached through another generic body
+   carries only its mangled name ([List$<digest>$i32]), and a user
+   type named in the main module may carry only its plain name,
+   with no module identity segment. The finisher names of every
+   declaration with that base name are then candidates; the
+   finisher function itself is still selected by exact receiver
+   type, so a same-named type from another module cannot be
+   finished by the wrong function. *)
+let annotated_decl_of ctx ty =
+  match ty with
+  | Hir.Ty_named path ->
+      let base = base_name_of_path path in
+      let identity = match path with id :: _ -> id | [] -> "" in
+      let single_segment = match path with [ _ ] -> true | _ -> false in
+      if single_segment then
+        match
+          List.filter
+            (fun (d : Hir.must_consume_decl) ->
+              match d.mc_path with
+              | [ _; decl_name ] -> decl_name = base
+              | _ -> false)
+            ctx.mc
+        with
+        | [] -> None
+        | first :: rest ->
+            Some
+              {
+                first with
+                Hir.mc_finishers =
+                  List.sort_uniq compare
+                    (List.concat_map
+                       (fun (d : Hir.must_consume_decl) -> d.mc_finishers)
+                       (first :: rest));
+              }
+      else
+        List.find_opt
+          (fun (d : Hir.must_consume_decl) ->
+            match d.mc_path with
+            | [ decl_module; decl_name ] ->
+                decl_name = base
+                && (decl_module = identity
+                   || List.exists
+                        (fun pkg ->
+                          Mir.identity_in_package pkg decl_module
+                          && Mir.identity_in_package pkg identity)
+                        [
+                          "collections";
+                          "sync";
+                          "fs";
+                          "process";
+                          "backdrop";
+                          "mem";
+                          "testing";
+                          "thread";
+                        ])
+            | _ -> false)
+          ctx.mc
+  | Hir.Ty_join_handle _ ->
+      List.find_opt
+        (fun (d : Hir.must_consume_decl) ->
+          d.mc_path = [ "thread"; "JoinHandle" ])
+        ctx.mc
+  | _ -> None
+
+(* Must-consume containment for codegen drop and cleanup decisions:
+   allocator owners through their identity table until the pinning
+   gate, every other handle through its declaration metadata,
+   aggregates through their fields. *)
+let rec must_consume_ty ctx seen ty =
+  Mir.is_must_consume_ty ty
+  || annotated_decl_of ctx ty <> None
+  ||
+  match ty with
+  | Hir.Ty_named path -> (
+      (not (List.mem path seen))
+      &&
+      match Mir.decl_fields_reexport ctx.decls path with
+      | Some tys -> List.exists (must_consume_ty ctx (path :: seen)) tys
+      | None -> false)
+  | Hir.Ty_optional inner
+  | Hir.Ty_array (_, inner)
+  | Hir.Ty_vec (inner, _)
+  | Hir.Ty_range inner
+  | Hir.Ty_error_union (inner, _) ->
+      must_consume_ty ctx seen inner
+  | Hir.Ty_tuple members | Hir.Ty_union members ->
+      List.exists (must_consume_ty ctx seen) members
+  | Hir.Ty_record fields ->
+      List.exists (fun (_, t, _) -> must_consume_ty ctx seen t) fields
+  | _ -> false
+
+let must_consume_ty ctx ty = must_consume_ty ctx [] ty
+
+(* A sync handle, for runtime drop-helper selection when no finisher
+   instantiation is in the program: an annotated type defined by
+   the sync package. *)
+let is_sync_annotated ctx ty =
+  match annotated_decl_of ctx ty with
+  | Some d -> (
+      match d.mc_path with
+      | [ module_id; _ ] -> Mir.identity_in_package "sync" module_id
+      | _ -> false)
+  | None -> false
+
 let rec resolve_alias ctx ty =
   match ty with
   | Hir.Ty_named path -> (

@@ -14,6 +14,9 @@ val contains_annotated_in :
 val must_consume_in :
   decl list -> Mir.type_decl list -> string -> Hir.ty -> bool
 
+val contains_non_owner_in :
+  decl list -> Mir.type_decl list -> string -> Hir.ty -> bool
+
 val resource_like_in :
   decl list -> Mir.type_decl list -> string -> Hir.ty -> bool
 

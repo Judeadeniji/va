@@ -25,6 +25,10 @@ val is_signed_int : Mir.ty -> bool
 val is_float : Mir.ty -> bool
 val is_void : Mir.ty -> bool
 val decl_of : ctx -> string list -> Mir.type_decl option
+val base_name_of_path : string list -> string
+val annotated_decl_of : ctx -> Mir.ty -> Hir.must_consume_decl option
+val must_consume_ty : ctx -> Mir.ty -> bool
+val is_sync_annotated : ctx -> Mir.ty -> bool
 val struct_fields : ctx -> Mir.ty -> Hir.field list option
 val enum_variants : ctx -> Mir.ty -> Hir.variant list option
 

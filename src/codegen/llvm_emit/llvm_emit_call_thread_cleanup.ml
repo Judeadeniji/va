@@ -79,7 +79,7 @@ let when_ e cond f =
   line e (done_label ^ ":");
   e.cur_label <- done_label
 
-let must_consume e ty = Mir.is_must_consume_ty_in e.ctx.T.decls ty
+let must_consume e ty = T.must_consume_ty e.ctx ty
 
 let field_offsets e tys =
   let _, offsets =
@@ -141,6 +141,49 @@ let owner_deinit_symbol e ty =
       | _ -> None)
     e.local_fns
 
+(* Receiver-only finisher for an annotated type, as a function in
+   this program: container, string, and user handles finish through
+   their declared finisher on spawn failure, exactly as queued
+   teardown finishes them. [deinit] is preferred when several
+   finishers qualify, then declaration order. *)
+let finisher_symbol e ty =
+  match T.annotated_decl_of e.ctx ty with
+  | None -> None
+  | Some decl -> (
+      let base =
+        T.base_name_of_path (match ty with Hir.Ty_named p -> p | _ -> [])
+      in
+      let candidates =
+        List.filter_map
+          (fun (name, fn) ->
+            let last =
+              match List.rev (String.split_on_char '.' name) with
+              | segment :: _ -> segment
+              | [] -> name
+            in
+            match String.split_on_char '$' last with
+            | owner :: method_name :: _
+              when owner = base && List.mem method_name decl.mc_finishers -> (
+                match fn.Mir.fparams with
+                | [ param ] when param.Mir.vty = ty ->
+                    Some (method_name, T.fn_symbol name, fn.Mir.fret, false)
+                | [ param ] when param.Mir.vty = Hir.Ty_pointer ty ->
+                    Some (method_name, T.fn_symbol name, fn.Mir.fret, true)
+                | _ -> None)
+            | _ -> None)
+          e.local_fns
+      in
+      let rank (method_name, _, _, _) =
+        if method_name = "deinit" then 0
+        else
+          1
+          + Option.value ~default:99
+              (List.find_index (fun f -> f = method_name) decl.mc_finishers)
+      in
+      match List.sort (fun a b -> compare (rank a) (rank b)) candidates with
+      | best :: _ -> Some best
+      | [] -> None)
+
 let rec cleanup_value e ptr ty =
   if not (must_consume e ty) then ()
   else
@@ -164,7 +207,7 @@ let rec cleanup_value e ptr ty =
     | Hir.Ty_named _ when Mir.is_package_ty "backdrop" "OwnedBackdrop" ty ->
         let node = load e "ptr" ptr in
         call_void e (Printf.sprintf "@__va_backdrop_release(ptr %s)" node)
-    | Hir.Ty_named path when Mir.is_sync_handle_ty ty -> (
+    | Hir.Ty_named path when T.is_sync_annotated e.ctx ty -> (
         match deinit_symbol e ty with
         | Some symbol ->
             let value = load e (T.llvm_ty e.ctx ty) ptr in
@@ -187,6 +230,24 @@ let rec cleanup_value e ptr ty =
             call_void e (Printf.sprintf "@%s(ptr %s)" symbol ptr)
         | Some (symbol, _) ->
             call_discard_i64 e (Printf.sprintf "@%s(ptr %s)" symbol ptr)
+        | None -> ())
+    | Hir.Ty_named _ when finisher_symbol e ty <> None -> (
+        match finisher_symbol e ty with
+        | Some (_, symbol, fret, pointer_receiver) ->
+            if pointer_receiver then
+              if fret = Hir.Ty_void then
+                call_void e (Printf.sprintf "@%s(ptr %s)" symbol ptr)
+              else call_discard_i64 e (Printf.sprintf "@%s(ptr %s)" symbol ptr)
+            else
+              let value = load e (T.llvm_ty e.ctx ty) ptr in
+              if fret = Hir.Ty_void then
+                call_void e
+                  (Printf.sprintf "@%s(%s %s)" symbol (T.llvm_ty e.ctx ty) value)
+              else
+                let r = fresh e in
+                line e
+                  (Printf.sprintf "  %s = call %s @%s(%s %s)" r
+                     (T.llvm_ty e.ctx fret) symbol (T.llvm_ty e.ctx ty) value)
         | None -> ())
     | Hir.Ty_named path -> (
         match T.decl_of e.ctx path with
@@ -316,11 +377,10 @@ and cleanup_fields e ptr tys =
 
 let emit st ~arg_offsets ~capture_tys =
   let ctx = st.S.env.S.ctx in
-  let decls = ctx.T.decls in
   let any_arg =
-    List.exists (fun (ty, _) -> Mir.is_must_consume_ty_in decls ty) arg_offsets
+    List.exists (fun (ty, _) -> T.must_consume_ty ctx ty) arg_offsets
   in
-  let any_capture = List.exists (Mir.is_must_consume_ty_in decls) capture_tys in
+  let any_capture = List.exists (T.must_consume_ty ctx) capture_tys in
   if not (any_arg || any_capture) then None
   else
     let name =
