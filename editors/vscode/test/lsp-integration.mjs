@@ -210,7 +210,7 @@ fn main(): i32 {
     }
     total += add(1)
     var buf: [4]i32
-    var xs = collections.List(i32).on_buf(buf[0..4])
+    var xs = collections.FixedList(i32).on_buf(buf[0..4])
     _ = xs.push(1)
     total += i32(xs.len())
     const off = @offset_of(Local, y)
@@ -258,7 +258,7 @@ fn main(): i32 {
     const parsed = parse()
     const slice = scores[0..2]
     var buf: [4]i32 = [0, 0, 0, 0]
-    const xs = collections.List(i32).on_buf(buf[0..4])
+    const xs = collections.FixedList(i32).on_buf(buf[0..4])
     const pair = [1, "a"]
     const [first, second] = pair
     const add_base = fn(x: i32): i32 { return x + total }
@@ -354,7 +354,7 @@ fn apply(f: fn(amount: i32): i32, amount: i32): i32 {
 
 fn main(): i32 {
     var buf: [4]i32 = [0, 0, 0, 0]
-    var xs = collections.List(i32).on_buf(buf[0..4])
+    var xs = collections.FixedList(i32).on_buf(buf[0..4])
     var counter = Counter { n: 40 }
     const bumped = counter.bump(3)
     _ = xs.push(42)
@@ -1585,7 +1585,7 @@ fn run(): i32 | error {
     const one = [7]
     const ann: [i32, str] = make_pair()
     var buf = [0, 0, 0, 0]
-    var xs = collections.List(i32).on_buf(buf[0..4])
+    var xs = collections.FixedList(i32).on_buf(buf[0..4])
     const Ints = collections.List(i32)
     comptime const cap = 16
     const [da, db] = tup
@@ -1807,7 +1807,7 @@ fn run(): i32 | error {
       check(`parameter hints ${name}`,
         JSON.stringify(labelsOn(needle)) === JSON.stringify(expected),
         `got ${JSON.stringify(labelsOn(needle))} want ${JSON.stringify(expected)}`);
-    expectLabels("stdlib buffer, type argument unhinted", "collections.List(i32).on_buf",
+    expectLabels("stdlib buffer, type argument unhinted", "collections.FixedList(i32).on_buf",
       ["buf:"]);
     expectLabels("method receiver skipped", "counter.bump", ["by:"]);
     expectLabels("generic method receiver skipped", "xs.push(42)",
@@ -2001,7 +2001,7 @@ fn run(): i32 | error {
   // Every generic shape: concrete instantiations, generic calls,
   // method receivers, destructuring and payload bindings, inferred
   // returns, and the inside of template bodies, where hints name
-  // the type parameter ([copy: T], [items: collections.List(T)])
+  // the type parameter ([copy: T], [items: collections.FixedList(T)])
   // whether or not any call instantiates the template, and never
   // repeat per instantiation. A type-value binding
   // ([const Ints = collections.List(i32)]) deliberately gets no
@@ -2037,7 +2037,7 @@ fn wrap_id(T: type, value: T) {
 fn never_called(T: type, value: T) {
     const copy = value
     var storage: [2]T
-    var items = collections.List(T).on_buf(storage[0..2])
+    var items = collections.FixedList(T).on_buf(storage[0..2])
     _ = items.push(copy)
     const first = items.get(0)
     return first
@@ -2046,7 +2046,7 @@ fn never_called(T: type, value: T) {
 fn twice(T: type, value: T): T {
     const copy = value
     var storage: [2]T
-    var items = collections.List(T).on_buf(storage[0..2])
+    var items = collections.FixedList(T).on_buf(storage[0..2])
     _ = items.push(copy)
     return copy
 }
@@ -2071,9 +2071,9 @@ fn run_generics(): i32 | error {
     var alloc = fixed.allocator()
     var xs = collections.List(i32).init(alloc)
     var buf: [4]i32
-    var ys = collections.List(i32).on_buf(buf[0..4])
+    var ys = collections.FixedList(i32).on_buf(buf[0..4])
     var entries: [16]collections.Entry(str, i32)
-    var m = collections.Map(str, i32).str_on_buf(entries[0..16])
+    var m = collections.FixedMap(str, i32).str_on_buf(entries[0..16])
     const Ints = collections.List(i32)
     const IntBox = Box(i32)
     const bx = IntBox { value: 42 }
@@ -2148,13 +2148,13 @@ fn run_generics(): i32 | error {
     // Concrete generic constructions and calls.
     expectHint("List init binding", "var xs = collections.List(i32).init",
       1, ": collections.List(i32)", "xs");
-    expectHint("List on_buf binding", "var ys = collections.List(i32).on_buf",
-      1, ": collections.List(i32)", "ys");
-    expectHint("List on_buf buf parameter", "var ys = collections.List(i32).on_buf",
+    expectHint("FixedList on_buf binding", "var ys = collections.FixedList(i32).on_buf",
+      1, ": collections.FixedList(i32)", "ys");
+    expectHint("FixedList on_buf buf parameter", "var ys = collections.FixedList(i32).on_buf",
       2, "buf:", "on_buf(");
-    expectHint("Map str_on_buf binding", "var m = collections.Map",
-      1, ": collections.Map(str, i32)", "m");
-    expectHint("Map entries parameter", "var m = collections.Map",
+    expectHint("FixedMap str_on_buf binding", "var m = collections.FixedMap",
+      1, ": collections.FixedMap(str, i32)", "m");
+    expectHint("FixedMap entries parameter", "var m = collections.FixedMap",
       2, "entries:", "str_on_buf(");
     expectHint("local generic struct binding", "const bx = IntBox",
       1, ": Box(i32)", "bx");
@@ -2216,7 +2216,7 @@ fn run_generics(): i32 | error {
         && genericsLines[h.position.line]
           .slice(0, h.position.character).endsWith(after)).length;
     check("template body List(T) hint in both templates",
-      labelsAt("items", ": collections.List(T)") === 2,
+      labelsAt("items", ": collections.FixedList(T)") === 2,
       JSON.stringify(genericsHints.filter((h) => h.label.includes("List(T)"))));
     check("template body ?T hint",
       labelsAt("first", ": ?T") === 1,
@@ -2251,7 +2251,7 @@ fn run_generics(): i32 | error {
       return result?.contents?.value ?? "";
     }
     check("hover generic on_buf binding",
-      (await genericsHover("var ys", 5)).includes("var ys: collections.List(i32)"));
+      (await genericsHover("var ys", 5)).includes("var ys: collections.FixedList(i32)"));
     check("hover generic method push",
       (await genericsHover("xs.push", 4))
         .includes("fn List(T: type).push(self: *List(T), value: T)"));
@@ -2310,7 +2310,7 @@ struct Point { pub x: i32, pub y: i32 }
 fn Point.make(x: i32, y: i32): Point { return Point { x: x, y: y } }
 test "struct methods" {
     var buf: [4]i32
-    var xs = collections.List(i32).on_buf(buf[0..4])
+    var xs = collections.FixedList(i32).on_buf(buf[0..4])
     var p = Point.make(1, 2)
     _ = xs.len() + p.x
 }
@@ -2345,10 +2345,10 @@ test "broken" {
       check(`test body hint ${name}`, found.length === 1,
         `line ${line} got ${JSON.stringify(testHints.filter((h) => h.position.line === line))}`);
     };
-    expectTestHint("List on_buf binding", "var xs = collections.List(i32).on_buf",
-      1, ": collections.List(i32)", "xs");
-    expectTestHint("List on_buf buf parameter",
-      "var xs = collections.List(i32).on_buf", 2, "buf:", "on_buf(");
+    expectTestHint("FixedList on_buf binding", "var xs = collections.FixedList(i32).on_buf",
+      1, ": collections.FixedList(i32)", "xs");
+    expectTestHint("FixedList on_buf buf parameter",
+      "var xs = collections.FixedList(i32).on_buf", 2, "buf:", "on_buf(");
     expectTestHint("normal struct binding", "var p = Point.make(1, 2)",
       1, ": Point", "p");
     expectTestHint("normal struct x parameter", "var p = Point.make(1, 2)",
@@ -3138,7 +3138,7 @@ fn probe(): void | error {
     const d = time.Duration.from_seconds(2)
     const duration_members = d.
     var buf: [4]i32 = [0, 0, 0, 0]
-    var xs = collections.List(i32).on_buf(buf[0..4])
+    var xs = collections.FixedList(i32).on_buf(buf[0..4])
     const list_members = xs.
     const w = Widget.make()
     const widget_members = w.
@@ -3296,7 +3296,7 @@ fn main(): i32 {
       JSON.stringify(enumValueItems));
     // Member completion must match what the compiler accepts: plain
     // backdrop-first functions (fs.read/write/seek, self second) and
-    // associated definitions (Duration.from_seconds, List.on_buf) are
+    // associated definitions (Duration.from_seconds, FixedList.on_buf) are
     // not value members; self-first and same-module receiver calls are.
     const phantomLabels = async (needle) =>
       labels(await completionAt("comp_phantom.va", needle, needle.length)).sort();

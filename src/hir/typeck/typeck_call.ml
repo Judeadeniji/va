@@ -235,7 +235,7 @@ and assoc_of_path ctx env span path (id : Ast.ident) args ~check_expr =
         | Some _ as found -> found
         | None ->
             (* Owner defined in an imported module:
-                     [string.String.on_buf(...)] or through a type
+                     [collections.FixedString.on_buf(...)] or through a type
                      alias. The backing symbol lives in the defining
                      module's members. *)
             let candidates =

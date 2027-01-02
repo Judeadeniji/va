@@ -201,7 +201,7 @@ tag, because the inner optional can itself be null:
   >     var arr: [2]?*i32 = [p, q]
   >     if arr[0] != p || arr[1] != null { return 10 }
   >     var buf: [2]?*i32 = [null, null]
-  >     var xs: collections.List(OptPtr) = collections.List(OptPtr).on_buf(buf[0..2])
+  >     var xs: collections.FixedList(OptPtr) = collections.FixedList(OptPtr).on_buf(buf[0..2])
   >     _ = xs.push(&x)
   >     _ = xs.push(null)
   >     if xs.get(0).? != &x { return 11 }

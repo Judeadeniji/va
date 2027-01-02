@@ -124,20 +124,32 @@ let report ctx span sink =
 let container_bases =
   [
     "List$init";
-    "List$on_buf";
     "List$push";
     "List$append";
     "List$set";
     "List$pop";
     "List$get";
     "List$view";
+    "FixedList$on_buf";
+    "FixedList$push";
+    "FixedList$append";
+    "FixedList$set";
+    "FixedList$pop";
+    "FixedList$get";
+    "FixedList$view";
+    "FixedList$to_owned";
+    "FixedString$to_owned";
     "Map$init";
-    "Map$on_buf";
-    "Map$str_on_buf";
-    "Map$int_on_buf";
     "Map$put";
     "Map$get";
     "Map$entries";
+    "FixedMap$on_buf";
+    "FixedMap$str_on_buf";
+    "FixedMap$int_on_buf";
+    "FixedMap$put";
+    "FixedMap$get";
+    "FixedMap$entries";
+    "FixedMap$to_owned";
     "alloc_slice";
     "alloc_slice_init";
     "alloc_slice_uninit";

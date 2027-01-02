@@ -27,7 +27,7 @@ compiler-backed fmt print family keeps working alongside them.
   >     fmt.println("list len {} cap {} last {}", [xs.len(), xs.cap(), xs.get(19).?])?
   >     unsafe { xs.deinit() }
   >     var entries: [16]collections.Entry(str, i32)
-  >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(entries[0..16])
+  >     var m: collections.FixedMap(str, i32) = collections.FixedMap(str, i32).str_on_buf(entries[0..16])
   >     m.put("answer", 42)?
   >     fmt.println("map {} contains {}", [m.get("answer").?, m.contains("answer")])?
   >     var out_buf: [64]u8
@@ -145,7 +145,7 @@ spellings and field reads are rejected, naming the method form.
   > const collections = @import("collections")
   > fn main(): i32 {
   >     var buf: [2]i32
-  >     var xs = collections.list_on_buf(i32, buf[0..2])
+  >     var xs = collections.fixed_list_on_buf(i32, buf[0..2])
   >     return 0
   > }
   > EOF
@@ -156,7 +156,7 @@ spellings and field reads are rejected, naming the method form.
   > const collections = @import("collections")
   > fn main(): i32 {
   >     var buf: [2]i32
-  >     var xs: collections.List(i32) = collections.List(i32).on_buf(buf[0..2])
+  >     var xs: collections.FixedList(i32) = collections.FixedList(i32).on_buf(buf[0..2])
   >     return i32(xs.len)
   > }
   > EOF
@@ -164,9 +164,10 @@ spellings and field reads are rejected, naming the method form.
   len()
   exit=1
 
-String cannot be made invalid through its public API: the byte
-view is read-only, and building one over a caller buffer requires
-unsafe because the caller keeps a mutable alias to that buffer.
+String and FixedString cannot be made invalid through their
+public API: the byte view is read-only, and building a fixed
+string over a caller buffer requires unsafe because the caller
+keeps a mutable alias to that buffer.
 
   $ cat > string_as_bytes_write.va <<'EOF'
   > const mem = @import("mem")
@@ -189,7 +190,7 @@ unsafe because the caller keeps a mutable alias to that buffer.
   > const collections = @import("collections")
   > fn main(): i32 {
   >     var buf: [8]u8
-  >     var s = collections.String.on_buf(buf[0..8])
+  >     var s = collections.FixedString.on_buf(buf[0..8])
   >     _ = s
   >     return 0
   > }
@@ -202,7 +203,7 @@ unsafe because the caller keeps a mutable alias to that buffer.
   > const collections = @import("collections")
   > fn main(): void | error {
   >     var buf: [8]u8
-  >     var s = unsafe { collections.String.on_buf(buf[0..8]) }
+  >     var s = unsafe { collections.FixedString.on_buf(buf[0..8]) }
   >     s.push_str("va")?
   >     fmt.println("{} {} {}", [s.as_str(), s.as_bytes().len, s.as_bytes()[0]])?
   >     return
@@ -228,7 +229,7 @@ List view() stays mutable.
   > const collections = @import("collections")
   > fn main(): void | error {
   >     var buf: [16]collections.Entry(str, i32)
-  >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(buf[0..16])
+  >     var m: collections.FixedMap(str, i32) = collections.FixedMap(str, i32).str_on_buf(buf[0..16])
   >     m.put("a", 1)?
   >     var view = m.entries()
   >     view[0] = { key: "b", value: 2, used: true, deleted: false }
@@ -242,7 +243,7 @@ List view() stays mutable.
   > const collections = @import("collections")
   > fn main(): void | error {
   >     var buf: [16]collections.Entry(str, i32)
-  >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(buf[0..16])
+  >     var m: collections.FixedMap(str, i32) = collections.FixedMap(str, i32).str_on_buf(buf[0..16])
   >     m.put("a", 1)?
   >     var view = m.entries()
   >     view[0].used = false
@@ -312,10 +313,12 @@ List view() stays mutable.
   after deinit entries 0
   list view write 42
   $ cat > map_safe_deinit.va <<'EOF'
+  > const mem = @import("mem")
   > const collections = @import("collections")
   > fn main(): void | error {
-  >     var buf: [16]collections.Entry(str, i32)
-  >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(buf[0..16])
+  >     var state = mem.heap.gpa()
+  >     defer unsafe { _ = state.deinit() }
+  >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_init(state.allocator())
   >     m.put("a", 1)?
   >     const view = m.entries()
   >     _ = view

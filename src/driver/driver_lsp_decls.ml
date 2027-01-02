@@ -76,8 +76,8 @@ let rec chain_of_expr (e : A.expr) =
   | _ -> None
 
 (* The callee chain of a call, seeing through a type-function
-   instantiation in receiver position: [collections.List(i32).on_buf]
-   is the chain [collections; List; on_buf], with the type arguments
+   instantiation in receiver position: [collections.FixedList(i32).on_buf]
+   is the chain [collections; FixedList; on_buf], with the type arguments
    dropped. Without this, a binding initialized from a generic
    constructor has no type hint for member resolution, so definition
    and hover on its methods ([xs.push]) resolve to nothing. Only

@@ -127,7 +127,7 @@ ${decls}
 fn main(): void {
     var buf: [4]i32 = [0, 0, 0, 0]
     var xs = .on_buf(buf[0..4])
-    var ys: collections.List(i32) = .on_buf(buf[0..4])
+    var ys: collections.FixedList(i32) = .on_buf(buf[0..4])
     var p: Point = .make(1, 2)
     var c = .Green
     var d: Color = .Purple
@@ -180,9 +180,9 @@ fn main(): void {
     var q = Point.make(1, 1)
     q = .make(2, 2)
     var buf: [4]i32 = [0, 0, 0, 0]
-    var xs: collections.List(i32) = .on_buf(buf[0..4])
+    var xs: collections.FixedList(i32) = .on_buf(buf[0..4])
     xs = .on_buf(buf[0..2])
-    var ys = collections.List(i32).on_buf(buf[0..4])
+    var ys = collections.FixedList(i32).on_buf(buf[0..4])
     ys = .on_buf(buf[0..1])
     _ = c
     _ = d

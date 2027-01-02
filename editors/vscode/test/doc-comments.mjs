@@ -102,7 +102,7 @@ fn main(): i32 {
     var n = helper.Meter { value: 1 }
     var s = helper.Shape.Circle(radius: 1.5)
     var buf: [4]i32 = [1, 2, 3, 4]
-    var xs = collections.List(i32).on_buf(buf[0..4])
+    var xs = collections.FixedList(i32).on_buf(buf[0..4])
     return p.x + b.value + m.value
 }
 `;
@@ -220,8 +220,8 @@ check("generic struct hover shows doc",
   (await hover("main.va", "helper.Box(i32) =", 8)).endsWith("Generic box docs."));
 check("generic field access hover shows doc",
   (await hover("main.va", "b.value", 3)).endsWith("Boxed value."));
-check("collections.List hover shows doc",
-  (await hover("main.va", "collections.List(i32)", 13)).includes("A growable list"));
+check("collections.FixedList hover shows doc",
+  (await hover("main.va", "collections.FixedList(i32)", 13)).includes("A fixed-storage list"));
 
 // Completion resolve carries the same documentation.
 const compText = main + "\nfn probe(): i32 {\n    const a = helper.\n    return 0\n}\n";

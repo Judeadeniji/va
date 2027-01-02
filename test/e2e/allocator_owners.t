@@ -332,18 +332,17 @@ views do not cross:
   1
 
 Caller-alias constructors: the buffer stays the caller's, writing
-through the alias writes into the container, and `String.on_buf`
+through the alias writes into the container, and `FixedString.on_buf`
 requires unsafe because the alias could break UTF-8:
 
   $ cat > alias.va <<'EOF'
   > const collections = @import("collections")
   > fn main(): i32 {
   >     var buf: [4]i32
-  >     var xs: collections.List(i32) = collections.List(i32).on_buf(buf[0..4])
+  >     var xs: collections.FixedList(i32) = collections.FixedList(i32).on_buf(buf[0..4])
   >     if @is_error(xs.push(40)) { return 1 }
   >     buf[0] = 42
   >     if xs.get(0).? != 42 { return 2 }
-  >     unsafe { xs.deinit() }
   >     buf[0] = 7
   >     return 42
   > }
@@ -354,7 +353,7 @@ requires unsafe because the alias could break UTF-8:
   > const collections = @import("collections")
   > fn main(): i32 {
   >     var buf: [8]u8
-  >     var s = collections.String.on_buf(buf[0..8])
+  >     var s = collections.FixedString.on_buf(buf[0..8])
   >     _ = s
   >     return 42
   > }

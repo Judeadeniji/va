@@ -261,7 +261,19 @@ and check_sync_type_arg st (t : template) targs span =
                    `owned.backdrop()` where it is used"
               else if last = "str" && kind <> `Deep then
                 Some "a `str` view may point into mutable storage"
-              else if List.mem last [ "List"; "Map"; "String"; "Bytes" ] then
+              else if
+                List.mem last
+                  [
+                    "List";
+                    "FixedList";
+                    "Map";
+                    "FixedMap";
+                    "String";
+                    "FixedString";
+                    "Bytes";
+                    "FixedBytes";
+                  ]
+              then
                 Some
                   "a container is rejected here until allocation \
                    handles                    make containers transferable"
@@ -301,7 +313,7 @@ and check_sync_type_arg st (t : template) targs span =
           | Ast.Ty_applied (path, args) ->
               let names = List.map (fun i -> i.Ast.name) path in
               let last = match List.rev names with x :: _ -> x | [] -> "" in
-              if List.mem last [ "List"; "Map" ] then
+              if List.mem last [ "List"; "FixedList"; "Map"; "FixedMap" ] then
                 Some
                   "a container is rejected here until allocation \
                    handles                    make containers transferable"

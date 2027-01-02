@@ -310,13 +310,13 @@ fn main(): i32 { return middle.inner.answer() + middle.inner.Point { x: 1 }.x }
     name: "transitive stdlib type through a sibling",
     files: {
       "helper.va": `const collections = @import("collections")
-pub fn make(buf: []i32): collections.List(i32) { return collections.List(i32).on_buf(buf) }
+pub fn make(buf: []i32): collections.FixedList(i32) { return collections.FixedList(i32).on_buf(buf) }
 `,
       "main.va": `const collections = @import("collections")
 const helper = @import("./helper")
 fn main(): i32 {
     var buf: [4]i32
-    var xs: collections.List(i32) = helper.make(buf[0..4])
+    var xs: collections.FixedList(i32) = helper.make(buf[0..4])
     return i32(xs.len()) + xs.get(0).?
 }
 `,
@@ -391,7 +391,7 @@ fn main(): i32 {
       "main.va": `const collections = @import("collections")
 fn main(): i32 {
     var buf: [4]i32
-    var xs = collections.List(i32).on_buf(buf[0..4])
+    var xs = collections.FixedList(i32).on_buf(buf[0..4])
     return i32(xs.typo)
 }
 `,

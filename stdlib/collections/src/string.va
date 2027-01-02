@@ -4,20 +4,13 @@ const mem = @import("mem")
 const list = @import("./list")
 
 
-/// A growable UTF-8 string. Text appended with `push_str` is
-/// already valid UTF-8 because it starts as `str`.
+/// A growable UTF-8 string that owns its storage, built with
+/// `String.init(alloc)`. For a string over a caller-provided
+/// buffer that cannot grow, use `FixedString`. Text appended
+/// with `push_str` is already valid UTF-8 because it starts as
+/// `str`.
 pub struct String {
     bytes: list.List(u8)
-}
-
-/// A string writing into caller-provided `buf`. Requires
-/// `unsafe`: the caller keeps a mutable alias to the storage, so
-/// the caller asserts the buffer is not written through that alias
-/// while the string or any `str` view of it is live, and that the
-/// buffer outlives them. Writing through the alias could put
-/// invalid UTF-8 behind a live `str`.
-pub fn String.on_buf(buf: []u8): String {
-    return String { bytes: list.List(u8).on_buf(buf) }
 }
 
 pub fn String.init(alloc: mem.Allocator): String {
@@ -63,3 +56,68 @@ pub fn String.deinit(self: *String): void {
 
 }
 
+/// A fixed-storage UTF-8 string over a caller-provided buffer.
+/// It cannot grow past the buffer: a `push_str` that would
+/// overflow returns `mem.AllocError.OutOfMemory` and changes
+/// nothing. It owns no storage, so there is no `deinit` and
+/// nothing to finish; copies alias the same buffer. Convert to
+/// an owning `String` with `to_owned(alloc)`.
+pub struct FixedString {
+    bytes: list.FixedList(u8)
+}
+
+/// A fixed string writing into caller-provided `buf`. Requires
+/// `unsafe`: the caller keeps a mutable alias to the storage, so
+/// the caller asserts the buffer is not written through that alias
+/// while the string or any `str` view of it is live, and that the
+/// buffer outlives them. Writing through the alias could put
+/// invalid UTF-8 behind a live `str`.
+pub fn FixedString.on_buf(buf: []u8): FixedString {
+    return FixedString { bytes: list.FixedList(u8).on_buf(buf) }
+}
+
+pub fn FixedString.retained_bytes(self: FixedString): usize {
+    return self.bytes.retained_bytes()
+}
+
+pub fn FixedString.len(self: FixedString): usize {
+    return self.bytes.len()
+}
+
+/// Byte capacity: the buffer length. It never changes.
+pub fn FixedString.cap(self: FixedString): usize {
+    return self.bytes.cap()
+}
+
+pub fn FixedString.is_empty(self: FixedString): bool {
+    return self.bytes.len() == 0
+}
+
+/// The live bytes as a read-only slice, under the same rule as
+/// `String.as_bytes`.
+pub fn FixedString.as_bytes(self: FixedString): []const u8 {
+    return mem.bytes_from_str(self.as_str())
+}
+
+pub fn FixedString.as_str(self: FixedString): str {
+    return unsafe { mem.str_from_bytes_unchecked(self.bytes.view()) }
+}
+
+#[inline(always)]
+pub fn FixedString.push_str(self: *FixedString, s: str): void | mem.AllocError {
+    self.bytes.append(mem.bytes_from_str(s))?
+
+}
+
+/// Copy the live bytes into an owning `String` that grows
+/// through `alloc`. The fixed string is unchanged. On
+/// allocation failure the partial owning string is deinited
+/// and the error returns, so nothing leaks.
+pub fn FixedString.to_owned(self: FixedString, alloc: mem.Allocator): String | mem.AllocError {
+    var owned = String.init(alloc)
+    if @is_error(owned.push_str(self.as_str())) {
+        unsafe { owned.deinit() }
+        return mem.AllocError.OutOfMemory
+    }
+    return owned
+}

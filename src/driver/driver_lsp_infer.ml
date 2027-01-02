@@ -61,7 +61,7 @@ let substitute subst text =
 let value_members ~roots ~documents ~uri target text type_decl =
   members_of_type ~roots ~documents ~uri target text type_decl
   (* A value offers fields, variants, and instance methods only.
-     Associated definitions ([Duration.from_seconds], [List.on_buf])
+     Associated definitions ([Duration.from_seconds], [FixedList.on_buf])
      are reached through the type, never through a value, and plain
      functions are not members at all however their parameters are
      named. *)

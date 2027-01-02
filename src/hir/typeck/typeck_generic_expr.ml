@@ -38,7 +38,7 @@ let rec subst_ty subst (ty : Ast.ty) : Ast.ty =
   | _ -> ty
 
 (* Target-typed member shorthand: [.on_buf(buf)] where the expected
-   type is [List(i32)] means [List(i32).on_buf(buf)]. Desugaring to
+   type is [FixedList(i32)] means [FixedList(i32).on_buf(buf)]. Desugaring to
    the explicit form here, before instantiation, means generic
    methods instantiate and lower exactly as the explicit spelling.
    Optional and error-union expectations unwrap to the payload type;
@@ -856,9 +856,9 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
   (* Associated constructors: [sync.Mutex(i64).init(alloc, 0)],
      [sync.Once.init(alloc)], [sync.Frozen(T).freeze(alloc, v)],
      [collections.List(i32).init(alloc)],
-     [collections.String.on_buf(buf)], [time.Duration.from_seconds(2)].
+     [collections.FixedString.on_buf(buf)], [time.Duration.from_seconds(2)].
      The defining functions are prefixed by type ([mutex_init],
-     [once_init], [frozen_freeze], [list_init], [string_on_buf],
+     [once_init], [frozen_freeze], [list_init], [fixed_string_on_buf],
      [duration_from_seconds]) in the type's module and are
      unmarked, so the prefixed spelling is not a public
      free function. *)

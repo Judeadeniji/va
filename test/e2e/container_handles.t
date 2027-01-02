@@ -201,8 +201,7 @@ identity mismatch and no generic-body cascade:
   > const backdrop = @import("backdrop")
   > pub fn main(): i32 {
   >     var buf: [4]backdrop.CancelSource
-  >     var xs: collections.List(backdrop.CancelSource) = collections.List(backdrop.CancelSource).on_buf(buf[0..4])
-  >     unsafe { xs.deinit() }
+  >     var xs: collections.FixedList(backdrop.CancelSource) = collections.FixedList(backdrop.CancelSource).on_buf(buf[0..4])
   >     return 0
   > }
   > EOF

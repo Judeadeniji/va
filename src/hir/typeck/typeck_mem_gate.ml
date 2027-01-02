@@ -611,17 +611,17 @@ let check_io_call ctx env callee span =
            name)
   | _ -> ()
 
-(* [String.on_buf] writes into a caller-provided buffer the caller
+(* [FixedString.on_buf] writes into a caller-provided buffer the caller
    keeps a mutable alias to. Writing through that alias could put
    invalid UTF-8 behind a live [str] view, so construction is an
    unsafe assertion: no writes through the alias while the string
    or a view of it is live, and the buffer outlives them. A
-   user-defined [String] type in the current module is not gated. *)
-let check_string_on_buf ctx env callee span =
+   user-defined [FixedString] type in the current module is not gated. *)
+let check_fixed_string_on_buf ctx env callee span =
   if ctx.unsafe_depth > 0 then ()
   else
     let head_is_collections head = head_is_module ctx env "collections" head in
-    let is_string_on_buf =
+    let is_fixed_string_on_buf =
       match callee.Ast.edesc with
       | Ast.Expr_field
           ( {
@@ -630,28 +630,33 @@ let check_string_on_buf ctx env callee span =
               _;
             },
             member ) ->
-          member.name = "on_buf" && ty.name = "String"
+          member.name = "on_buf" && ty.name = "FixedString"
           && head_is_collections head.name
       | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ head ]; _ }, member) ->
-          member.name = "on_buf" && head.name = "String"
-          && not (List.exists (fun (n, _, _) -> n = "String") ctx.decls.structs)
+          member.name = "on_buf" && head.name = "FixedString"
+          && not
+               (List.exists
+                  (fun (n, _, _) -> n = "FixedString")
+                  ctx.decls.structs)
       | Ast.Expr_name [ head; ty; member ] ->
-          member.name = "on_buf" && ty.name = "String"
+          member.name = "on_buf" && ty.name = "FixedString"
           && head_is_collections head.name
       | Ast.Expr_name [ head; member ] ->
           (* Associated constructors are rewritten to the prefixed
              defining name under an internal module segment before
              this gate runs. *)
-          (member.name = "string_on_buf" || member.name = "String$on_buf")
+          (member.name = "fixed_string_on_buf"
+          || member.name = "FixedString$on_buf")
           && head_is_collections head.name
       | _ -> false
     in
-    if is_string_on_buf then
+    if is_fixed_string_on_buf then
       error ctx "E0400" span
-        "`String.on_buf` requires an unsafe block: you keep a mutable alias to \
-         the buffer, so you are asserting it is not written through that alias \
-         while the string or a `str` view of it is live, and that the buffer \
-         outlives them. Use `String.init(alloc)` for storage the string owns"
+        "`FixedString.on_buf` requires an unsafe block: you keep a mutable \
+         alias to the buffer, so you are asserting it is not written through \
+         that alias while the string or a `str` view of it is live, and that \
+         the buffer outlives them. Use `String.init(alloc)` for storage the \
+         string owns"
 
 (* Invalidation methods, by owner type. Reset and deinit release
    or reuse storage that aliases may still point into; the
@@ -754,7 +759,7 @@ let check_container_deinit ctx callee span =
 
 let check_call ctx env callee args span =
   check_io_call ctx env callee span;
-  check_string_on_buf ctx env callee span;
+  check_fixed_string_on_buf ctx env callee span;
   check_container_deinit ctx callee span;
   match mem_member ctx env callee with
   | None -> ()

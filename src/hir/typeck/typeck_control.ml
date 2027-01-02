@@ -431,9 +431,7 @@ let check_switch_value checker ctx env ~expected scrut arms span ~check_expr
       | None -> (
           match builtin_variants path with
           | Some variants ->
-              let missing =
-                List.filter (fun v -> not (covered v)) variants
-              in
+              let missing = List.filter (fun v -> not (covered v)) variants in
               if missing <> [] && not !has_catchall then
                 error ctx "E0316" span
                   ("non-exhaustive switch over "
@@ -442,10 +440,8 @@ let check_switch_value checker ctx env ~expected scrut arms span ~check_expr
                   ^ ". Add a case for each missing variant, or an else arm")
           | None -> ()))
   | Hir.Ty_bool ->
-      if
-        (not !has_catchall)
-        && not (covered "true" && covered "false")
-      then error ctx "E0316" span "non-exhaustive switch over bool"
+      if (not !has_catchall) && not (covered "true" && covered "false") then
+        error ctx "E0316" span "non-exhaustive switch over bool"
   | Hir.Ty_union members
     when List.for_all (function Hir.Ty_literal _ -> true | _ -> false) members
     ->
@@ -926,9 +922,13 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
                 List.mem base
                   [
                     "List";
+                    "FixedList";
                     "Map";
+                    "FixedMap";
                     "String";
+                    "FixedString";
                     "Bytes";
+                    "FixedBytes";
                     "Allocator";
                     "Reader";
                     "Writer";

@@ -449,9 +449,9 @@ type formation = {
 
 let formation_of_template (t : template) : formation option =
   match (template_pkg t, t.tname) with
-  | Some "collections", ("List" as name) ->
+  | Some "collections", (("List" | "FixedList") as name) ->
       Some { pkg = "collections"; name; file_child_only = false; arity = 1 }
-  | Some "collections", (("Map" | "Entry") as name) ->
+  | Some "collections", (("Map" | "FixedMap" | "Entry") as name) ->
       Some { pkg = "collections"; name; file_child_only = false; arity = 2 }
   | ( Some "sync",
       (("Mutex" | "RwLock" | "OnceValue" | "Frozen" | "View") as name) ) ->
@@ -507,13 +507,15 @@ let message st (t : template) formation args role arg handle =
   in
   let body =
     match (formation.pkg, formation.name) with
-    | "collections", "List" ->
+    | "collections", ("List" | "FixedList") ->
         contains ^ "a list cannot preserve the obligation to finish each `"
         ^ handle.display
         ^ "` exactly once, so a handle could be forgotten inside the list or \
            copied out of it and finished twice. " ^ named
-    | "collections", ("Map" | "Entry") ->
-        let noun = if formation.name = "Map" then "a map" else "a map entry" in
+    | "collections", ("Map" | "FixedMap" | "Entry") ->
+        let noun =
+          if formation.name = "Entry" then "a map entry" else "a map"
+        in
         contains ^ noun ^ " cannot preserve the obligation to finish each `"
         ^ handle.display ^ "` " ^ role
         ^ " exactly once, so a handle could be forgotten in the map, replaced \
@@ -561,7 +563,7 @@ let env_is_stdlib st =
 let report st (t : template) formation args span ~backstop =
   let roles =
     match formation.name with
-    | "Map" | "Entry" -> [ "key"; "value" ]
+    | "Map" | "FixedMap" | "Entry" -> [ "key"; "value" ]
     | "Mutex" | "RwLock" | "OnceValue" | "Frozen" | "View" -> [ "payload" ]
     | _ -> [ "element" ]
   in
@@ -595,7 +597,7 @@ let report st (t : template) formation args span ~backstop =
                  user or reported at an earlier call, is the same
                  rejection. A formation inside a standard library
                  signature, such as [Entry(K, V)] inside
-                 [Map(K, V).on_buf] or [Sender(T)] inside
+                 [FixedMap(K, V).on_buf] or [Sender(T)] inside
                  [Channel(T).init_page], is likewise the rejection
                  the operation or the written formation already
                  reported for these type arguments. *)
@@ -699,8 +701,8 @@ let check_operation st (t : template) args span =
       | Some formation ->
           let args =
             match (formation.name, _method, args) with
-            | "Map", "str_on_buf", [ v ] -> [ ty_name "str" span; v ]
-            | "Map", "int_on_buf", [ v ] -> [ ty_name "i64" span; v ]
+            | "FixedMap", "str_on_buf", [ v ] -> [ ty_name "str" span; v ]
+            | "FixedMap", "int_on_buf", [ v ] -> [ ty_name "i64" span; v ]
             | _ ->
                 let rec take n = function
                   | [] -> []

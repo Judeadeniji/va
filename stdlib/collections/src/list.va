@@ -2,12 +2,13 @@
 
 const mem = @import("mem")
 
-/// A growable list of `T`. Storage is never hidden: build one with
-/// `List(T).on_buf(buf)` over a caller-provided buffer, or
-/// `List(T).init(alloc)` to grow through an explicit allocator.
+/// A growable list of `T` that owns its storage. Storage is
+/// never hidden: build one with `List(T).init(alloc)` to grow
+/// through an explicit allocator. For a list over a
+/// caller-provided buffer that cannot grow, use `FixedList(T)`.
 /// Fields are private; use `len()`, `cap()`, `view()`, and the
 /// other receiver methods. Call `deinit()` inside `unsafe` to
-/// return allocator-backed storage.
+/// return the storage.
 pub fn List(T: type): type {
     return struct {
         items: []T,
@@ -32,18 +33,6 @@ fn empty_retired_list(T: type): []RetiredList(T) {
     return unsafe { mem.slice_from_ptr(RetiredList(T), @ptr_cast(0), 0) }
 }
 
-/// `List(T).on_buf(buf)`: a list writing into `buf`. It cannot
-/// grow past `buf.len`. Caller-alias contract: you keep a mutable
-/// alias of `buf`, and the buffer must outlive the list and every
-/// view taken from it. Writing through your alias while elements
-/// are live writes into the list's elements, and reading it reads
-/// them; the compiler cannot check this aliasing, so treat the
-/// buffer as the list's storage until the list is deinited or
-/// dead, after which the buffer may be reused.
-pub fn List(T: type).on_buf(buf: []T): List(T) {
-    return { items: buf, len: 0, cap: buf.len, alloc: null, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
-}
-
 /// `List(T).init(alloc)`: an empty list that grows through
 /// `alloc`.
 pub fn List(T: type).init(alloc: mem.Allocator): List(T) {
@@ -66,8 +55,7 @@ pub fn List(T: type).cap(self: List(T)): usize {
 }
 
 /// Bytes held by the current storage plus every quarantined
-/// buffer and the quarantine records. Buffer-backed lists report
-/// their buffer size.
+/// buffer and the quarantine records.
 pub fn List(T: type).retained_bytes(self: List(T)): usize {
     var total = self.cap * @size_of(T)
     var i: usize = 0
@@ -179,8 +167,8 @@ pub fn List(T: type).view(self: List(T)): []T {
     return self.items[0..self.len]
 }
 
-/// Return allocator-backed storage. A buffer-backed list does
-/// nothing here; the caller still owns the buffer.
+/// Return the storage to the allocator. Every view taken
+/// beforehand, and every copy of the list, dies here.
 pub fn List(T: type).deinit(self: *List(T)): void {
     if self.alloc != null {
         const alloc = self.alloc.?
@@ -207,28 +195,179 @@ pub fn List(T: type).deinit(self: *List(T)): void {
 
 }
 
-/// A growable byte buffer: `Bytes.init(alloc)` or
-/// `Bytes.on_buf(buf)`, with the `List(u8)` receiver methods.
-pub const Bytes = List(u8)
-
-/// `Bytes.on_buf(buf)`: a byte list over `buf`, under the same
-/// caller-alias contract as `List(T).on_buf`.
-pub fn Bytes.on_buf(buf: []u8): List(u8) {
-    return List(u8).on_buf(buf)
+/// A fixed-storage list of `T` over a caller-provided buffer.
+/// It cannot grow past the buffer: a `push` or `append` that
+/// would overflow returns `mem.AllocError.OutOfMemory` and
+/// changes nothing. It owns no storage, so there is no
+/// `deinit` and nothing to finish; copies alias the same
+/// buffer, exactly as slice copies do. Convert to an owning
+/// `List(T)` with `to_owned(alloc)`.
+pub fn FixedList(T: type): type {
+    return struct {
+        items: []T,
+        len: usize
+    }
 }
+
+/// `FixedList(T).on_buf(buf)`: a fixed list writing into `buf`.
+/// Caller-alias contract: you keep a mutable alias of `buf`, and
+/// the buffer must outlive the list and every view taken from
+/// it. Writing through your alias while elements are live
+/// writes into the list's elements, and reading it reads them;
+/// the compiler cannot check this aliasing, so treat the buffer
+/// as the list's storage until the list and its views are dead,
+/// after which the buffer may be reused.
+pub fn FixedList(T: type).on_buf(buf: []T): FixedList(T) {
+    return { items: buf, len: 0 }
+}
+
+pub fn FixedList(T: type).is_empty(self: FixedList(T)): bool {
+    return self.len == 0
+}
+
+/// Number of live elements.
+pub fn FixedList(T: type).len(self: FixedList(T)): usize {
+    return self.len
+}
+
+/// Element capacity: the buffer length. It never changes.
+pub fn FixedList(T: type).cap(self: FixedList(T)): usize {
+    return self.items.len
+}
+
+/// Bytes held by the buffer.
+pub fn FixedList(T: type).retained_bytes(self: FixedList(T)): usize {
+    return self.items.len * @size_of(T)
+}
+
+/// Append `value` if the buffer has room. When the buffer is
+/// full this returns `mem.AllocError.OutOfMemory` and changes
+/// nothing: a fixed list never reallocates and never truncates.
+pub fn FixedList(T: type).push(self: *FixedList(T), value: T): void | mem.AllocError {
+    if self.len >= self.items.len { return mem.AllocError.OutOfMemory }
+    self.items[self.len] = value
+    self.len = self.len + 1
+
+}
+
+/// Append every element of `values` if the buffer has room for
+/// all of them. Otherwise returns `mem.AllocError.OutOfMemory`
+/// and changes nothing.
+pub fn FixedList(T: type).append(self: *FixedList(T), values: []const T): void | mem.AllocError {
+    if values.len > self.items.len - self.len { return mem.AllocError.OutOfMemory }
+    mem.copy(T, self.items[self.len..self.len + values.len], values)
+    self.len = self.len + values.len
+
+}
+
+/// Remove and return the last element, or null when empty.
+pub fn FixedList(T: type).pop(self: *FixedList(T)): ?T {
+    if self.len == 0 { return null }
+    self.len = self.len - 1
+    return self.items[self.len]
+}
+
+/// The element at `index`, or null when out of bounds.
+pub fn FixedList(T: type).get(self: FixedList(T), index: usize): ?T {
+    if index >= self.len { return null }
+    return self.items[index]
+}
+
+/// Replace the element at `index`. Returns false when out of bounds.
+pub fn FixedList(T: type).set(self: *FixedList(T), index: usize, value: T): bool {
+    if index >= self.len { return false }
+    self.items[index] = value
+    return true
+}
+
+/// Drop all elements, keeping the buffer.
+pub fn FixedList(T: type).clear(self: *FixedList(T)): void {
+    self.len = 0
+
+}
+
+/// The live elements as a slice.
+pub fn FixedList(T: type).view(self: FixedList(T)): []T {
+    return self.items[0..self.len]
+}
+
+/// Copy the live elements into an owning `List(T)` that grows
+/// through `alloc`. The fixed list is unchanged. On allocation
+/// failure the partial owning list is deinited and the error
+/// returns, so nothing leaks.
+pub fn FixedList(T: type).to_owned(self: FixedList(T), alloc: mem.Allocator): List(T) | mem.AllocError {
+    var owned = List(T).init(alloc)
+    if @is_error(owned.append(self.view())) {
+        unsafe { owned.deinit() }
+        return mem.AllocError.OutOfMemory
+    }
+    return owned
+}
+
+/// A growable byte buffer that owns its storage:
+/// `Bytes.init(alloc)`, with the `List(u8)` receiver methods.
+/// For bytes over a caller-provided buffer, use `FixedBytes`.
+pub const Bytes = List(u8)
 
 pub fn Bytes.init(alloc: mem.Allocator): List(u8) {
     return List(u8).init(alloc)
 }
 
-test "list push append spare capacity and growth" {
+/// A fixed-storage byte buffer over a caller-provided buffer:
+/// `FixedBytes.on_buf(buf)`, with the `FixedList(u8)` receiver
+/// methods and no storage obligation.
+pub const FixedBytes = FixedList(u8)
+
+/// `FixedBytes.on_buf(buf)`: fixed bytes over `buf`, under the
+/// same caller-alias contract as `FixedList(T).on_buf`.
+pub fn FixedBytes.on_buf(buf: []u8): FixedList(u8) {
+    return FixedList(u8).on_buf(buf)
+}
+
+test "fixed list push append capacity" {
     var buf: [4]i32
-    var xs: List(i32) = List(i32).on_buf(buf[0..4])
+    var xs: FixedList(i32) = FixedList(i32).on_buf(buf[0..4])
     assert(!@is_error(xs.append([1, 2])), "append fits spare capacity")
     assert(!@is_error(xs.push(3)), "push fits spare capacity")
     assert(!@is_error(xs.append([4])), "append fills buffer exactly")
-    assert(xs.len() == 4 && xs.cap() == 4, "buffer list full")
+    assert(xs.len() == 4 && xs.cap() == 4, "fixed list full")
     assert(@is_error(xs.push(5)), "push past buffer errors")
     assert(@is_error(xs.append([5])), "append past buffer errors")
     assert(xs.len() == 4 && xs.get(3).? == 4, "failed growth changes nothing")
+}
+
+test "fixed list copy and to_owned" {
+    var storage: [4096]u8
+    var fixed = mem.heap.fixed(storage[0..4096])
+    defer unsafe { fixed.deinit() }
+    const alloc = fixed.allocator()
+    var buf: [3]i32
+    var xs: FixedList(i32) = FixedList(i32).on_buf(buf[0..3])
+    assert(!@is_error(xs.append([1, 2, 3])), "fixed append fills")
+    assert(@is_error(xs.push(4)), "fixed push past capacity errors")
+    assert(xs.len() == 3 && xs.get(2).? == 3, "failed push changes nothing")
+    var copy = xs
+    assert(copy.set(0, 9), "copy set")
+    assert(xs.get(0).? == 9, "copy aliases the same buffer")
+    assert(copy.pop().? == 3, "copy pop")
+    assert(xs.len() == 3, "copy length is its own")
+    const owned_result = xs.to_owned(alloc)
+    assert(!@is_error(owned_result), "to_owned succeeds")
+    if !@is_error(owned_result) {
+        var owned: List(i32) = owned_result
+        assert(!@is_error(owned.push(4)), "owned grows past fixed capacity")
+        assert(owned.len() == 4 && owned.get(3).? == 4, "owned contents")
+        unsafe { owned.deinit() }
+    }
+    assert(xs.len() == 3 && xs.cap() == 3, "fixed unchanged by conversion")
+    var bbuf: [2]u8
+    var fb = FixedBytes.on_buf(bbuf[0..2])
+    assert(!@is_error(fb.push(u8(65))), "fixed bytes push")
+    const ob_result = fb.to_owned(alloc)
+    assert(!@is_error(ob_result), "fixed bytes to_owned succeeds")
+    if !@is_error(ob_result) {
+        var ob: List(u8) = ob_result
+        assert(ob.len() == 1 && ob.get(0).? == 65, "fixed bytes to_owned")
+        unsafe { ob.deinit() }
+    }
 }

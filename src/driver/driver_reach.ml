@@ -407,7 +407,7 @@ let plan ~roots ~own ~demand ~extra (file : Ast.file) =
     type_reexport item || is_root_item item
     || List.exists (fun name -> List.mem name demanded_names) (decl_names item)
     ||
-    (* Legacy prefixed spelling ([list_on_buf], [duration_seconds]):
+    (* Legacy prefixed spelling ([fixed_list_on_buf], [duration_seconds]):
        seed the owner re-export so the defining module loads and the
        diagnostic can name the method form. *)
     List.exists

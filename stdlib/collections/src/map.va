@@ -6,17 +6,20 @@ const string = @import("./string")
 const mem = @import("mem")
 
 /// One map slot. Plain data: the caller supplies zeroed entries
-/// for `on_buf`, and `entries()` exposes them read-only for
+/// for `FixedMap.on_buf`, and `entries()` exposes them read-only for
 /// iteration, so the fields stay public for reading. Writing a
 /// slot is the map's job, through `put` and `remove`.
 pub fn Entry(K: type, V: type): type {
     return struct { pub key: K, pub value: V, pub used: bool, pub deleted: bool }
 }
 
-/// An open-addressing hash map. Hash and equality are explicit:
-/// there is no default hash for an arbitrary key type. Use
-/// `Map(str, V).str_on_buf(entries)` or
-/// `Map(i64, V).int_on_buf(entries)` for common keys.
+/// An open-addressing hash map that owns its storage, built
+/// with `Map(K, V).init(alloc, hash, eq)`. For a map over a
+/// caller-provided entry buffer that cannot grow, use
+/// `FixedMap(K, V)`. Hash and equality are explicit: there is
+/// no default hash for an arbitrary key type. Use
+/// `Map(str, V).str_init(alloc)` or
+/// `Map(i64, V).int_init(alloc)` for common keys.
 pub fn Map(K: type, V: type): type {
     return struct {
         entries: []Entry(K, V),
@@ -54,20 +57,6 @@ fn RetiredMap(K: type, V: type): type {
 
 fn empty_retired_map(K: type, V: type): []RetiredMap(K, V) {
     return unsafe { mem.slice_from_ptr(RetiredMap(K, V), @ptr_cast(0), 0) }
-}
-
-/// `Map(K, V).on_buf(entries, hash, eq)`: a map writing into a
-/// caller-provided, zeroed entry buffer. The
-/// buffer length should be a power of two for even probing.
-/// Caller-alias contract: you keep a mutable alias of `entries`,
-/// and the buffer must outlive the map and every view taken from
-/// it. Writing through your alias while entries are live writes
-/// into the map's slots and can corrupt its probing invariants;
-/// the compiler cannot check this aliasing, so treat the buffer
-/// as the map's storage until the map is deinited or dead, after
-/// which the buffer may be reused (re-zero it first).
-pub fn Map(K: type, V: type).on_buf(entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
-    return { entries: entries, len: 0, cap: entries.len, alloc: null, hash: hash, eq: eq, kind: 0, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
 }
 
 /// `Map(K, V).init(alloc, hash, eq)`: an empty map that grows
@@ -231,9 +220,7 @@ pub fn Map(K: type, V: type).is_empty(self: Map(K, V)): bool {
 /// stays valid memory with stale contents. `deinit` is the
 /// unsafe invalidation point: it frees the current and
 /// quarantined storage, and using any view taken beforehand
-/// afterwards violates the assertion at the `deinit` site. For a
-/// buffer-backed map the view aliases the caller's buffer, which
-/// the caller must keep alive and must not write behind the map.
+/// afterwards violates the assertion at the `deinit` site.
 pub fn Map(K: type, V: type).entries(self: Map(K, V)): []const Entry(K, V) {
     return self.entries[0..self.cap]
 }
@@ -291,11 +278,10 @@ pub fn Map(K: type, V: type).remove(self: *Map(K, V), key: K): bool {
     return true
 }
 
-/// Return allocator-backed storage, current and quarantined.
-/// Requires `unsafe` at the call site: every `entries()` view
-/// taken beforehand, and every copy of the map, dies here and
-/// must not be used afterwards. A buffer-backed map frees
-/// nothing; the caller still owns the buffer.
+/// Return the storage to the allocator, current and
+/// quarantined. Requires `unsafe` at the call site: every
+/// `entries()` view taken beforehand, and every copy of the
+/// map, dies here and must not be used afterwards.
 pub fn Map(K: type, V: type).deinit(self: *Map(K, V)): void {
     if self.alloc != null {
         const alloc = self.alloc.?
@@ -348,29 +334,11 @@ fn eq_i64(a: i64, b: i64): bool {
     return a == b
 }
 
-/// `Map(str, V).str_on_buf(entries)`: a `str` keyed map over a
-/// caller-provided entry buffer, under the same caller-alias
-/// contract as `Map(K, V).on_buf`.
-pub fn Map(str, V: type).str_on_buf(entries: []Entry(str, V)): Map(str, V) {
-    var m = Map(str, V).on_buf(entries, hash_str, eq_str)
-    m.kind = 1
-    return m
-}
-
 /// `Map(str, V).str_init(alloc)`: a growing `str` keyed map with
 /// the built-in hash and equality, called directly while probing.
 pub fn Map(str, V: type).str_init(alloc: mem.Allocator): Map(str, V) {
     var m = Map(str, V).init(alloc, hash_str, eq_str)
     m.kind = 1
-    return m
-}
-
-/// `Map(i64, V).int_on_buf(entries)`: an `i64` keyed map over a
-/// caller-provided entry buffer, under the same caller-alias
-/// contract as `Map(K, V).on_buf`.
-pub fn Map(i64, V: type).int_on_buf(entries: []Entry(i64, V)): Map(i64, V) {
-    var m = Map(i64, V).on_buf(entries, hash_i64, eq_i64)
-    m.kind = 2
     return m
 }
 
@@ -382,11 +350,164 @@ pub fn Map(i64, V: type).int_init(alloc: mem.Allocator): Map(i64, V) {
     return m
 }
 
-const String = string.String
 
-test "list on buffer and allocator" {
+/// A fixed-storage open-addressing hash map over a
+/// caller-provided entry buffer. It cannot grow past the
+/// buffer: inserting a new key that would pass about seventy
+/// percent load returns `mem.AllocError.OutOfMemory` and
+/// changes nothing, while replacing an existing key always
+/// succeeds. It owns no storage, so there is no `deinit` and
+/// nothing to finish; copies alias the same buffer. Convert to
+/// an owning `Map(K, V)` with `to_owned(alloc)`.
+pub fn FixedMap(K: type, V: type): type {
+    return struct {
+        entries: []Entry(K, V),
+        len: usize,
+        hash: fn(k: K): u64,
+        eq: fn(a: K, b: K): bool,
+        kind: u8
+    }
+}
+
+/// `FixedMap(K, V).on_buf(entries, hash, eq)`: a fixed map
+/// writing into a caller-provided, zeroed entry buffer. The
+/// buffer length should be a power of two for even probing.
+/// Caller-alias contract: you keep a mutable alias of `entries`,
+/// and the buffer must outlive the map and every view taken from
+/// it. Writing through your alias while entries are live writes
+/// into the map's slots and can corrupt its probing invariants;
+/// the compiler cannot check this aliasing, so treat the buffer
+/// as the map's storage until the map and its views are dead,
+/// after which the buffer may be reused (re-zero it first).
+pub fn FixedMap(K: type, V: type).on_buf(entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): FixedMap(K, V) {
+    return { entries: entries, len: 0, hash: hash, eq: eq, kind: 0 }
+}
+
+/// Number of live entries.
+pub fn FixedMap(K: type, V: type).len(self: FixedMap(K, V)): usize {
+    return self.len
+}
+
+/// Entry capacity: the buffer length. It never changes.
+pub fn FixedMap(K: type, V: type).cap(self: FixedMap(K, V)): usize {
+    return self.entries.len
+}
+
+pub fn FixedMap(K: type, V: type).is_empty(self: FixedMap(K, V)): bool {
+    return self.len == 0
+}
+
+/// Bytes held by the entry buffer.
+pub fn FixedMap(K: type, V: type).retained_bytes(self: FixedMap(K, V)): usize {
+    return self.entries.len * @size_of(Entry(K, V))
+}
+
+/// The entry storage as a read-only view, for iteration, under
+/// the same rules as `Map.entries`: length is the capacity,
+/// live entries have `used` true and `deleted` false, and the
+/// view aliases the caller's buffer, which must stay alive and
+/// must not be written behind the map.
+pub fn FixedMap(K: type, V: type).entries(self: FixedMap(K, V)): []const Entry(K, V) {
+    return self.entries[0..self.entries.len]
+}
+
+/// Insert or replace the value for `key`. Replacing always
+/// succeeds. A new key that would pass about seventy percent
+/// load returns `mem.AllocError.OutOfMemory` and changes
+/// nothing: a fixed map never reallocates.
+#[inline(always)]
+pub fn FixedMap(K: type, V: type).put(self: *FixedMap(K, V), key: K, value: V): void | mem.AllocError {
+    if self.entries.len == 0 { return mem.AllocError.OutOfMemory }
+    const existing = map_slot(K, V, self.entries, self.entries.len, self.hash, self.eq, self.kind, key)
+    if existing < self.entries.len && self.entries[existing].used && !self.entries[existing].deleted {
+        self.entries[existing].value = value
+        return
+    }
+    if (self.len + 1) * 10 > self.entries.len * 7 { return mem.AllocError.OutOfMemory }
+    const slot = map_slot(K, V, self.entries, self.entries.len, self.hash, self.eq, self.kind, key)
+    if slot >= self.entries.len { return mem.AllocError.OutOfMemory }
+    if !self.entries[slot].used || self.entries[slot].deleted {
+        self.len = self.len + 1
+    }
+    self.entries[slot] = { key: key, value: value, used: true, deleted: false }
+
+}
+
+/// The value for `key`, or null when absent.
+#[inline(always)]
+pub fn FixedMap(K: type, V: type).get(self: FixedMap(K, V), key: K): ?V {
+    if self.entries.len == 0 { return null }
+    const slot = map_slot(K, V, self.entries, self.entries.len, self.hash, self.eq, self.kind, key)
+    if slot >= self.entries.len { return null }
+    const entry = self.entries[slot]
+    if !entry.used || entry.deleted { return null }
+    return entry.value
+}
+
+#[inline(always)]
+pub fn FixedMap(K: type, V: type).contains(self: FixedMap(K, V), key: K): bool {
+    if self.entries.len == 0 { return false }
+    const slot = map_slot(K, V, self.entries, self.entries.len, self.hash, self.eq, self.kind, key)
+    if slot >= self.entries.len { return false }
+    const entry = self.entries[slot]
+    return entry.used && !entry.deleted
+}
+
+/// Remove `key`. Returns true when it was present.
+pub fn FixedMap(K: type, V: type).remove(self: *FixedMap(K, V), key: K): bool {
+    if self.entries.len == 0 { return false }
+    const slot = map_slot(K, V, self.entries, self.entries.len, self.hash, self.eq, self.kind, key)
+    if slot >= self.entries.len { return false }
+    if !self.entries[slot].used || self.entries[slot].deleted { return false }
+    self.entries[slot].deleted = true
+    self.len = self.len - 1
+    return true
+}
+
+/// Copy the live entries into an owning `Map(K, V)` that grows
+/// through `alloc`, keeping the hash and equality pair and the
+/// built-in kind tag. The fixed map is unchanged. On
+/// allocation failure the partial owning map is deinited and
+/// the error returns, so nothing leaks.
+pub fn FixedMap(K: type, V: type).to_owned(self: FixedMap(K, V), alloc: mem.Allocator): Map(K, V) | mem.AllocError {
+    var owned = Map(K, V).init(alloc, self.hash, self.eq)
+    owned.kind = self.kind
+    var i: usize = 0
+    while i < self.entries.len {
+        const entry = self.entries[i]
+        if entry.used && !entry.deleted && @is_error(owned.put(entry.key, entry.value)) {
+            unsafe { owned.deinit() }
+            return mem.AllocError.OutOfMemory
+        }
+        i = i + 1
+    }
+    return owned
+}
+
+/// `FixedMap(str, V).str_on_buf(entries)`: a `str` keyed fixed
+/// map over a caller-provided entry buffer, under the same
+/// caller-alias contract as `FixedMap(K, V).on_buf`.
+pub fn FixedMap(str, V: type).str_on_buf(entries: []Entry(str, V)): FixedMap(str, V) {
+    var m = FixedMap(str, V).on_buf(entries, hash_str, eq_str)
+    m.kind = 1
+    return m
+}
+
+/// `FixedMap(i64, V).int_on_buf(entries)`: an `i64` keyed fixed
+/// map over a caller-provided entry buffer, under the same
+/// caller-alias contract as `FixedMap(K, V).on_buf`.
+pub fn FixedMap(i64, V: type).int_on_buf(entries: []Entry(i64, V)): FixedMap(i64, V) {
+    var m = FixedMap(i64, V).on_buf(entries, hash_i64, eq_i64)
+    m.kind = 2
+    return m
+}
+
+const String = string.String
+const FixedString = string.FixedString
+
+test "fixed list on buffer" {
     var buf: [4]i32
-    var xs: list.List(i32) = list.List(i32).on_buf(buf[0..4])
+    var xs: list.FixedList(i32) = list.FixedList(i32).on_buf(buf[0..4])
     assert(!@is_error(xs.push(40)), "push 40")
     assert(!@is_error(xs.push(2)), "push 2")
     assert(xs.len() == 2, "list len")
@@ -395,9 +516,9 @@ test "list on buffer and allocator" {
     assert(xs.view().len == 1, "list view")
 }
 
-test "map on buffer" {
+test "fixed map on buffer" {
     var entries: [16]Entry(str, i32)
-    var m: Map(str, i32) = Map(str, i32).str_on_buf(entries[0..16])
+    var m: FixedMap(str, i32) = FixedMap(str, i32).str_on_buf(entries[0..16])
     assert(!@is_error(m.put("answer", 42)), "map put")
     assert(m.get("answer").? == 42, "map get")
     assert(m.contains("answer"), "map contains")
@@ -408,7 +529,7 @@ test "map on buffer" {
 
 test "map entries iteration" {
     var entries: [16]Entry(str, i32)
-    var m: Map(str, i32) = Map(str, i32).str_on_buf(entries[0..16])
+    var m: FixedMap(str, i32) = FixedMap(str, i32).str_on_buf(entries[0..16])
     assert(!@is_error(m.put("a", 1)), "entries put a")
     assert(!@is_error(m.put("b", 2)), "entries put b")
     assert(!@is_error(m.put("c", 3)), "entries put c")
@@ -438,7 +559,7 @@ test "map entries iteration" {
 
 test "string builder" {
     var buf: [32]u8
-    var s = unsafe { String.on_buf(buf[0..32]) }
+    var s = unsafe { FixedString.on_buf(buf[0..32]) }
     assert(!@is_error(s.push_str("hello ")), "push_str hello")
     assert(!@is_error(s.push_str("world")), "push_str world")
     assert(s.as_str() == "hello world", "string contents")
@@ -448,7 +569,7 @@ test "string builder" {
 
 test "map growth and string append" {
     var entries: [8]Entry(i64, i64)
-    var m: Map(i64, i64) = Map(i64, i64).int_on_buf(entries[0..8])
+    var m: FixedMap(i64, i64) = FixedMap(i64, i64).int_on_buf(entries[0..8])
     var i: i64 = 0
     while i < 5 {
         assert(!@is_error(m.put(i, i * 3)), "map put growth")
@@ -459,7 +580,7 @@ test "map growth and string append" {
     assert(m.get(4).? == 99, "map replaced value")
     assert(m.len() == 5, "map len after replace")
     var buf: [64]u8
-    var s = unsafe { String.on_buf(buf[0..64]) }
+    var s = unsafe { FixedString.on_buf(buf[0..64]) }
     var n: usize = 0
     while n < 6 {
         assert(!@is_error(s.push_str("hello va ")), "push_str repeat")
@@ -472,7 +593,7 @@ test "map growth and string append" {
 
 test "map built-in hash kinds probe and replace" {
     var entries: [16]Entry(i64, i64)
-    var m: Map(i64, i64) = Map(i64, i64).int_on_buf(entries[0..16])
+    var m: FixedMap(i64, i64) = FixedMap(i64, i64).int_on_buf(entries[0..16])
     var i: i64 = 0
     while i < 11 {
         assert(!@is_error(m.put(i * 16, i)), "int map put colliding keys")
@@ -484,10 +605,63 @@ test "map built-in hash kinds probe and replace" {
     assert(!@is_error(m.put(0, 99)), "int map reinsert deleted slot")
     assert(m.get(0).? == 99 && m.len() == 11, "int map reinserted")
     var sentries: [16]Entry(str, i32)
-    var sm: Map(str, i32) = Map(str, i32).str_on_buf(sentries[0..16])
+    var sm: FixedMap(str, i32) = FixedMap(str, i32).str_on_buf(sentries[0..16])
     assert(!@is_error(sm.put("alpha", 1)), "str map put alpha")
     assert(!@is_error(sm.put("beta", 2)), "str map put beta")
     assert(!@is_error(sm.put("alpha", 3)), "str map replace alpha")
     assert(sm.get("alpha").? == 3 && sm.len() == 2, "str map replaced")
     assert(sm.get("gamma") == null, "str map missing")
+}
+
+test "fixed map capacity copy and to_owned" {
+    var storage: [8192]u8
+    var fixed = mem.heap.fixed(storage[0..8192])
+    defer unsafe { fixed.deinit() }
+    const alloc = fixed.allocator()
+    var entries: [8]Entry(i64, i64)
+    var m: FixedMap(i64, i64) = FixedMap(i64, i64).int_on_buf(entries[0..8])
+    var i: i64 = 0
+    while i < 5 {
+        assert(!@is_error(m.put(i, i * 2)), "fixed map put within load")
+        i = i + 1
+    }
+    assert(@is_error(m.put(99, 1)), "fixed map new key past load errors")
+    assert(m.len() == 5 && m.get(99) == null, "failed put changes nothing")
+    assert(!@is_error(m.put(1, 42)), "fixed map replace at load succeeds")
+    assert(m.get(1).? == 42, "fixed map replaced value")
+    var copy = m
+    assert(copy.remove(1), "copy remove")
+    assert(!m.contains(1) && m.len() == 5, "copy aliases buffer, length is its own")
+    const owned_result = m.to_owned(alloc)
+    assert(!@is_error(owned_result), "to_owned succeeds")
+    if !@is_error(owned_result) {
+        var owned: Map(i64, i64) = owned_result
+        assert(owned.len() == 4 && owned.get(2).? == 4, "owned map contents")
+        assert(!@is_error(owned.put(99, 1)), "owned map grows past fixed load")
+        unsafe { owned.deinit() }
+    }
+    assert(m.len() == 5 && m.get(99) == null, "fixed unchanged by conversion")
+}
+
+test "fixed string capacity copy and to_owned" {
+    var storage: [4096]u8
+    var fixed = mem.heap.fixed(storage[0..4096])
+    defer unsafe { fixed.deinit() }
+    const alloc = fixed.allocator()
+    var buf: [8]u8
+    var s = unsafe { FixedString.on_buf(buf[0..8]) }
+    assert(!@is_error(s.push_str("hello")), "fixed string push")
+    assert(@is_error(s.push_str("world!")), "fixed string past capacity errors")
+    assert(s.as_str() == "hello" && s.len() == 5 && s.cap() == 8, "failed push_str changes nothing")
+    var copy = s
+    assert(!@is_error(copy.push_str(" va")), "copy push_str fills buffer")
+    assert(s.as_str() == "hello" && copy.as_str() == "hello va", "copy aliases buffer, length is its own")
+    const owned_result = copy.to_owned(alloc)
+    assert(!@is_error(owned_result), "to_owned succeeds")
+    if !@is_error(owned_result) {
+        var owned = owned_result
+        assert(!@is_error(owned.push_str(" and more")), "owned string grows")
+        assert(owned.as_str() == "hello va and more", "owned string contents")
+        unsafe { owned.deinit() }
+    }
 }

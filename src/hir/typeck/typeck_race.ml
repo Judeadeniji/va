@@ -650,7 +650,19 @@ let rec payload_classify ctx kind ~seen ty : string option =
   | Hir.Ty_named path -> (
       let path = canonical ctx path in
       let base = named_base path in
-      if List.mem base [ "List"; "Map"; "String"; "Bytes" ] then
+      if
+        List.mem base
+          [
+            "List";
+            "FixedList";
+            "Map";
+            "FixedMap";
+            "String";
+            "FixedString";
+            "Bytes";
+            "FixedBytes";
+          ]
+      then
         bad
           "it contains a container, which is rejected here until allocation \
            handles make containers transferable; send elements, use \

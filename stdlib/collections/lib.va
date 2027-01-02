@@ -1,30 +1,45 @@
 /// Growable containers with explicit storage.
 ///
-/// `List(T)` and `Map(K, V)` are type functions. Storage is never
-/// hidden: a container either writes into a caller-provided buffer
-/// (`List(T).on_buf(buf)`, `Map(K, V).on_buf(entries, hash, eq)`;
-/// growth returns `AllocError.OutOfMemory` when full) or grows
-/// through an explicit `mem.Allocator` (`List(T).init(alloc)`,
-/// `Map(K, V).init(alloc, hash, eq)`). Fields are private; use
-/// `len()`, `cap()`, `view()`, and the other receiver methods.
-/// `List.view()` is a mutable `[]T`; `Map.entries()` is a
-/// read-only `[]const Entry(K, V)` iteration view, so map slots
-/// cannot be forged through it.
-/// Call `deinit()` inside `unsafe` to return allocator-backed
-/// storage: it invalidates every view taken from the container.
-/// Growth never frees the old buffer: replaced buffers are
-/// quarantined, retained until `deinit()`, so a view taken before
-/// growth stays valid memory with stale contents instead of
-/// dangling. The cost is retained memory, about one extra current
-/// capacity for doubling growth; `retained_bytes()` reports the
-/// current plus quarantined storage.
+/// Storage ownership is in the type. The owning containers
+/// `List(T)`, `Map(K, V)`, `String`, and `Bytes` (an alias for
+/// `List(u8)`) grow through an explicit `mem.Allocator`
+/// (`List(T).init(alloc)`, `Map(K, V).init(alloc, hash, eq)`,
+/// `String.init(alloc)`) and owe `deinit()` inside `unsafe` to
+/// return their storage, however they were allocated. The
+/// fixed-storage containers `FixedList(T)`, `FixedMap(K, V)`,
+/// `FixedString`, and `FixedBytes` (an alias for
+/// `FixedList(u8)`) write into a caller-provided buffer
+/// (`FixedList(T).on_buf(buf)`,
+/// `FixedMap(K, V).on_buf(entries, hash, eq)`,
+/// `FixedString.on_buf(buf)` inside `unsafe`); they cannot grow
+/// past the buffer, growth past it returns
+/// `AllocError.OutOfMemory` and changes nothing, and they own
+/// no storage, so they are copyable and have no `deinit`.
+/// `to_owned(alloc)` copies a fixed container into the owning
+/// one. Fields are private; use `len()`, `cap()`, `view()`, and
+/// the other receiver methods. `List.view()` and
+/// `FixedList.view()` are mutable `[]T` slices; `Map.entries()`
+/// and `FixedMap.entries()` are read-only
+/// `[]const Entry(K, V)` iteration views, so map slots cannot
+/// be forged through them.
+/// Owning growth never frees the old buffer: replaced buffers
+/// are quarantined, retained until `deinit()`, so a view taken
+/// before growth stays valid memory with stale contents instead
+/// of dangling. The cost is retained memory, about one extra
+/// current capacity for doubling growth; `retained_bytes()`
+/// reports the current plus quarantined storage, or the buffer
+/// size for a fixed container.
 
 const list = @import("./src/list")
 const string = @import("./src/string")
 const map = @import("./src/map")
 
 pub const List = list.List
+pub const FixedList = list.FixedList
 pub const Bytes = list.Bytes
+pub const FixedBytes = list.FixedBytes
 pub const String = string.String
+pub const FixedString = string.FixedString
 pub const Entry = map.Entry
 pub const Map = map.Map
+pub const FixedMap = map.FixedMap
