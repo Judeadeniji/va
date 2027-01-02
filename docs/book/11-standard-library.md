@@ -366,7 +366,15 @@ One element type is not supported yet. A must-consume handle, such
 as `fs.File`, `process.Child`, `backdrop.CancelSource`,
 `backdrop.OwnedBackdrop`, `thread.JoinHandle(i64)`, or a `sync`
 handle, cannot be a list element, owning or fixed, and neither can
-a struct, tuple, optional, or other type that contains one. Forming
+a struct, tuple, optional, or other type that contains one. That
+now includes the owning containers themselves, because they are
+must-consume: `collections.List(collections.List(i32))`,
+`collections.List(collections.String)`, and a map value that is an
+owning container are rejected with E0517 for the time being, until
+containers can finish their elements recursively. This is a
+temporary limitation, named here rather than hidden: keep nested
+data in one flat container plus offsets, or in fixed containers
+over buffers you own, until it lifts. Forming
 `collections.List(fs.File)` or `collections.FixedList(fs.File)` is
 rejected with error E0517 wherever
 the type is written, including inside an `unsafe` block, because a
@@ -390,6 +398,7 @@ fn main(): void | error {
     var alloc = fixed.allocator()
 
     var xs: collections.List(i32) = collections.List(i32).init(alloc)
+    defer unsafe { xs.deinit() }
     var i: i32 = 0
     while i < 20 {
         xs.push(i)?
@@ -401,7 +410,6 @@ fn main(): void | error {
     fmt.println("view {} oob {}", [xs.view().len, xs.get(999) == null])?
     xs.clear()
     fmt.println("cleared {} cap {}", [xs.len(), xs.cap()])?
-    unsafe { xs.deinit() }
 
     var buf: [2]i32
     var ys: collections.FixedList(i32) = collections.FixedList(i32).on_buf(buf[0..2])
@@ -410,9 +418,9 @@ fn main(): void | error {
     fmt.println("buf full push error {}", [@is_error(ys.push(3))])?
     fmt.println("buf sum {}", [ys.get(0).? + ys.get(1).?])?
     var owned: collections.List(i32) = ys.to_owned(alloc)?
+    defer unsafe { owned.deinit() }
     owned.push(3)?
     fmt.println("owned len {} sum {}", [owned.len(), owned.get(0).? + owned.get(1).? + owned.get(2).?])?
-    unsafe { owned.deinit() }
     return
 }
 ```
@@ -427,13 +435,37 @@ buf sum 42
 owned len 3 sum 45
 ```
 
-Cleanup is explicit, and only the owning types owe it. An owning
-list holds storage until you call `deinit()` inside `unsafe`. A
-fixed list has no `deinit`: the caller still owns the buffer, and
-once every fixed list and view over it is dead the buffer may be
-reused. There are no destructors, so forgetting an owning
-`deinit()` leaks until the backing allocator is reset or the
-program ends.
+Cleanup is explicit, checked, and only the owning types owe it.
+`List(T)`, `Map(K, V)`, `String`, and `Bytes` (an alias for
+`List(u8)`, so it inherits the obligation) are must-consume types
+(chapter 8) finished by `deinit()`: however the container was
+allocated, exactly one `unsafe { xs.deinit() }` must run on every
+exit path, or the container must be transferred to a new owner by
+returning it or passing it by value. Copying an owning container
+is a move, so the copy is the owner and finishing both bindings
+is a compile error (E0502), and forgetting one is a compile error
+naming `deinit` (E0501), including on a `?` error exit before a
+`deinit()` written at the end of the function. That is why the
+examples register `defer unsafe { xs.deinit() }` right after
+construction. A fixed list has no `deinit` and no obligation: the
+caller still owns the buffer, copies are free, and once every
+fixed list and view over it is dead the buffer may be reused.
+There are no destructors; the check is what stands between an
+owning container and a leak, and it does not make safe code
+unable to double free or use freed memory through a view taken
+before `deinit()`.
+
+Passing an owning container by value transfers it: the caller
+loses it and the callee must finish or return it. Parameters are
+const bindings and `deinit` takes `*List(T)`, so a callee that
+takes ownership binds a mutable local first, `var local = xs`,
+then calls `unsafe { local.deinit() }` (or registers the deferred
+form). A helper that only reads a container should not take it by
+value at all: take `*collections.List(T)` when it needs the
+container methods, or a slice view, `xs.view()` passed as
+`[]const T`, when it only needs the elements. The container's own
+methods (`len()`, `get()`, `view()`, and the rest) borrow, so
+calling them never transfers anything.
 
 Growth is the safe side of that split. A view aliases the
 container storage while the container keeps it, so writes the
@@ -458,9 +490,15 @@ container reports current plus quarantined storage, records
 included, so the cost is visible rather than hidden. `deinit()`
 is the point where current and quarantined storage finally go
 back, which is why it needs the unsafe assertion.
-With a fixed or arena allocator that is often acceptable by design: reset
-the arena and every list built on it is reclaimed at once, which is the
-per-request arena pattern from chapter 8 made concrete.
+An arena-backed container owes the same `deinit()` as a
+general-purpose-allocator one: the obligation is on the type, not
+on the allocator. The per-request arena pattern from chapter 8 is
+therefore deinit-then-reset: finish each container (a deferred
+`deinit()` does this at scope exit), then reset the arena to
+reclaim everything else allocated from it at once. Deiniting an
+arena-backed container returns its storage to the arena, which is
+harmless, and resetting first and deiniting after would free into
+reclaimed memory.
 
 Two specializations cover the common byte and text cases.
 `collections.Bytes` is an alias for `List(u8)`, created with
@@ -501,14 +539,14 @@ fn main(): void | error {
     defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
     var owned = collections.String.init(alloc)
+    defer unsafe { owned.deinit() }
     owned.push_str("owned")?
     fmt.println("owned {}", [owned.as_str()])?
-    unsafe { owned.deinit() }
 
     var bytes = collections.Bytes.init(alloc)
+    defer unsafe { bytes.deinit() }
     bytes.push(u8(65))?
     fmt.println("bytes {} {}", [bytes.len(), bytes.get(0).?])?
-    unsafe { bytes.deinit() }
     return
 }
 ```
@@ -580,8 +618,10 @@ The same limitation as lists applies to keys, values, and entries,
 owning or fixed: a must-consume handle, or a type containing
 one, cannot be a map key or value, so
 `collections.Map(i64, fs.File)`,
-`collections.FixedMap(fs.File, i64)`, and
-`collections.Entry(i64, fs.File)` are rejected with error E0517. A
+`collections.FixedMap(fs.File, i64)`,
+`collections.Entry(i64, fs.File)`, and for now
+`collections.Map(i64, collections.List(i32))` are rejected with
+error E0517. A
 map cannot preserve the obligation to finish each handle exactly
 once, because a handle could be forgotten in the map, replaced
 without being finished, or copied out and finished twice. Keep
@@ -638,13 +678,13 @@ fn main(): void | error {
     const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
     const eq = fn(a: i64, b: i64): bool { return a == b }
     var g: collections.Map(i64, i32) = collections.Map(i64, i32).init(alloc, hash, eq)
+    defer unsafe { g.deinit() }
     var i: i64 = 0
     while i < 100 {
         g.put(i, i32(i * 2))?
         i = i + 1
     }
     fmt.println("grown len {} cap {} get {}", [g.len(), g.cap(), g.get(21).?])?
-    unsafe { g.deinit() }
     return
 }
 ```
@@ -1386,11 +1426,16 @@ and explicit allocators, or cross to the operating system through FFI
 - `collections.List(T)` and `collections.Map(K, V)` are owning
   type functions; `collections.FixedList(T)` and
   `collections.FixedMap(K, V)` are their fixed-storage
-  counterparts over a caller buffer. Owning containers owe
-  `deinit()` inside `unsafe`; fixed containers owe nothing and
-  convert with `to_owned(alloc)`. `String` and `Bytes` cover
-  growable text and bytes, `FixedString` and `FixedBytes` their
-  fixed forms.
+  counterparts over a caller buffer. Owning containers, `String`
+  and `Bytes` included, are must-consume: copying moves, exactly
+  one `deinit()` inside `unsafe` is owed however they were
+  allocated (arena-backed ones deinit before the reset), and a
+  by-value parameter takes ownership, so read-only helpers take
+  `*collections.List(T)` or a slice view such as `xs.view()`.
+  Fixed containers owe nothing, are copyable, and convert with
+  `to_owned(alloc)`. `FixedString` and `FixedBytes` are the fixed
+  text and byte forms. A must-consume element, nested owning
+  containers included, is E0517 for now.
 - `io.Reader` and `io.Writer` are explicit interface values with
   in-memory adapters and hosted standard streams; `fmt` formats into
   buffers, frames, allocators, and any writer under the
@@ -1421,7 +1466,8 @@ instead of sharing mutable state.
 2. Write a function that takes a `mem.Allocator` and returns a
    `collections.List(i32)` of the first `n` squares. Call it with a fixed
    allocator, print the list through `view()`, and `deinit` it. Then call
-   it with an arena and reclaim by resetting the arena instead.
+   it with an arena: `deinit` the list first, then reset the arena, and
+   confirm that forgetting the `deinit` is a compile error either way.
 3. Format a line of text three ways: with `fmt.println`, with
    `fmt.write_str` and `fmt.write_i64` into a fixed writer, and with
    `fmt.format_i64` into a buffer. Confirm all three produce the same

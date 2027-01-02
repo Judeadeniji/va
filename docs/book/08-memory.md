@@ -136,6 +136,7 @@ const collections = @import("collections")
 fn leak(): collections.List([]i32) | error {
     var data = [1, 2, 3]
     var xs = collections.List([]i32).init(mem.heap.page())
+    errdefer unsafe { xs.deinit() }
     xs.push(data[0..3])?
     return xs
 }
@@ -397,15 +398,22 @@ something that manages storage, above all the collections in
 [The standard library](11-standard-library.md): a
 `collections.List(i32)` created with `collections.List(i32).init(alloc)` grows
 through the allocator and returns its storage with
-`unsafe { xs.deinit() }`. The cleanup idiom is explicit: deinit the
-owning container inside `unsafe` when it is done, asserting no view
-taken from it is used afterwards, or reset the arena or fixed
-buffer underneath it, also inside `unsafe`, and reclaim everything
-at once. There are no destructors, so an owning container that is
-never deinited holds its storage until the backing allocator is
-reset. That is a design choice to make per program, not a leak to
-discover later: per-request arenas exist precisely so that nothing
-inside the request needs individual cleanup. Where no growth is
+`unsafe { xs.deinit() }`. The owning containers (`List(T)`,
+`Map(K, V)`, `String`, and `Bytes`) are must-consume types
+finished by `deinit()`, however they were allocated: copying one
+moves it, forgetting one is a compile error on every exit path,
+and finishing one twice is a compile error. The cleanup idiom is
+explicit and checked: register `defer unsafe { xs.deinit() }`
+right after construction, asserting no view taken from it is used
+afterwards, or transfer it to a new owner. An arena does not
+change the obligation. The per-request arena pattern is
+deinit-then-reset: finish the containers built on the arena
+(deferred deinits run at scope exit), then reset the arena inside
+`unsafe` to reclaim everything else at once. Resetting first
+would leave the containers pointing into reclaimed memory, and
+skipping the deinits is exactly the forgotten-value error.
+There are no destructors; the must-consume check is what makes a
+forgotten container a compile error instead of a leak. Where no growth is
 needed, the fixed-storage containers of chapter 11
 (`collections.FixedList(T).on_buf(buf)` and its siblings) write
 into a buffer you already own and owe no cleanup at all.
@@ -629,7 +637,7 @@ Here is the exact guarantee. Compiler-checked operations (bounds, slicing, check
 
 ## Declaring a must-consume type
 
-Some values own a resource that must be released exactly once: a file, a child process, a join handle. VA calls these must-consume handles, and they are checked on every exit path (chapters 11 and 12). A type declares its own finishing methods with an attribute on the struct, the enum, or the type function returning one:
+Some values own a resource that must be released exactly once: a file, a child process, a join handle, an owning container. VA calls these must-consume handles, and they are checked on every exit path (chapters 11 and 12). The owning containers declare it the same way this section teaches: `List(T)`, `Map(K, V)`, and `String` carry `#[must_consume(using = [deinit])]`, and `Bytes`, an alias for `List(u8)`, inherits it. A type declares its own finishing methods with an attribute on the struct, the enum, or the type function returning one:
 
 ```va
 #[must_consume(using = [close, detach])]

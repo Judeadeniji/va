@@ -217,7 +217,7 @@ Output:
 42 va
 ```
 
-Instantiations also nest: `List(List(i32))` is a list whose elements are lists of `i32`. Note that you write the inner instantiation out in full. An alias bound with `const` names a type for literals, but it is not itself usable as a type argument or in a type annotation today. Write `List(List(i32))`, not `List(IntList)`.
+Instantiations also nest: `List(List(i32))` is a list whose elements are lists of `i32`. This chapter's `List` is a plain struct, so nesting it is fine; the owning `collections.List` is must-consume, and nesting it inside another container is rejected for now (chapter 11). Note that you write the inner instantiation out in full. An alias bound with `const` names a type for literals, but it is not itself usable as a type argument or in a type annotation today. Write `List(List(i32))`, not `List(IntList)`.
 
 ## Generic methods
 
@@ -758,7 +758,14 @@ where the other place expects it.
   template body may use its own module's private helpers. The same
   instantiation is the same type however it is reached. The standard
   library collections in chapter 11 and the `sync` containers in
-  chapter 12 are type functions used exactly this way.
+  chapter 12 are type functions used exactly this way. A type
+  function can also declare a must-consume obligation for every
+  instantiation (chapter 8): `collections.List(T)` and
+  `collections.Map(K, V)` do, finished by `deinit()`, so a
+  `List(i32)` value is moved by copying and must be finished or
+  transferred exactly once, whatever `T` is. Your own `List(T)`
+  above declares no such obligation, so it stays plain copyable
+  data.
 
 ## Exercises
 

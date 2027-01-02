@@ -265,11 +265,19 @@ apart from companion files the prose names.
   `collections.FixedList(T).on_buf(buf)` and
   `collections.FixedMap(str, V).str_on_buf(entries)` for
   caller-provided storage. Owning containers (`List`, `Map`,
-  `String`, `Bytes`) grow through an allocator and owe
-  `unsafe { xs.deinit() }`; fixed containers (`FixedList`,
-  `FixedMap`, `FixedString`, `FixedBytes`) cannot grow past
-  their buffer, are copyable, have no `deinit`, and convert
-  with `to_owned(alloc)` (annotate the result);
+  `String`, `Bytes`) grow through an allocator and are
+  must-consume finished by `deinit()`: copying moves, exactly
+  one `unsafe { xs.deinit() }` is owed on every exit path
+  however allocated (register `defer unsafe { xs.deinit() }`
+  after construction; arena-backed containers deinit before
+  the arena reset), a by-value parameter takes ownership (bind
+  `var local = xs` to finish it), and read-only helpers take
+  `*collections.List(T)` or a slice view. Fixed containers
+  (`FixedList`, `FixedMap`, `FixedString`, `FixedBytes`) cannot
+  grow past their buffer, are copyable, have no `deinit`, and
+  convert with `to_owned(alloc)` (annotate the result). A
+  must-consume element, including a nested owning container
+  such as `List(List(i32))`, is E0517 for now;
   `io.fixed_writer`/`io.slice_reader` with `fmt.write_str(bd, &w, s)`/`write_i64`
   and `w.write_all(bd, data)`/`r.read_exact(bd, buf)`/`dst.copy_from(bd, src, scratch)`.
   Stream errors are `io.IoError | backdrop.BackdropError`; `fmt.write(bd, writer, ...)`
@@ -294,9 +302,9 @@ apart from companion files the prose names.
   panics naming `mem.heap.gpa()`. `fixed`/`arena`/`debug`/`failing`
   owners are single-threaded and do not cross threads; share a
   `gpa` through `thread_safe_allocator()` views while one thread
-  keeps the owner. `mem.heap.fixed` and the collections `on_buf`
-  constructors keep a caller alias of the buffer, which must
-  outlive the owner or container and its views. Freestanding builds
+  keeps the owner. `mem.heap.fixed` and the fixed containers'
+  `on_buf` constructors keep a caller alias of the buffer, which
+  must outlive the owner or container and its views. Freestanding builds
   reject `page`/`page_size`/`gpa`. Allocation failure is `mem.AllocError`. Use the typed `mem`
   helpers (`alloc_slice`, `resize_slice`, `remap_slice`, `grow_slice`,
   `create`, `destroy`, `dupe`, `free_slice`), always passing the
