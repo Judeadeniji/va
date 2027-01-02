@@ -14,7 +14,7 @@ v0.1 self-hosted standard library and testing/bench execution.
 | 3 | VA SSA MIR & Static Passes | D-CMP-2 UB-free MIR, D-CTL-9 flow analysis, D-MEM-9 must-consume handles, D-MEM-14 escape check | `va dump --mir` emits canonical SSA; unconsumed `JoinHandle`/`CancelSource` and frame escapes are rejected. |
 | 4 | LLVM 23.1.x Lowering & Runtime | D-CMP-3 (no `poison`/`undef`/`nsw`/`nuw`/`fast-math`), D-ERR-13 / D-RUN-4 task panic unwind | Every generated `.ll` passes `opt -passes=verify`; traps and `defer` LIFO unwinds exit 101 with backtraces. |
 | 5 | Freestanding Stdlib Core | D-STD-2 (collections), D-MEM-7/13, D-STD-10 (`io` vtables, pure-VA `fmt`, pure `time`) | Freestanding test suite passes with zero OS calls and zero `libc`/`libm` symbols. |
-| 6 | Hosted OS, `thread` & `backdrop` | D-CON-1 1:1 OS threads, D-CON-8 `thread.scope`, D-CON-15 backdrop, D-CON-6 race-free safe APIs | Multi-threaded `thread.scope` + backdrop cancellation/deadline tests pass on Linux, macOS, and Windows. |
+| 6 | Hosted OS, `thread` & `backdrop` | D-CON-1 1:1 OS threads, D-CON-8 `thread.scope`, D-CON-15 backdrop, D-CON-6 shared-state rule (data-race freedom not yet enforced) | Multi-threaded `thread.scope` + backdrop cancellation/deadline tests pass on Linux, macOS, and Windows. |
 | 7 | `testing` & `bench` Runner | D-STD-10 (`check_oom`, `expect_panic`, seeded `Rng`, bench alloc counters) | `va test` and `va bench` run the entire v0.1 stdlib and compiler conformance suite. |
 
 ---

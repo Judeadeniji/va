@@ -46,7 +46,7 @@ better tooling and separate compilation guarantees.
 - **Option B:** Use QBE as the intermediate representation for `v0.1` *(Rejected — we use LLVM 23.1.x, not QBE, per `D-CMP-3`)*.  
 - **Option C:** Lower HIR directly to LLVM IR with no custom MIR *(Rejected — entangles `D-CTL-9` flow analysis, `D-MEM-14` escape checking, `defer` unwind edge construction, and `D-CMP-3` UB-free lowering with LLVM IR generation)*.  
 
-**Reconciliations:** Aligns `docs/12-compilation.md` (`D-CMP-2`) with `D-CMP-3` (LLVM 23.1.x backend and forbidden LLVM UB attributes), `D-CTL-8` (`unreachable` lowering), `D-CTL-9` (flow analysis), `D-MEM-14` (frame escape checking), `D-ERR-13` (`defer` unwind edge construction), and `D-SAF-12` (zero UB in safe code).  
+**Reconciliations:** Aligns `docs/12-compilation.md` (`D-CMP-2`) with `D-CMP-3` (LLVM 23.1.x backend and forbidden LLVM UB attributes), `D-CTL-8` (`unreachable` lowering), `D-CTL-9` (flow analysis), `D-MEM-14` (frame escape checking), `D-ERR-13` (`defer` unwind edge construction), and `D-SAF-12` (checked operations panic; manual allocator ownership is a contract and the no-UB promise is not yet met, decision 0081).  
 
 ### D-CMP-3 — Backend
 

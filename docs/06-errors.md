@@ -150,7 +150,7 @@ A catchable panic becomes an exception by another name. Task-bounded unwinding g
 | `assert(cond, "msg")` | Active in all build modes (`debug`, `release-safe`, `release-fast`). Raises an ordinary D-ERR-4 panic when `cond` is false. |
 | `debug_assert(cond, "msg")` | Active in `debug` and `release-safe`; completely compiled out in `release-fast` (neither the check nor `cond` is evaluated). Raises an ordinary D-ERR-4 panic when active and `cond` is false. |
 
-**Why.** Upholds D-SAF-12's zero-UB guarantee in safe code across all optimization levels without forcing developers to remember a third `assert_always` variant for production invariants, while still giving `debug_assert` for expensive development-only checks.
+**Why.** Keeps `assert` as a checked operation that panics across all optimization levels, without forcing developers to remember a third `assert_always` variant for production invariants, while still giving `debug_assert` for expensive development-only checks. This does not by itself make safe code zero-UB: manual allocator ownership is a contract, safe VA code can still double free and use freed memory, and the no-UB promise is not yet met (decision 0081).
 
 **Open sub-questions.** None.
 

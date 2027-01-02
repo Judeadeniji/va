@@ -23,7 +23,7 @@ netpoller are deferred post-v0.1; `v0.1` uses 1:1 OS threads.
 - **Netpoller deferred alongside `net` (D-STD-10):** The integrated OS event reactor (`epoll` on Linux, `kqueue` on macOS/FreeBSD, `IOCP` on Windows) is deferred post-`v0.1` alongside the `net` package and attaches to the explicit `Executor` rather than a hidden global thread.
 - **Structured `thread.scope` and cross-task borrowing (D-CON-8 / D-MEM-14):** `thread.scope` spawns lexically bounded child tasks/threads that join deterministically before scope exit (D-CON-8). Cross-task borrowing of caller lexical/call-frame memory (D-MEM-14) remains forbidden in safe code (D-CON-8); spawned tasks receive owned/value arguments (D-ERR-10) so frame lifetimes never cross thread stacks unsafely.
 - **Task stacks and explicit allocation (D-MEM-7 / D-MEM-10):** `v0.1` OS threads use standard OS-managed thread stacks (with an optional explicit stack-size configuration). Post-`v0.1` M:N task control blocks, task stacks, and work-stealing queues allocate exclusively from the `Executor`'s explicit `mem.Allocator` (never a hidden global allocator), surfacing OOM via `AllocError` (D-MEM-10).
-- **Panic boundaries, data-race freedom, and debug tracking (D-ERR-13 / D-SAF-12 / D-CON-6):** Panics unwind only to the enclosing task/thread boundary with LIFO `defer` execution and surface at `join()` as a `T | E` panic tag (D-ERR-13, D-ERR-4). Safe code cannot construct data races (D-SAF-12, D-CON-6). `mem.heap.debug` (D-MEM-7) detects cross-thread double-frees and frees directed to the wrong allocator.
+- **Panic boundaries, data races, and debug tracking (D-ERR-13 / D-SAF-12 / D-CON-6):** Panics unwind only to the enclosing task/thread boundary with LIFO `defer` execution and surface at `join()` as a `T | E` panic tag (D-ERR-13, D-ERR-4). Data-race freedom in safe code is the D-CON-6 rule, but the promise is not yet met: Send/Sync enforcement is a named gap, checked operations panic, and manual allocator ownership is a contract, so safe VA code can still double free and use freed memory (decision 0081). `mem.heap.debug` (D-MEM-7) detects cross-thread double-frees and frees directed to the wrong allocator.
 - **Blocking FFI (`#[blocking]` attribute deferred post-`v0.1`):** In `v0.1`'s 1:1 OS thread model, blocking `extern` calls naturally block only their own OS thread without stalling sibling threads. Marking blocking foreign functions at declaration time with `#[blocking]` (using VA's `#[]` attribute syntax; `@` is reserved for compiler intrinsics) so the M:N `Executor` hands off the worker thread before entering C FFI is deferred post-`v0.1` with the `Executor`.
 
 **Options considered:**
@@ -36,7 +36,7 @@ netpoller are deferred post-v0.1; `v0.1` uses 1:1 OS threads.
 
 **Costs.** `v0.1` concurrency scales at OS-thread granularity until the post-`v0.1` `Executor` and `net` packages land.
 
-**Reconciliations.** Aligns with D-CON-12 (no hidden pools; explicit allocator/lifecycle for any M:N runtime), D-STD-10 (`v0.1` `thread` scope and deferred `net`), D-CON-8 (structured scope and owned task arguments), D-MEM-7 / D-MEM-10 / D-MEM-14 (explicit allocation and frame isolation), D-ERR-13 (task-bounded panics), D-SAF-12 / D-CON-6 (no safe-code data races), and `#[]` attribute syntax.
+**Reconciliations.** Aligns with D-CON-12 (no hidden pools; explicit allocator/lifecycle for any M:N runtime), D-STD-10 (`v0.1` `thread` scope and deferred `net`), D-CON-8 (structured scope and owned task arguments), D-MEM-7 / D-MEM-10 / D-MEM-14 (explicit allocation and frame isolation), D-ERR-13 (task-bounded panics), D-SAF-12 / D-CON-6 (data-race rule, promise not yet met), and `#[]` attribute syntax.
 
 ### D-CON-2 — Spawning
 
@@ -115,13 +115,13 @@ ownership of a pointer".
 
 ## Safety
 
-### D-CON-6 — Data-race freedom in safe code; UB only inside `unsafe`
+### D-CON-6: Shared mutable state across threads requires `unsafe`; data-race freedom not yet enforced
 
 **Status:** Accepted (user-ratified 2026-12-21) for the rule, Option A. The mechanism section is **Proposed**.
 
 **Depends on:** D-SAF-12 (Accepted (user-ratified 2026-12-21)).
 
-**What it decides:** Safe VA code cannot construct a data race. Unsynchronized concurrent access with at least one write is undefined behavior, but only inside `unsafe`. Any operation, mutable global, or pointer transfer that permits unsynchronized shared mutable state across threads requires `unsafe`. UB is defined at the language level. LLVM's memory model is the current backend's realization (D-CMP-3), not the definition.
+**What it decides:** The rule is that safe VA code must not construct a data race, and any operation, mutable global, or pointer transfer that permits unsynchronized shared mutable state across threads requires `unsafe`. That is a promise, not a present fact: the no-UB and data-race-freedom promise is not yet met, Send/Sync enforcement is a named gap, checked operations panic, and manual allocator ownership is a contract, so safe VA code can still double free and use freed memory (decision 0081). Unsynchronized concurrent access with at least one write is undefined behavior. UB is defined at the language level. LLVM's memory model is the current backend's realization (D-CMP-3), not the definition.
 
 **Ruled (Accepted, user-ratified 2026-12-21):** In safe code, `thread.scope` children may borrow only: (a) `const` bindings whose type contains no pointer, slice or many-pointer, and (b) `str` values that refer to static data (string literals and module-level `const`). Everything else is passed by copy, through a sync primitive (D-CON-3/4/5), or requires `unsafe`. Type-level read-only pointers (`*const T`) are not added in v0.1. Read-only slices (`[]const T`) were added later, in mem stage 1 (2026-12-29, decision 0081), as a view that cannot be written through; the borrowing rule above is unchanged, because a read-only view does not stop a mutable alias elsewhere from writing. a read‑only view does not stop a mutable alias elsewhere from writing, and D-MEM‑5 has no aliasing rules. Record this as an open sub‑question (Proposed).
 
