@@ -39,3 +39,39 @@ fn bad(): i32 {
     spread without rest:
     E0302: spread argument only allowed for a rest parameter
     |}]
+
+let%expect_test "rest parameter must be last" =
+  show "rest not last"
+    {|fn f(...xs: i32, last: i32): i32 { return last + i32(xs.len) }
+fn bad(): i32 { return f(1, 2, 3) }
+|};
+  show "two rest parameters"
+    {|fn f(...xs: i32, ...ys: i32): i32 { return i32(xs.len + ys.len) }
+fn bad(): i32 { return f(1, 2) }
+|};
+  show "closure rest not last"
+    {|fn bad(): i32 {
+    const f = fn(...xs: i32, last: i32): i32 { return last + i32(xs.len) }
+    return f(1, 2, 3)
+}
+|};
+  show "fn type rest not last"
+    {|type F = fn(...xs: i32, last: i32): i32
+fn bad(f: F): i32 { return f(1, 2) }
+|};
+  show "extern variadic not last"
+    {|extern "c" fn printf(fmt: [*:0]u8, ..., last: i32): i32
+fn bad(): i32 { return 0 }
+|};
+  [%expect {|
+    rest not last:
+    E0302: rest parameter `...xs` must be the last parameter, because it collects every trailing argument. Move it after the parameters that follow it, or take a slice parameter instead
+    two rest parameters:
+    E0302: at most one rest parameter is allowed. Combine the trailing values into one `...name: T` parameter
+    closure rest not last:
+    E0302: rest parameter `...xs` must be the last parameter, because it collects every trailing argument. Move it after the parameters that follow it, or take a slice parameter instead
+    fn type rest not last:
+    E0302: rest parameter `...xs` must be the last parameter, because it collects every trailing argument. Move it after the parameters that follow it, or take a slice parameter instead
+    extern variadic not last:
+    E0302: bare `...` must be the last parameter. Move it after every named parameter
+    |}]

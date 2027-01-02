@@ -164,6 +164,51 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
 let error ctx code span message =
   ctx.diags := Diagnostic.error ~code ~span message :: !(ctx.diags)
 
+(* A rest parameter collects every trailing argument, so nothing may
+   follow it: a parameter after it could never be filled distinctly
+   and lowering would hand the callee shifted values. The bare
+   extern variadic is likewise final. *)
+let validate_rest_params ctx (params : Va_syntax.Ast.param list) =
+  let module Ast = Va_syntax.Ast in
+  (* The same signature can be resolved more than once (an alias and
+     each use); report each distinct problem once. *)
+  let error ctx code span message =
+    if
+      not
+        (List.exists
+           (fun (d : Diagnostic.t) ->
+             d.code = code && d.span = span && d.message = message)
+           !(ctx.diags))
+    then error ctx code span message
+  in
+  let rest_count =
+    List.length (List.filter (fun (p : Ast.param) -> p.prest) params)
+  in
+  let rec go seen_rest = function
+    | [] -> ()
+    | (p : Ast.param) :: rest ->
+        (match p.pdesc with
+        | Ast.Param_variadic ->
+            if rest <> [] then
+              error ctx "E0302" p.pspan
+                "bare `...` must be the last parameter. Move it after every \
+                 named parameter"
+        | Ast.Param_name id when p.prest ->
+            if seen_rest then
+              error ctx "E0302" p.pspan
+                "at most one rest parameter is allowed. Combine the trailing \
+                 values into one `...name: T` parameter"
+            else if rest <> [] && rest_count = 1 then
+              error ctx "E0302" p.pspan
+                ("rest parameter `..." ^ id.name
+               ^ "` must be the last parameter, because it collects every \
+                  trailing argument. Move it after the parameters that follow \
+                  it, or take a slice parameter instead")
+        | Ast.Param_name _ | Ast.Param_pattern _ -> ());
+        go (seen_rest || p.prest) rest
+  in
+  go false params
+
 let warn ctx ?fix code span message =
   ctx.diags := Diagnostic.warning ~code ~span ?fix message :: !(ctx.diags)
 

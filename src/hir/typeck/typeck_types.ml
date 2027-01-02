@@ -992,6 +992,7 @@ and resolve_param ctx (p : Ast.param) : Hir.param =
   }
 
 and fn_ty_of_sig ctx (sig_ : Ast.fn_sig) : Hir.fn_ty =
+  validate_rest_params ctx sig_.params;
   let params =
     List.filter_map
       (fun (p : Ast.param) ->

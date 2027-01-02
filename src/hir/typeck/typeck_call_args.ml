@@ -97,7 +97,7 @@ let check_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr ~skip_first
   in
   let rest_elem =
     match rest with
-    | [ (_, Hir.Ty_slice (elem, _), _) ] -> Some elem
+    | (_, Hir.Ty_slice (elem, _), _) :: _ -> Some elem
     | _ -> None
   in
   let total_args = List.length args in

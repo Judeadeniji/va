@@ -58,10 +58,9 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       if variadic && f.fextern = None then
         error ctx "E0302" span
           "bare `...` variadic is only allowed on extern declarations";
-      let rest_count =
-        List.length (List.filter (fun p -> p.Hir.prest) hparams)
-      in
-      if rest_count > 1 then error ctx "E0302" span "at most one rest parameter";
+      (* Methods reject rest parameters outright in the method
+         checker; validating position here too would double-report. *)
+      if f.fowner = None then validate_rest_params ctx f.fsig.params;
       let annotated_ret = Option.map (T.resolve_ty ctx) f.fsig.ret in
       let hparams_ref = ref [] in
       let body_env =

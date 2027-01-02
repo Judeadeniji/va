@@ -40,8 +40,8 @@ type ctx = {
   loops : (string option * Hir.ty option ref) list;
   narrowing : (string * Hir.ty * bool ref * Span.t) list;
   excluded_variants : (string * string * bool ref * Span.t) list;
-      (** Enum/bool variants flow has ruled out for a place, so a later
-          switch need not cover them again. *)
+      (** Enum/bool variants flow has ruled out for a place, so a later switch
+          need not cover them again. *)
   aliases : (string * string * Span.t * Span.t) list ref;
   user_modules : (string * Hir.member list) list;
   module_ids : (string * string) list;
@@ -126,6 +126,7 @@ val lint_error :
     [#[allow]] still apply before the driver fails the build. *)
 
 val error : ctx -> string -> Span.t -> string -> unit
+val validate_rest_params : ctx -> Va_syntax.Ast.param list -> unit
 val check_import_shadow : ctx -> string -> Va_base.Span.t -> unit
 val invalidate_narrowing_name : ctx -> string -> unit
 val invalidate_narrowing : ctx -> Name_res.env -> string -> unit
