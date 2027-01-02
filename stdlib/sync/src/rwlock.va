@@ -16,6 +16,19 @@ fn rwlock_state(T: type, self: RwLock(T)): *u8 {
     return self.token.state
 }
 
+/// Drop one state reference, finishing the payload exactly once
+/// when this was the last reference, before the state storage is
+/// returned.
+fn rwlock_decref(T: type, state: *u8): void {
+    if handle.decref_state_last(state) {
+        const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+        const value = unsafe { *slot }
+        unsafe { @zero_if_must_consume(T, slot) }
+        unsafe { @drop_value(T, value) }
+        handle.free_state(state)
+    }
+}
+
 pub fn RwLock(T: type).init(alloc: mem.ThreadSafeAllocator, value: T): RwLock(T) | mem.AllocError {
     const total = 256 + handle.align_up_usize(@size_of(T), @align_of(T))
     const state = handle.alloc_state(alloc, total, 16)?
@@ -34,8 +47,17 @@ pub fn RwLock(T: type).share(self: RwLock(T)): RwLock(T) {
     return self
 }
 
+/// Finish this handle. The payload is finished exactly once
+/// when the last shared handle is deinited. A must-consume
+/// payload is admitted: `init` transfers it in on success and
+/// hands it back to the caller's binding on failure, `set`
+/// finishes the replaced payload, `replace` transfers the old
+/// payload out, and `write` and `try_write` borrow the
+/// payload place inside the callback. `get`, `read`, and
+/// `try_read` copy the payload out, so they are rejected for
+/// must-consume payloads.
 pub fn RwLock(T: type).deinit(self: RwLock(T)): void {
-    handle.decref_state(rwlock_state(T, self))
+    rwlock_decref(T, rwlock_state(T, self))
 
 }
 
@@ -161,7 +183,7 @@ fn rwlock_release_write(state: *u8): void {
 pub fn RwLock(T: type).read(R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(value: T): R): R | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer rwlock_decref(T, state)
     var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: 0 }
     rwlock_acquire_read(state, bd, &node)?
     defer rwlock_release_read(state, &node)
@@ -172,7 +194,7 @@ pub fn RwLock(T: type).read(R: type, self: RwLock(T), bd: backdrop.Backdrop, f: 
 pub fn RwLock(T: type).get(self: RwLock(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer rwlock_decref(T, state)
     var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: 0 }
     rwlock_acquire_read(state, bd, &node)?
     defer rwlock_release_read(state, &node)
@@ -183,7 +205,7 @@ pub fn RwLock(T: type).get(self: RwLock(T), bd: backdrop.Backdrop): T | backdrop
 pub fn RwLock(T: type).write(R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer rwlock_decref(T, state)
     rwlock_acquire_write(state, bd)?
     defer rwlock_release_write(state)
     const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
@@ -193,18 +215,38 @@ pub fn RwLock(T: type).write(R: type, self: RwLock(T), bd: backdrop.Backdrop, f:
 pub fn RwLock(T: type).set(self: RwLock(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer rwlock_decref(T, state)
+    rwlock_acquire_write(state, bd)?
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    const old = unsafe { *slot }
+    unsafe { *slot = value }
+    rwlock_release_write(state)
+    // Finish the replaced payload outside the lock, so its
+    // finisher may use this lock again.
+    unsafe { @drop_value(T, old) }
+
+}
+
+/// Replace the payload and return the old one. Ownership of the
+/// old payload moves to the caller; on a backdrop failure the
+/// new value is handed back to the caller's binding and the old
+/// payload stays in place.
+pub fn RwLock(T: type).replace(self: RwLock(T), bd: backdrop.Backdrop, value: T): T | backdrop.BackdropError {
+    const state = rwlock_state(T, self)
+    handle.share_state(state)
+    defer rwlock_decref(T, state)
     rwlock_acquire_write(state, bd)?
     defer rwlock_release_write(state)
     var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    const old = unsafe { *slot }
     unsafe { *slot = value }
-
+    return old
 }
 
 pub fn RwLock(T: type).try_read(R: type, self: RwLock(T), f: fn(value: T): R): R | handle.WouldBlock {
     const state = rwlock_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer rwlock_decref(T, state)
     const tid = handle.current_tid()
     handle.internal_lock(state)
     rwlock_check_reentry(state, tid)
@@ -226,7 +268,7 @@ pub fn RwLock(T: type).try_read(R: type, self: RwLock(T), f: fn(value: T): R): R
 pub fn RwLock(T: type).try_write(R: type, self: RwLock(T), f: fn(place: *T): R): R | handle.WouldBlock {
     const state = rwlock_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer rwlock_decref(T, state)
     const tid = handle.current_tid()
     handle.internal_lock(state)
     rwlock_check_reentry(state, tid)

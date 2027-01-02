@@ -78,14 +78,27 @@ pub fn share_state(state: *u8): void {
 
 }
 
-pub fn decref_state(state: *u8): void {
+/// Drop one reference. Returns true when this was the last
+/// reference and the caller now owns finishing any payload and
+/// then calling `free_state`; the state storage is not freed
+/// here, so a typed payload can be finished first.
+pub fn decref_state_last(state: *u8): bool {
     const old = atomics.atomic_sub_u64(refcount_ptr(state), u64(1))
-    if old == u64(1) {
-        const h = hdr(state)
-        const alloc = unsafe { (*h).alloc }
-        const total = unsafe { (*h).total }
-        const align = unsafe { (*h).align }
-        unsafe { mem.free_bytes(alloc, @ptr_cast(state), total, align) }
+    return old == u64(1)
+}
+
+/// Free state storage claimed by `decref_state_last`.
+pub fn free_state(state: *u8): void {
+    const h = hdr(state)
+    const alloc = unsafe { (*h).alloc }
+    const total = unsafe { (*h).total }
+    const align = unsafe { (*h).align }
+    unsafe { mem.free_bytes(alloc, @ptr_cast(state), total, align) }
+}
+
+pub fn decref_state(state: *u8): void {
+    if decref_state_last(state) {
+        free_state(state)
     }
 
 }

@@ -21,7 +21,15 @@ pub fn Entry(K: type, V: type): type {
 /// `Map(str, V).str_init(alloc)` or
 /// `Map(i64, V).int_init(alloc)` for common keys. Must-consume
 /// finished by `deinit()`: copying moves, and exactly one
-/// `deinit()` inside `unsafe` is owed on every exit path.
+/// `deinit()` inside `unsafe` is owed on every exit path. The
+/// key must be plain data; a must-consume value is admitted:
+/// `put` transfers it in on success, hands it back to the
+/// caller's binding on failure, and finishes a replaced value;
+/// `take`
+/// transfers it out, `remove` and `clear` finish it, and
+/// `deinit` finishes every remaining value exactly once before
+/// the storage is returned. `get` and `entries` copy values
+/// out, so they are rejected for must-consume values.
 #[must_consume(using = [deinit])]
 pub fn Map(K: type, V: type): type {
     return struct {
@@ -170,7 +178,12 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
     const raw = unsafe { mem.allocator_raw_alloc(alloc, new_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }?
     const fresh: [*]Entry(K, V) = unsafe { @ptr_cast(raw) }
     var zero_entry: Entry(K, V)
-    mem.set(Entry(K, V), unsafe { mem.slice_from_ptr(Entry(K, V), fresh, new_cap) }, zero_entry)
+    var fresh_entries = unsafe { mem.slice_from_ptr(Entry(K, V), fresh, new_cap) }
+    var zi2: usize = 0
+    while zi2 < new_cap {
+        fresh_entries[zi2] = zero_entry
+        zi2 = zi2 + 1
+    }
     var i: usize = 0
     const old_entries = self.entries
     const old_cap = self.cap
@@ -186,6 +199,11 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
             self.len = self.len + 1
         }
         i = i + 1
+    }
+    var zi: usize = 0
+    while zi < old_cap {
+        unsafe { @zero_if_must_consume(V, &old_entries[zi].value) }
+        zi = zi + 1
     }
     if old_cap > 0 {
         self.retired[self.retired_len] = { entries: old_entries, cap: old_cap }
@@ -228,24 +246,37 @@ pub fn Map(K: type, V: type).entries(self: Map(K, V)): []const Entry(K, V) {
     return self.entries[0..self.cap]
 }
 
-/// Insert or replace the value for `key`.
+/// Insert or replace the value for `key`. A replaced value
+/// that must be consumed is finished here exactly once.
 #[inline(always)]
 pub fn Map(K: type, V: type).put(self: *Map(K, V), key: K, value: V): void | mem.AllocError {
     if self.cap == 0 || (self.len + 1) * 10 > self.cap * 7 {
         if self.cap > 0 {
             const existing = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
             if existing < self.cap && self.entries[existing].used && !self.entries[existing].deleted {
+                const old = self.entries[existing].value
                 self.entries[existing].value = value
+                unsafe { @drop_value(V, old) }
                 return
             }
         }
-        map_grow(K, V, self)?
+        const grown = map_grow(K, V, self)
+        if @is_error(grown) {
+            // Failure hands `value` back to the caller's binding.
+            return mem.AllocError.OutOfMemory
+        }
     }
     const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
-    if slot >= self.cap { return mem.AllocError.OutOfMemory }
-    if !self.entries[slot].used || self.entries[slot].deleted {
-        self.len = self.len + 1
+    if slot >= self.cap {
+        return mem.AllocError.OutOfMemory
     }
+    if self.entries[slot].used && !self.entries[slot].deleted {
+        const old = self.entries[slot].value
+        self.entries[slot] = { key: key, value: value, used: true, deleted: false }
+        unsafe { @drop_value(V, old) }
+        return
+    }
+    self.len = self.len + 1
     self.entries[slot] = { key: key, value: value, used: true, deleted: false }
 
 }
@@ -261,6 +292,19 @@ pub fn Map(K: type, V: type).get(self: Map(K, V), key: K): ?V {
     return entry.value
 }
 
+/// Borrow the value place for `key`, or null when absent. The
+/// map keeps ownership: read and write fields through the
+/// pointer, but do not copy the value out or finish it; the
+/// pointer dies when the map grows, the entry is removed or
+/// replaced, or the map is deinited.
+pub fn Map(K: type, V: type).at(self: *Map(K, V), key: K): ?*V {
+    if self.cap == 0 { return null }
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
+    if slot >= self.cap { return null }
+    if !self.entries[slot].used || self.entries[slot].deleted { return null }
+    return &self.entries[slot].value
+}
+
 #[inline(always)]
 pub fn Map(K: type, V: type).contains(self: Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
@@ -270,22 +314,76 @@ pub fn Map(K: type, V: type).contains(self: Map(K, V), key: K): bool {
     return entry.used && !entry.deleted
 }
 
-/// Remove `key`. Returns true when it was present.
+/// Remove `key`, finishing its value exactly once. Returns
+/// true when it was present. Use `take` to transfer the value
+/// to the caller instead.
 pub fn Map(K: type, V: type).remove(self: *Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
     const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
     if slot >= self.cap { return false }
     if !self.entries[slot].used || self.entries[slot].deleted { return false }
+    const value = self.entries[slot].value
     self.entries[slot].deleted = true
+    unsafe { @zero_if_must_consume(V, &self.entries[slot].value) }
     self.len = self.len - 1
+    unsafe { @drop_value(V, value) }
     return true
 }
 
-/// Return the storage to the allocator, current and
-/// quarantined. Requires `unsafe` at the call site: every
-/// `entries()` view taken beforehand, and every copy of the
-/// map, dies here and must not be used afterwards.
+/// Remove `key` and return its value, or null when absent.
+/// Ownership of the value moves to the caller.
+pub fn Map(K: type, V: type).take(self: *Map(K, V), key: K): ?V {
+    if self.cap == 0 { return null }
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
+    if slot >= self.cap { return null }
+    if !self.entries[slot].used || self.entries[slot].deleted { return null }
+    const value = self.entries[slot].value
+    self.entries[slot].deleted = true
+    unsafe { @zero_if_must_consume(V, &self.entries[slot].value) }
+    self.len = self.len - 1
+    return value
+}
+
+/// Drop all entries, keeping the storage. Values that must be
+/// consumed are finished here, exactly once each.
+pub fn Map(K: type, V: type).clear(self: *Map(K, V)): void {
+    const cap = self.cap
+    self.len = 0
+    var i = cap
+    while i > 0 {
+        i = i - 1
+        if self.entries[i].used && !self.entries[i].deleted {
+            const value = self.entries[i].value
+            self.entries[i].used = false
+            self.entries[i].deleted = false
+            unsafe { @zero_if_must_consume(V, &self.entries[i].value) }
+            unsafe { @drop_value(V, value) }
+        } else {
+            self.entries[i].used = false
+            self.entries[i].deleted = false
+        }
+    }
+
+}
+
+/// Finish every remaining value exactly once, then return
+/// the storage to the allocator, current and quarantined.
+/// Requires `unsafe` at the call site: every `entries()` view
+/// taken beforehand, and every copy of the map, dies here and
+/// must not be used afterwards.
 pub fn Map(K: type, V: type).deinit(self: *Map(K, V)): void {
+    const cap = self.cap
+    self.len = 0
+    var di = cap
+    while di > 0 {
+        di = di - 1
+        if self.entries[di].used && !self.entries[di].deleted {
+            const value = self.entries[di].value
+            self.entries[di].deleted = true
+            unsafe { @zero_if_must_consume(V, &self.entries[di].value) }
+            unsafe { @drop_value(V, value) }
+        }
+    }
     if self.alloc != null {
         const alloc = self.alloc.?
         if self.cap > 0 {

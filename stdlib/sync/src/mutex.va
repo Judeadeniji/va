@@ -17,6 +17,21 @@ fn mutex_state(T: type, self: Mutex(T)): *u8 {
     return self.token.state
 }
 
+/// Drop one state reference, finishing the payload exactly once
+/// when this was the last reference, before the state storage is
+/// returned. Every method that shares the state for its duration
+/// ends here, so a payload is finished even when the last
+/// `deinit` raced an operation in flight on another thread.
+fn mutex_decref(T: type, state: *u8): void {
+    if handle.decref_state_last(state) {
+        const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+        const value = unsafe { *slot }
+        unsafe { @zero_if_must_consume(T, slot) }
+        unsafe { @drop_value(T, value) }
+        handle.free_state(state)
+    }
+}
+
 pub fn Mutex(T: type).init(alloc: mem.ThreadSafeAllocator, value: T): Mutex(T) | mem.AllocError {
     const total = 256 + handle.align_up_usize(@size_of(T), @align_of(T))
     const state = handle.alloc_state(alloc, total, 16)?
@@ -35,8 +50,17 @@ pub fn Mutex(T: type).share(self: Mutex(T)): Mutex(T) {
     return self
 }
 
+/// Finish this handle. The payload is finished exactly once
+/// when the last shared handle is deinited. A must-consume
+/// payload is admitted: `init` transfers it in on success and
+/// hands it back to the caller's binding on failure, `set`
+/// finishes the replaced payload, `replace` transfers the old
+/// payload out, and `with`, `try_with`, and `wait_until`
+/// borrow the payload place inside the callback. `get` copies
+/// the payload out, so it is rejected for must-consume
+/// payloads.
 pub fn Mutex(T: type).deinit(self: Mutex(T)): void {
-    handle.decref_state(mutex_state(T, self))
+    mutex_decref(T, mutex_state(T, self))
 
 }
 
@@ -108,7 +132,7 @@ fn mutex_try_acquire(state: *u8): bool {
 pub fn Mutex(T: type).with(R: type, self: Mutex(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
     const state = mutex_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer mutex_decref(T, state)
     mutex_acquire(state, bd)?
     defer mutex_release(state)
     const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
@@ -118,7 +142,7 @@ pub fn Mutex(T: type).with(R: type, self: Mutex(T), bd: backdrop.Backdrop, f: fn
 pub fn Mutex(T: type).try_with(R: type, self: Mutex(T), f: fn(place: *T): R): R | handle.WouldBlock {
     const state = mutex_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer mutex_decref(T, state)
     if !mutex_try_acquire(state) { return handle.WouldBlock.WouldBlock }
     defer mutex_release(state)
     const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
@@ -128,7 +152,7 @@ pub fn Mutex(T: type).try_with(R: type, self: Mutex(T), f: fn(place: *T): R): R 
 pub fn Mutex(T: type).get(self: Mutex(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
     const state = mutex_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer mutex_decref(T, state)
     mutex_acquire(state, bd)?
     defer mutex_release(state)
     const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
@@ -138,18 +162,22 @@ pub fn Mutex(T: type).get(self: Mutex(T), bd: backdrop.Backdrop): T | backdrop.B
 pub fn Mutex(T: type).set(self: Mutex(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
     const state = mutex_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer mutex_decref(T, state)
     mutex_acquire(state, bd)?
-    defer mutex_release(state)
     var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    const old = unsafe { *slot }
     unsafe { *slot = value }
+    mutex_release(state)
+    // Finish the replaced payload outside the lock, so its
+    // finisher may use this mutex again.
+    unsafe { @drop_value(T, old) }
 
 }
 
 pub fn Mutex(T: type).replace(self: Mutex(T), bd: backdrop.Backdrop, value: T): T | backdrop.BackdropError {
     const state = mutex_state(T, self)
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer mutex_decref(T, state)
     mutex_acquire(state, bd)?
     defer mutex_release(state)
     var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
@@ -162,7 +190,7 @@ pub fn Mutex(T: type).wait_until(self: Mutex(T), bd: backdrop.Backdrop, cond: co
     const state = mutex_state(T, self)
     const cond_state = cond.token.state
     handle.share_state(state)
-    defer handle.decref_state(state)
+    defer mutex_decref(T, state)
     handle.share_state(cond_state)
     defer handle.decref_state(cond_state)
     mutex_acquire(state, bd)?

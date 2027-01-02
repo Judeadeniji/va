@@ -70,6 +70,13 @@ fn channel_slot(T: type, state: *u8, index: i64): *T {
     return slot
 }
 
+/// Create a bounded channel. The element type may be must-consume,
+/// including an owning container: `send` and `try_send` transfer
+/// the element in, `recv` and `try_recv` transfer it out, a failed
+/// send hands the element back inside the returned `SendError`,
+/// and finishing the last receiver finishes every element still
+/// queued exactly once. An element that is an optional, an error
+/// union, or an unannotated aggregate holding a handle is rejected.
 pub fn Channel(T: type).init(alloc: mem.ThreadSafeAllocator, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
     if capacity < 1 {
         panic("channel capacity must be at least 1")
@@ -130,37 +137,73 @@ pub fn Sender(T: type).close(self: Sender(T)): void {
 }
 
 pub fn Sender(T: type).deinit(self: Sender(T)): void {
-    sender_close(T, self)
-
+    self.close()
 }
 
+/// Finish this receiver. When it is the last receiver, every
+/// element still queued is finished exactly once, in queue order,
+/// after the channel lock is released, so an element finisher may
+/// itself use channels. Closing a sender does not finish queued
+/// elements: the receiver may still receive them.
 pub fn Receiver(T: type).deinit(self: Receiver(T)): void {
     const state = receiver_state(T, self)
     handle.internal_lock(state)
     const h = handle.hdr(state)
     unsafe { (*h).e = (*h).e - 1 }
+    var bounded_head: i64 = 0
+    var bounded_count: i64 = 0
+    var bounded_cap: i64 = 0
+    var node_addr: usize = 0
+    const alloc = unsafe { (*h).alloc }
     if unsafe { (*h).e } == 0 {
         handle.grant_all(state, 0)
-        if unsafe { (*h).g } == 0 {
-            var i: i64 = 0
-            while i < unsafe { (*h).c } {
-                const index = (unsafe { (*h).a } + i) % unsafe { (*h).f }
-                const slot = channel_slot(T, state, index)
-                const value = unsafe { *slot }
-                unsafe { @drop_value(T, value) }
-                i = i + 1
+        if unsafe { (*h).g } == 1 {
+            node_addr = usize(unsafe { (*h).a })
+            unsafe {
+                (*h).a = 0
+                (*h).b = 0
+                (*h).c = 0
             }
+        } else {
+            bounded_head = unsafe { (*h).a }
+            bounded_count = unsafe { (*h).c }
+            bounded_cap = unsafe { (*h).f }
             unsafe { (*h).c = 0 }
         }
     }
     handle.internal_unlock(state)
+    if node_addr != 0 {
+        var current = node_addr
+        while current != 0 {
+            const node: *u8 = unsafe { @ptr_cast(current) }
+            const next_slot: *usize = unsafe { @ptr_cast(node) }
+            const next = unsafe { *next_slot }
+            const elem: *T = unsafe { @ptr_cast(current + 16) }
+            const value = unsafe { *elem }
+            unsafe {
+                @zero_if_must_consume(T, elem)
+                @drop_value(T, value)
+                mem.free_bytes(alloc, @ptr_cast(node), 16 + channel_stride(T), 16)
+            }
+            current = next
+        }
+    }
+    var i: i64 = 0
+    while i < bounded_count {
+        const index = (bounded_head + i) % bounded_cap
+        const slot = channel_slot(T, state, index)
+        const value = unsafe { *slot }
+        unsafe {
+            @zero_if_must_consume(T, slot)
+            @drop_value(T, value)
+        }
+        i = i + 1
+    }
     handle.decref_state(state)
-
 }
 
 pub fn Receiver(T: type).close(self: Receiver(T)): void {
-    receiver_deinit(T, self)
-
+    self.deinit()
 }
 
 fn send_error(T: type, kind: SendErrorKind, value: T): SendError(T) {
@@ -248,7 +291,7 @@ pub fn Sender(T: type).try_send(self: Sender(T), value: T): ?SendError(T) {
     }
     if unsafe { (*h).g } == 1 {
         handle.internal_unlock(state)
-        return sender_send(T, self, backdrop.root(), value)
+        return self.send(backdrop.root(), value)
     }
     if unsafe { (*h).c } >= unsafe { (*h).f } || handle.queue_head(state, 0) != 0 {
         handle.internal_unlock(state)
@@ -336,7 +379,7 @@ pub fn Receiver(T: type).try_recv(self: Receiver(T)): ?T | RecvError {
     }
     if unsafe { (*h).g } == 1 {
         handle.internal_unlock(state)
-        const value = receiver_recv(T, self, backdrop.root())?
+        const value = self.recv(backdrop.root())?
         return value
     }
     const slot = channel_slot(T, state, unsafe { (*h).a })
@@ -365,7 +408,20 @@ pub fn unbounded_channel_init(T: type, alloc: mem.ThreadSafeAllocator): [Sender(
 }
 
 pub fn unbounded_channel_init_page(T: type): [Sender(T), Receiver(T)] | mem.AllocError {
-    return unbounded_Channel(T).init( mem.heap.page_thread_safe())
+    return unbounded_channel_init(T, mem.heap.page_thread_safe())
+}
+
+/// Create an unbounded channel. Element ownership matches the
+/// bounded channel: send transfers in, receive transfers out, a
+/// failed send hands the element back inside `SendError`, and
+/// finishing the last receiver finishes queued elements exactly
+/// once and frees their queue nodes.
+pub fn UnboundedChannel(T: type).init(alloc: mem.ThreadSafeAllocator): [Sender(T), Receiver(T)] | mem.AllocError {
+    return unbounded_channel_init(T, alloc)
+}
+
+pub fn UnboundedChannel(T: type).init_page(): [Sender(T), Receiver(T)] | mem.AllocError {
+    return unbounded_channel_init(T, mem.heap.page_thread_safe())
 }
 
 pub enum BytesSendError {

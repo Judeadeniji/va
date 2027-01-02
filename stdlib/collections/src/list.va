@@ -36,7 +36,16 @@ fn empty_retired_list(T: type): []RetiredList(T) {
 }
 
 /// `List(T).init(alloc)`: an empty list that grows through
-/// `alloc`.
+/// `alloc`. A must-consume element is admitted: `push` transfers
+/// it in on success and hands it back to the caller's binding on
+/// failure, so the result must be checked; `pop` and `remove_at`
+/// transfer it out, `set` finishes the replaced element and
+/// hands the new element back when it returns false, and `clear`
+/// and `deinit` finish every remaining element exactly once, in
+/// reverse order, before the storage is returned. `get` and
+/// `view` copy elements out, so they are rejected for
+/// must-consume elements, as is `append` from a slice that does
+/// not own its elements.
 pub fn List(T: type).init(alloc: mem.Allocator): List(T) {
     const empty: []T = unsafe { mem.slice_from_ptr(T, @ptr_cast(0), 0) }
     return { items: empty, len: 0, cap: 0, alloc: alloc, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
@@ -97,6 +106,11 @@ fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
     const fresh: [*]T = unsafe { @ptr_cast(raw) }
     var fresh_slice = unsafe { mem.slice_from_ptr(T, fresh, new_cap) }
     mem.copy(T, fresh_slice[0..self.len], self.items[0..self.len])
+    var zi: usize = 0
+    while zi < self.len {
+        unsafe { @zero_if_must_consume(T, &self.items[zi]) }
+        zi = zi + 1
+    }
     if self.cap > 0 {
         self.retired[self.retired_len] = { items: self.items, cap: self.cap }
         self.retired_len = self.retired_len + 1
@@ -117,7 +131,11 @@ pub fn List(T: type).push(self: *List(T), value: T): void | mem.AllocError {
         self.len = self.len + 1
         return
     }
-    list_grow(T, self, self.len + 1)?
+    const grown = list_grow(T, self, self.len + 1)
+    if @is_error(grown) {
+        // Failure hands `value` back to the caller's binding.
+        return mem.AllocError.OutOfMemory
+    }
     self.items[self.len] = value
     self.len = self.len + 1
 
@@ -142,25 +160,85 @@ pub fn List(T: type).append(self: *List(T), values: []const T): void | mem.Alloc
 pub fn List(T: type).pop(self: *List(T)): ?T {
     if self.len == 0 { return null }
     self.len = self.len - 1
-    return self.items[self.len]
+    const value = self.items[self.len]
+    unsafe { @zero_if_must_consume(T, &self.items[self.len]) }
+    return value
 }
 
-/// The element at `index`, or null when out of bounds.
+/// Remove and return the element at `index`, shifting later
+/// elements down, or null when out of bounds. Ownership of the
+/// removed element moves to the caller.
+pub fn List(T: type).remove_at(self: *List(T), index: usize): ?T {
+    if index >= self.len { return null }
+    const value = self.items[index]
+    var i = index
+    while i + 1 < self.len {
+        self.items[i] = self.items[i + 1]
+        i = i + 1
+    }
+    self.len = self.len - 1
+    unsafe { @zero_if_must_consume(T, &self.items[self.len]) }
+    return value
+}
+
+/// The element at `index`, or null when out of bounds. This
+/// copies the element out, so it is rejected for must-consume
+/// elements; borrow the element place with `at` instead.
 pub fn List(T: type).get(self: List(T), index: usize): ?T {
     if index >= self.len { return null }
     return self.items[index]
 }
 
-/// Replace the element at `index`. Returns false when out of bounds.
-pub fn List(T: type).set(self: *List(T), index: usize, value: T): bool {
-    if index >= self.len { return false }
-    self.items[index] = value
+/// Borrow the element place at `index`, or null when out of
+/// bounds. The list keeps ownership: read and write fields
+/// through the pointer, but do not copy the element out or
+/// finish it; the pointer dies when the list grows, shrinks,
+/// or is deinited.
+pub fn List(T: type).at(self: *List(T), index: usize): ?*T {
+    if index >= self.len { return null }
+    return &self.items[index]
+}
+
+/// Exchange the elements at `a` and `b`. Returns false when
+/// either index is out of bounds. Neither element is finished:
+/// both stay owned by the list, so this is how must-consume
+/// elements are reordered.
+pub fn List(T: type).swap(self: *List(T), a: usize, b: usize): bool {
+    if a >= self.len || b >= self.len { return false }
+    if a == b { return true }
+    const tmp = self.items[a]
+    self.items[a] = self.items[b]
+    self.items[b] = tmp
     return true
 }
 
-/// Drop all elements, keeping the storage.
+/// Replace the element at `index`. Returns false when out of
+/// bounds, handing `value` back to the caller's binding. A
+/// replaced element that must be consumed is finished here
+/// exactly once.
+pub fn List(T: type).set(self: *List(T), index: usize, value: T): bool {
+    if index >= self.len {
+        return false
+    }
+    const old = self.items[index]
+    self.items[index] = value
+    unsafe { @drop_value(T, old) }
+    return true
+}
+
+/// Drop all elements, keeping the storage. Elements that must
+/// be consumed are finished here, exactly once each, in reverse
+/// order.
 pub fn List(T: type).clear(self: *List(T)): void {
+    const n = self.len
     self.len = 0
+    var i = n
+    while i > 0 {
+        i = i - 1
+        const value = self.items[i]
+        unsafe { @zero_if_must_consume(T, &self.items[i]) }
+        unsafe { @drop_value(T, value) }
+    }
 
 }
 
@@ -169,9 +247,19 @@ pub fn List(T: type).view(self: List(T)): []T {
     return self.items[0..self.len]
 }
 
-/// Return the storage to the allocator. Every view taken
+/// Finish every remaining element in reverse order, then
+/// return the storage to the allocator. Every view taken
 /// beforehand, and every copy of the list, dies here.
 pub fn List(T: type).deinit(self: *List(T)): void {
+    const n = self.len
+    self.len = 0
+    var di = n
+    while di > 0 {
+        di = di - 1
+        const value = self.items[di]
+        unsafe { @zero_if_must_consume(T, &self.items[di]) }
+        unsafe { @drop_value(T, value) }
+    }
     if self.alloc != null {
         const alloc = self.alloc.?
         if self.cap > 0 {
