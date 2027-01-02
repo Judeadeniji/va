@@ -4,6 +4,7 @@ const allocator = @import("../allocator")
 const internal = @import("./internal")
 
 
+#[must_consume(using = [deinit])]
 pub struct Fixed {
     buf: []u8,
     offset: usize

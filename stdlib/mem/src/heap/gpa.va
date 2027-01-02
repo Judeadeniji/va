@@ -28,6 +28,7 @@ struct GpaState {
 /// allocator: taking a view, reading stats, or deiniting a zero
 /// `Gpa` panics with a message naming `mem.heap.gpa()`, in every
 /// build mode.
+#[must_consume(using = [deinit])]
 pub struct Gpa {
     state: *GpaState
 }

@@ -6,6 +6,7 @@ const fixed = @import("./fixed")
 const internal = @import("./internal")
 
 
+#[must_consume(using = [deinit])]
 pub struct Arena {
     backing: allocator.Allocator,
     chunk: [*]u8,

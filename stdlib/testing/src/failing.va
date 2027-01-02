@@ -3,6 +3,7 @@
 
 const mem = @import("mem")
 
+#[must_consume(using = [deinit])]
 pub struct FailingAllocator {
     backing: mem.Allocator,
     fail_after: usize,

@@ -39,6 +39,7 @@ struct DebugRecord {
     state: usize
 }
 
+#[must_consume(using = [deinit])]
 pub struct DebugAllocator {
     backing: allocator.Allocator,
     lock_word: i32,
