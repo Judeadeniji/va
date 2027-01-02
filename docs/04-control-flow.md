@@ -225,6 +225,16 @@ Semantics of `defer`:
 - A `defer` may not contain `return`, `break`, or `continue`.
 - Deferring inside a loop body runs once per iteration, at the end of that
   iteration's block.
+- Capture: a variable only read in the deferred body is copied at
+  registration, so loop variables keep their per-iteration value and later
+  shadowing cannot hijack the defer. A variable assigned in the body, or
+  written through there (assignment to a field or index rooted at it, its
+  address taken, or a method call whose receiver is taken by pointer, as
+  in `xs.deinit()` where `deinit` takes `*List`), resolves at exit against
+  the binding itself, so writes persist and a deferred cleanup finishes
+  the binding's current state, including growth after registration. The
+  same capture rule applies to `errdefer`. A plain read of a slice
+  variable snapshots its header at registration.
 
 Semantics of `errdefer`:
 
@@ -253,10 +263,10 @@ easier to get wrong than one keyword that says what it does.
 rejected; `errdefer` names the two real cases (always, on-error) without a
 condition expression to evaluate at exit.
 
-**Open sub-questions.** Can `defer`/`errdefer` capture a loop variable by
-reference, and if so, does it see the value at registration or at execution?
-(Proposal: value at registration; a `&` capture is an error inside
-`defer`/`errdefer`.)
+**Open sub-questions.** None. Capture was ruled on 2026-12-28 (decision
+0065, item 8): read-only variables snapshot at registration, assigned
+variables resolve at exit. Writing through a variable in the deferred
+body, including a pointer-receiver method call, counts as assigned.
 **Amended 2026-12-20 to match D-CTL-8.**
 **Amended 2026-12-21: see D-ERR-13.**
 

@@ -287,3 +287,110 @@ let%expect_test "mir optional slice index traps" =
       return %v10
     }
     |}]
+
+let%expect_test "mir defer pointer receiver resolves at exit, reads snapshot" =
+  Test_harness.print_mir
+    {|pub struct Box {
+    pub n: i32
+}
+pub fn Box.grow(self: *Box): void {
+    self.n += 1
+    return
+}
+pub fn Box.deinit(self: *Box): void {
+    self.n = 0
+    return
+}
+fn sink(v: i32): void {
+    _ = v
+    return
+}
+fn work(): i32 {
+    var b = Box { n: 1 }
+    defer b.deinit()
+    var x = 1
+    defer sink(x)
+    b.grow()
+    x = 2
+    return b.n + x
+}
+|};
+  [%expect
+    {|
+    fn Box$grow(%v0: *Box): void {
+    bb0 entry(%v0: *Box):
+      alloca %self.0: *Box
+      store %self.0, %v0
+      %v1: *Box = load %self.0
+      %v2: *i32 = field_addr %v1, n
+      %v3: i32 = load_ptr %v2
+      %v4: i32 = const 1
+      %v5: i32 = add.checked %v3, %v4
+      store_ptr %v2, %v5
+      return
+    }
+
+    fn Box$deinit(%v0: *Box): void {
+    bb0 entry(%v0: *Box):
+      alloca %self.0: *Box
+      store %self.0, %v0
+      %v1: *Box = load %self.0
+      %v2: *i32 = field_addr %v1, n
+      %v3: i32 = zero i32
+      %v4: i32 = const 0
+      store_ptr %v2, %v4
+      return
+    }
+
+    fn sink(%v0: i32): void {
+    bb0 entry(%v0: i32):
+      alloca %v.0: i32
+      store %v.0, %v0
+      %v1: i32 = load %v.0
+      return
+    }
+
+    fn work(): i32 {
+    bb0 entry:
+      %v0: i32 = const 1
+      %v1: Box = aggregate record Box (%v0)
+      alloca %b.0: Box
+      store %b.0, %v1
+      %v2: i32 = const 1
+      alloca %x.1: i32
+      store %x.1, %v2
+      alloca %x.defer.2: i32
+      %v3: i32 = load %x.1
+      store %x.defer.2, %v3
+      %v4: *Box = addr_of %b.0
+      %v5: (fn (self: *Box): void) = fn_ref Box$grow
+      %v6: void = call_method %v5(%v4) unwind bb1
+      %v16: i32 = zero i32
+      %v17: i32 = const 2
+      store %x.1, %v17
+      %v18: Box = load %b.0
+      %v19: i32 = extract %v18, n
+      %v20: i32 = load %x.1
+      %v21: i32 = add.checked %v19, %v20 unwind bb1
+      %v22: (fn (v: i32): void) = fn_ref sink
+      %v23: i32 = load %x.defer.2
+      %v24: void = call %v22(%v23) unwind bb2
+      %v25: *Box = addr_of %b.0
+      %v26: (fn (self: *Box): void) = fn_ref Box$deinit
+      %v27: void = call_method %v26(%v25)
+      return %v21
+    bb1 unwind:
+      %v7: (fn (v: i32): void) = fn_ref sink
+      %v8: i32 = load %x.defer.2
+      %v9: void = call %v7(%v8) unwind bb2
+      %v13: *Box = addr_of %b.0
+      %v14: (fn (self: *Box): void) = fn_ref Box$deinit
+      %v15: void = call_method %v14(%v13)
+      resume_panic
+    bb2 unwind:
+      %v10: *Box = addr_of %b.0
+      %v11: (fn (self: *Box): void) = fn_ref Box$deinit
+      %v12: void = call_method %v11(%v10)
+      resume_panic
+    }
+    |}]

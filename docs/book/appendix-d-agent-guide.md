@@ -98,7 +98,14 @@ apart from companion files the prose names.
 - Loops: `for x in xs`, `for i in 0..n` (exclusive), `for i in 0..=n`
   (inclusive), `while cond`, `while true` with `break`. There is no `loop`.
 - `defer { ... }` runs at scope exit on every path. `errdefer { ... }` runs
-  only on error return. `return` inside either is an error.
+  only on error return. `return` inside either is an error. Capture: a
+  variable only read in the deferred block is copied at registration; a
+  variable assigned or written through in the block (field or index
+  assignment, address taken, pointer-receiver method such as
+  `xs.deinit()`) resolves at exit against the binding's current state, so
+  deferring a container `deinit()` right after creation frees its grown
+  state. A plain read of a slice variable snapshots its header, so do not
+  defer `free_slice(xs)` and then grow and reassign `xs`.
 - Statements end at newlines. A line continues when syntactically
   incomplete: inside unclosed brackets, or ending with an operator, comma,
   colon, `=`, or member-access dot.

@@ -519,3 +519,66 @@ pub fn main(): i32 {
     pointer finisher double:
     E0502: `o` was already moved or finished, so this Owner cannot be used again
     |}]
+
+let%expect_test "must_consume deferred pointer finisher" =
+  show "defer pointer only"
+    {|#[must_consume(using = [deinit])]
+pub struct Owner { fd: i32 }
+pub fn Owner.deinit(self: *Owner): void { _ = self.fd }
+pub fn main(): i32 {
+    var o = Owner { fd: 1 }
+    defer o.deinit()
+    return o.fd
+}
+|};
+  show "defer pointer then finish"
+    {|#[must_consume(using = [deinit])]
+pub struct Owner { fd: i32 }
+pub fn Owner.deinit(self: *Owner): void { _ = self.fd }
+pub fn main(): i32 {
+    var o = Owner { fd: 1 }
+    defer o.deinit()
+    o.deinit()
+    return 0
+}
+|};
+  show "defer pointer then reassign"
+    {|#[must_consume(using = [deinit])]
+pub struct Owner { fd: i32 }
+pub fn Owner.deinit(self: *Owner): void { _ = self.fd }
+pub fn main(): i32 {
+    var o = Owner { fd: 1 }
+    defer o.deinit()
+    o = Owner { fd: 2 }
+    return 0
+}
+|};
+  show "errdefer pointer transfer"
+    {|#[must_consume(using = [deinit])]
+pub struct Owner { fd: i32 }
+pub fn Owner.deinit(self: *Owner): void { _ = self.fd }
+enum(error) E { Bad }
+pub fn make(fail: bool): Owner | E {
+    var o = Owner { fd: 1 }
+    errdefer o.deinit()
+    if fail { return E.Bad }
+    return o
+}
+pub fn main(): i32 {
+    const r = make(false)
+    if @is_error(r) { return 1 }
+    var o = r
+    o.deinit()
+    return 0
+}
+|};
+  [%expect {|
+    defer pointer only:
+    ok
+    defer pointer then finish:
+    E0502: `o` was already moved or finished, so this Owner cannot be used again
+    defer pointer then reassign:
+    E0501: `o` is overwritten before being finished with. Finish this Owner first, using one of: `deinit(self: *Owner): void`
+    errdefer pointer transfer:
+    ok
+    |}]

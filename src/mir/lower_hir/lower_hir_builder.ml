@@ -256,14 +256,36 @@ let new_slot st name ty span =
   emit st (Mir.Alloca slot) span;
   slot
 
-(* Defer capture snapshot (user ruling 2026-12-28): variables read but not
-   assigned in the defer body are copied at registration, so loop variables
-   keep their per-iteration value and later shadowing cannot hijack the
-   defer. Assigned variables resolve at exit so writes persist. *)
-let defer_reads expr =
+(* Defer capture (user ruling 2026-12-28): variables read but not
+   assigned in the defer body are copied at registration, so loop
+   variables keep their per-iteration value and later shadowing cannot
+   hijack the defer. Assigned variables resolve at exit so writes
+   persist. A variable the body writes through also resolves at exit:
+   assignment to a place rooted at it, taking its address, or a method
+   call whose receiver is taken by pointer, as in [xs.deinit()] where
+   [deinit] takes [*List]. The address is the binding itself, so the
+   deferred call finishes the binding's current state, including
+   growth after registration, instead of a stale copy of the empty
+   container. Plain reads keep the registration snapshot: deferring
+   [free_slice(xs)] frees the slice header as it was at registration. *)
+let defer_captures expr =
   let reads = ref [] in
-  let writes = ref [] in
+  let byref = ref [] in
   let bound = ref [] in
+  let rec place_root (e : Hir.expr) =
+    match e.Hir.edesc with
+    | Hir.Expr_name [ n ] -> Some n
+    | Hir.Expr_field (base, _)
+    | Hir.Expr_tuple_index (base, _)
+    | Hir.Expr_index (base, _)
+    | Hir.Expr_slice (base, _, _, _)
+    | Hir.Expr_unwrap_optional base ->
+        place_root base
+    | _ -> None
+  in
+  let mark_byref e =
+    match place_root e with Some n -> byref := n :: !byref | None -> ()
+  in
   let rec pat_names (p : Hir.pattern) =
     match p.Hir.pdesc with
     | Hir.Pat_name n -> bound := n :: !bound
@@ -279,6 +301,9 @@ let defer_reads expr =
     | Hir.Expr_dot_shorthand _ | Hir.Expr_type _ | Hir.Expr_unreachable
     | Hir.Expr_invalid ->
         ()
+    | Hir.Expr_unary (Va_syntax.Ast.Addr, a) ->
+        mark_byref a;
+        walk_expr a
     | Hir.Expr_unary (_, a)
     | Hir.Expr_field (a, _)
     | Hir.Expr_tuple_index (a, _)
@@ -288,10 +313,24 @@ let defer_reads expr =
     | Hir.Expr_binary (_, a, b) | Hir.Expr_index (a, b) ->
         walk_expr a;
         walk_expr b
-    | Hir.Expr_range (a, b, _) | Hir.Expr_slice (_, a, b, _) ->
+    | Hir.Expr_range (a, b, _) ->
         Option.iter walk_expr a;
         Option.iter walk_expr b
-    | Hir.Expr_call (_, callee, args) ->
+    | Hir.Expr_slice (base, a, b, _) ->
+        walk_expr base;
+        Option.iter walk_expr a;
+        Option.iter walk_expr b
+    | Hir.Expr_call (kind, callee, args) ->
+        (match (kind, callee.Hir.edesc, callee.Hir.ety) with
+        | Hir.Call_method, Hir.Expr_field (receiver, _), Hir.Ty_fn fn_ty -> (
+            match fn_ty.Hir.params with
+            | (Some "self", Hir.Ty_pointer _, _) :: _
+              when match receiver.Hir.ety with
+                   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ -> false
+                   | _ -> true ->
+                mark_byref receiver
+            | _ -> ())
+        | _ -> ());
         walk_expr callee;
         List.iter (fun (a : Hir.arg) -> walk_expr a.Hir.aexpr) args
     | Hir.Expr_list es -> List.iter walk_expr es
@@ -317,10 +356,10 @@ let defer_reads expr =
         walk_expr cond;
         Option.iter (fun n -> bound := n :: !bound) capture;
         walk_block body
-    | Hir.Expr_closure (_, params, captures, body) ->
-        List.iter
-          (fun (n, _) -> bound := n :: !bound)
-          (List.map (fun (n, t, _) -> (n, t)) params @ captures);
+    | Hir.Expr_closure (_, params, _captures, body) ->
+        (* Captured names are reads of the outer binding, so they take
+           part in defer capture; only parameters are bound here. *)
+        List.iter (fun (n, _, _) -> bound := n :: !bound) params;
         walk_block body
     | Hir.Expr_intrinsic (_, _, _, args) -> List.iter walk_expr args
     | Hir.Expr_asm (_, operands) ->
@@ -340,10 +379,9 @@ let defer_reads expr =
     | Hir.Stmt_expr e | Hir.Stmt_defer e | Hir.Stmt_errdefer e -> walk_expr e
     | Hir.Stmt_assign (target, _, rhs) ->
         (match target with
-        | Hir.Target_expr { Hir.edesc = Hir.Expr_name [ n ]; _ } ->
-            writes := n :: !writes;
-            reads := n :: !reads
-        | Hir.Target_expr e -> walk_expr e
+        | Hir.Target_expr e ->
+            mark_byref e;
+            walk_expr e
         | Hir.Target_pattern p -> pat_names p);
         walk_expr rhs
     | Hir.Stmt_return e | Hir.Stmt_break (_, e) -> Option.iter walk_expr e
@@ -354,46 +392,63 @@ let defer_reads expr =
         walk_block body
   in
   walk_expr expr;
-  List.filter
-    (fun n -> (not (List.mem n !writes)) && not (List.mem n !bound))
-    !reads
-  |> List.sort_uniq compare
+  let byref =
+    List.filter (fun n -> not (List.mem n !bound)) !byref
+    |> List.sort_uniq compare
+  in
+  let snapshot =
+    List.filter
+      (fun n -> (not (List.mem n byref)) && not (List.mem n !bound))
+      !reads
+    |> List.sort_uniq compare
+  in
+  (snapshot, byref)
 
 let register_defer st expr is_err =
   let did = st.next_did in
   st.next_did <- did + 1;
+  let snapshot, byref = defer_captures expr in
+  let resolve name =
+    if List.mem name st.fn_names || List.mem name st.global_names then None
+    else lookup st name
+  in
   let dcaptures =
     List.filter_map
       (fun name ->
-        if List.mem name st.fn_names || List.mem name st.global_names then None
-        else
-          match lookup st name with
+        match resolve name with
+        | None -> None
+        | Some slot when Mir.is_allocator_owner_ty slot.Mir.sty ->
+            (* Allocator owners resolve at exit even for plain reads:
+               a deferred or errdeferred [deinit()] must finish the
+               owner's current state, including chunks and records
+               allocated through views after the defer was scheduled.
+               A snapshot copy would go stale and leak or double-free
+               the difference. *)
+            Some (name, slot)
+        | Some slot ->
+            let copy =
+              new_slot st
+                (name ^ if is_err then ".errdefer" else ".defer")
+                slot.Mir.sty expr.Hir.espan
+            in
+            let value =
+              emit_value st name slot.Mir.sty Mir.Prov_unknown (Mir.Load slot)
+                expr.Hir.espan
+            in
+            emit st (Mir.Store (copy, value)) expr.Hir.espan;
+            Some (name, copy))
+      snapshot
+    @ List.filter_map
+        (fun name ->
+          (* Written-through variables bind to the origin slot, so the
+             body runs against the binding's current state at exit and
+             writes through it persist. No snapshot store is emitted,
+             so flow checking sees a deferred finish at the exits
+             where the body runs, exactly as for allocator owners. *)
+          match resolve name with
           | None -> None
-          | Some slot when Mir.is_allocator_owner_ty slot.Mir.sty ->
-              (* Allocator owners are captured by reference, not
-                 snapshotted: a deferred or errdeferred [deinit()]
-                 must finish the owner's current state, including
-                 chunks and records allocated through views after
-                 the defer was scheduled. A snapshot copy would go
-                 stale and leak or double-free the difference. The
-                 flow checker still sees the finish at every exit
-                 where the defer body runs, and a move or explicit
-                 finish after scheduling is rejected when the
-                 deferred body would finish the origin again. *)
-              Some (name, slot)
-          | Some slot ->
-              let copy =
-                new_slot st
-                  (name ^ if is_err then ".errdefer" else ".defer")
-                  slot.Mir.sty expr.Hir.espan
-              in
-              let value =
-                emit_value st name slot.Mir.sty Mir.Prov_unknown (Mir.Load slot)
-                  expr.Hir.espan
-              in
-              emit st (Mir.Store (copy, value)) expr.Hir.espan;
-              Some (name, copy))
-      (defer_reads expr)
+          | Some slot -> Some (name, slot))
+        byref
   in
   st.defers <-
     { did; dexpr = expr; derr = is_err; ddepth = st.depth; dcaptures }

@@ -283,6 +283,46 @@ result 40
 
 Both forms appear here: `defer` followed by a call, and `defer` followed by a block. Note the last two numbers: the deferred block raised `x` to 42, but the result is still 40, because `return x` took its value before any deferred code ran. Use `defer` for cleanup, not for adjusting results. A `defer` inside a loop body is registered once per iteration and runs at the end of that iteration's block, not at the end of the function.
 
+What a deferred block sees depends on how it uses each variable. A variable the block only reads is copied when the `defer` is registered, so later assignments and later shadowing cannot change what the block observes, and a loop variable keeps its per-iteration value. A variable the block assigns, writes through a field or index, takes the address of, or calls a pointer-receiver method on resolves at exit instead: the block runs against the binding itself, with its current state, and writes through it persist. That second rule is what makes the usual cleanup pattern work. In `defer unsafe { xs.deinit() }`, `deinit` takes `*List`, so registering the defer right after creating an empty list and pushing into it afterwards still frees the grown list at exit:
+
+```va
+const fmt = @import("fmt")
+const mem = @import("mem")
+const collections = @import("collections")
+fn main(): void | error {
+    var state = mem.heap.gpa()
+    defer {
+        const leaks = unsafe { state.deinit() }
+        _ = fmt.println("leaks {}", [leaks])
+    }
+    const alloc = state.allocator()
+    var xs: collections.List(i64) = collections.List(i64).init(alloc)
+    defer unsafe { xs.deinit() }
+    var x = 1
+    defer { _ = fmt.println("snapshot x {}", [x]) }
+    x += 1
+    xs.push(10)?
+    xs.push(20)?
+    xs.push(30)?
+    fmt.println("x now {}, len {}", [x, xs.len()])?
+}
+```
+
+```text
+x now 2, len 3
+snapshot x 1
+leaks 0
+```
+
+The snapshot rule cuts the other way for a plain read of a slice or string variable: `defer { unsafe { mem.free_slice(i64, alloc, xs) } }` frees the slice header as it was at registration, so growing `xs` and assigning the grown slice back to `xs` afterwards leaves the deferred free pointing at the old header. Register that defer after the final assignment, or take the address inside the block so the current header is read at exit (a fragment; chapter 8 covers slices and freeing):
+
+```va-fragment
+defer {
+    const p = &xs
+    unsafe { mem.free_slice(i64, alloc, *p) }
+}
+```
+
 `errdefer` is the error-only twin. It runs when the enclosing block exits through an error (a returned error value, or `?` propagation from chapter 7), and not on normal exit. That is the allocate-then-might-fail pattern: release the resource if a later step fails, keep it if everything succeeds. `defer` and `errdefer` share one stack, so on an error exit both run in reverse registration order:
 
 ```va
@@ -522,7 +562,7 @@ Handle the result inside the block with a `switch`, or discard it explicitly wit
 - `if` and `switch` are expressions; each arm's last expression is its value, and all arms must agree on the type.
 - `switch` has no fallthrough and must be exhaustive: list every enum variant, or add `else` for open-ended types. Ranges are `a..b` (exclusive) and `a..=b` (inclusive), in cases and in loops alike.
 - Loops are `for x in iterable`, `for i in range`, and `while cond`. `break` and `continue` take optional `:label`s, and `break` in a `while` may carry a value.
-- `defer` runs at scope exit on every path, last in first out, including panic unwinding. `errdefer` runs only on error exit. Neither may contain `return`, `break`, `continue`, or `?`.
+- `defer` runs at scope exit on every path, last in first out, including panic unwinding. `errdefer` runs only on error exit. Neither may contain `return`, `break`, `continue`, or `?`. Variables only read in a deferred block are copied at registration; variables assigned or written through in the block, including pointer-receiver method calls such as `xs.deinit()`, resolve at exit against the binding's current state.
 - Closures capture locals by copy and are ordinary values. Heap capture is explicit and belongs to [Memory](08-memory.md).
 - `panic`, failed `assert`, reached `unreachable`, and panicking checked operations abort with a backtrace and exit code 101, running `defer` but not `errdefer`. Expected failures belong in error unions, next in [Errors and optionals](07-errors-and-optionals.md).
 
