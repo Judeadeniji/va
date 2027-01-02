@@ -525,8 +525,13 @@ lenses. Point your editor's LSP client at `va lsp`.
 
 Editor diagnostics come from the same module loading as `va check`: relative imports, manifest
 dependencies, and real standard library sources are loaded transitively, so a member expression
-that the compiler resolves does not report a missing member in the editor, at any depth. If a
-dependency itself is broken, the importing file shows one diagnostic on the import naming the
+that the compiler resolves does not report a missing member in the editor, at any depth.
+Reachability matches `va check` too: every declaration in your own package is analyzed, while a
+dependency, the standard library included, is analyzed only as your code reaches it. Opening a
+file that calls `math.sqrt` does not typecheck the whole math package, and a broken declaration
+in a dependency that nothing reaches is reported when you open that dependency file or run
+`va check --check-deps`, not on every importer. If a reached dependency declaration is broken,
+the importing file shows one diagnostic on the import naming the
 cause, rather than a cascade of missing-member errors, and fixing the dependency clears the
 importer without touching it. Open buffers win over disk, so diagnostics can differ from
 `va check` until you save. The open file's `test` and `bench` bodies are checked too, as

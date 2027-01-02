@@ -1,11 +1,11 @@
 (** Reachability planning (Option B): demand-driven declaration analysis.
     Build/run root at entry points, check/test root at every own-package
     declaration, dependencies are always lazy: only declarations reachable from
-    the demand set get typechecked and MIR-lowered. Type declarations and
-    type re-exports are always kept (skeleton: layouts and classification),
-    and unreached concrete functions, bindings, tests, and comptime blocks
-    are removed before typechecking, so their errors and warnings surface
-    only when reached or under [--check-deps].
+    the demand set get typechecked and MIR-lowered. Type declarations and type
+    re-exports are always kept (skeleton: layouts and classification), and
+    unreached concrete functions, bindings, tests, and comptime blocks are
+    removed before typechecking, so their errors and warnings surface only when
+    reached or under [--check-deps].
 
     Demand is a set of names, deliberately over-approximate: a declaration is
     kept when its name (or [Owner.name]) occurs anywhere in kept code, plus
@@ -50,3 +50,11 @@ val plan :
 
 val demand_key : demand -> string
 (** Stable cache-key fragment for a demand set. *)
+
+val demand_covers : demand -> demand -> bool
+(** [demand_covers have want]: a module already analyzed under [have] needs no
+    re-analysis for [want]. *)
+
+val demand_union : demand -> demand -> demand
+(** The demand covering both inputs; a module reached again under a wider demand
+    is re-analyzed under the union. *)

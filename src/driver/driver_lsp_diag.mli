@@ -1,12 +1,16 @@
 (** Editor diagnostics with compiler parity.
 
-    Diagnostics are produced by loading the document's whole import graph the
-    same way [va check] does: relative imports, manifest dependencies, and real
-    standard library sources, with transitive imports flattened into each
-    consumer and canonical module identity preserved. A member the compiler can
-    resolve therefore resolves in the editor, at any depth, and a broken
-    dependency reports one diagnostic on the import instead of a cascade of
-    missing-member errors in the importer.
+    Diagnostics are produced by loading the document's import graph the same way
+    [va check] does: relative imports, manifest dependencies, and real standard
+    library sources, with transitive imports flattened into each consumer and
+    canonical module identity preserved. Reachability matches [va check] too:
+    every own-package declaration is analyzed, while a dependency (the standard
+    library included) is analyzed only as reached from the document, so an
+    unreached broken declaration in a dependency reports when that file is
+    opened or under [va check --check-deps], not on every importer. A member the
+    compiler can resolve therefore resolves in the editor, at any depth, and a
+    broken reached dependency reports one diagnostic on the import instead of a
+    cascade of missing-member errors in the importer.
 
     Deliberate divergences from [va check]: open buffers win over disk,
     dependency warnings are published on the dependency itself rather than on

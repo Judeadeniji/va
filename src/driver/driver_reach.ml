@@ -14,6 +14,17 @@ let demand_key = function
   | All -> "*"
   | Names names -> String.concat "\x00" (List.sort_uniq compare names)
 
+let demand_covers have want =
+  match (have, want) with
+  | All, _ -> true
+  | _, All -> false
+  | Names have, Names want -> List.for_all (fun name -> List.mem name have) want
+
+let demand_union a b =
+  match (a, b) with
+  | All, _ | _, All -> All
+  | Names a, Names b -> Names (List.sort_uniq compare (a @ b))
+
 (* Names the compiler may reference without them appearing in kept
    source: cleanup/must-consume handling, vtable construction for the
    concrete-to-interface coercions, and synchronized validation. *)
