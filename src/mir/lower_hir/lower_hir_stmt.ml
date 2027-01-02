@@ -20,7 +20,7 @@ let rec bind_pattern ops st (pat : Hir.pattern) value =
           let elem =
             B.emit_value st "elem" sub.Hir.pty value.Mir.vprov
               (Mir.Extract (value, string_of_int i))
-              span
+              sub.Hir.pspan
           in
           bind_pattern ops st sub elem)
         pats
@@ -30,7 +30,7 @@ let rec bind_pattern ops st (pat : Hir.pattern) value =
           let elem =
             B.emit_value st field sub.Hir.pty value.Mir.vprov
               (Mir.Extract (value, field))
-              span
+              sub.Hir.pspan
           in
           bind_pattern ops st sub elem)
         fields
@@ -63,7 +63,7 @@ let rec assign_pattern ops st (pat : Hir.pattern) value =
           let elem =
             B.emit_value st "elem" sub.Hir.pty value.Mir.vprov
               (Mir.Extract (value, string_of_int i))
-              span
+              sub.Hir.pspan
           in
           assign_pattern ops st sub elem)
         pats
@@ -73,7 +73,7 @@ let rec assign_pattern ops st (pat : Hir.pattern) value =
           let elem =
             B.emit_value st field sub.Hir.pty value.Mir.vprov
               (Mir.Extract (value, field))
-              span
+              sub.Hir.pspan
           in
           assign_pattern ops st sub elem)
         fields

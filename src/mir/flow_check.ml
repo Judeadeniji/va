@@ -131,13 +131,7 @@ let check_exits ctx st (fn : Mir.fn) term =
       then
         match (slot_state st slot.Mir.sid).oblig with
         | Live o ->
-            if
-              not
-                (List.exists
-                   (fun (sp : Va_base.Span.t) ->
-                     sp.start_off = o.ospan.start_off)
-                   st.finished)
-            then report_oblig o "exit"
+            if not (List.mem o.oid st.finished) then report_oblig o "exit"
         | Maybe_live o -> report_oblig o "exit"
         | No_oblig | Consumed -> ())
     fn.Mir.fslots;
@@ -150,7 +144,7 @@ let check_exits ctx st (fn : Mir.fn) term =
               match List.assoc_opt vid st.origins with
               | Some sid -> (
                   match (slot_state st sid).oblig with
-                  | Live o2 | Maybe_live o2 -> o2.ospan = o.ospan
+                  | Live o2 | Maybe_live o2 -> o2.oid = o.oid
                   | Consumed -> true
                   | No_oblig -> false)
               | None -> false
@@ -159,18 +153,14 @@ let check_exits ctx st (fn : Mir.fn) term =
               List.exists
                 (fun slot ->
                   match (slot_state st slot.Mir.sid).oblig with
-                  | Live o2 | Maybe_live o2 -> o2.ospan = o.ospan
+                  | Live o2 | Maybe_live o2 -> o2.oid = o.oid
                   | Consumed -> false
                   | No_oblig -> false)
                 fn.Mir.fslots
             in
             if
               (not origin_live) && (not slot_covers)
-              && not
-                   (List.exists
-                      (fun (sp : Va_base.Span.t) ->
-                        sp.start_off = o.ospan.start_off)
-                      (st.finished @ st.covered))
+              && not (List.mem o.oid (st.finished @ st.covered))
             then report_oblig o "exit"
         | No_oblig | Consumed -> ())
     st.values
@@ -352,6 +342,7 @@ let check_fn target module_name mc decls out_params (fn : Mir.fn) =
           set_value st param
             (Live
                {
+                 oid = "v" ^ string_of_int param.Mir.vid;
                  ospan = param.Mir.vspan;
                  oname = param.Mir.vname;
                  oty = param.Mir.vty;

@@ -1,7 +1,17 @@
 open Va_base
 open Va_hir
 
-type obligation = { ospan : Span.t; oname : string; oty : Hir.ty; odepth : int }
+(* [oid] identifies one obligation across its copies (loads, stores,
+   extracts): finished/covered suppression keys on it, never on the
+   span alone, because sibling obligations can share a span (two
+   handles destructured from one pattern). *)
+type obligation = {
+  oid : string;
+  ospan : Span.t;
+  oname : string;
+  oty : Hir.ty;
+  odepth : int;
+}
 
 type oblig_state =
   | No_oblig
@@ -30,8 +40,9 @@ type state = {
   scope_depth : int;
   taken : (int * string * bool) list;
   extracted : (int * (int * string * oblig_state * Hir.ty)) list;
-  finished : Span.t list;
-  covered : Span.t list;
+  value_taken : (int * string list) list;
+  finished : string list;
+  covered : string list;
   zero_values : int list;
   defer_links : (int * int) list;
 }
