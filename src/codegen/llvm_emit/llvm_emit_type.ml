@@ -1,9 +1,15 @@
 open Va_hir
 open Va_mir
 
-type ctx = { target : Va_base.Target.t; decls : Mir.type_decl list }
+type ctx = {
+  target : Va_base.Target.t;
+  decls : Mir.type_decl list;
+  mc : Hir.must_consume_decl list;
+}
 
-let make ~target (m : Mir.module_) = { target; decls = m.Mir.mdecls }
+let make ~target (m : Mir.module_) =
+  { target; decls = m.Mir.mdecls; mc = m.Mir.mmust_consume }
+
 let ptr_bits ctx = ctx.target.Va_base.Target.ptr_bits
 
 let sanitize s =

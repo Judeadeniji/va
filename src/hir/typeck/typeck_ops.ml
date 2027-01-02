@@ -829,7 +829,8 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | _ ->
             arity_error 3;
             (None, None, []))
-    | "splat" | "drop_value" | "frozen_size" | "frozen_copy" -> (
+    | "splat" | "drop_value" | "zero_if_must_consume" | "frozen_size"
+    | "frozen_copy" -> (
         match args with
         | [ a; v ] -> (
             match type_arg_of a with
@@ -1183,9 +1184,9 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | _ ->
             arity_error 2;
             Hir.Ty_invalid)
-    | "drop_value" ->
+    | "drop_value" | "zero_if_must_consume" ->
         if ctx.unsafe_depth = 0 then
-          error ctx "E0400" span "@drop_value requires an unsafe block";
+          error ctx "E0400" span ("@" ^ name ^ " requires an unsafe block");
         Hir.Ty_void
     | "vec_load" | "vec_store" | "shuffle" | "select" | "reduce_add"
     | "reduce_mul" | "reduce_min" | "reduce_max" | "reduce_and" | "reduce_or"

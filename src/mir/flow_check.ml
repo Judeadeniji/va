@@ -39,6 +39,102 @@ let check_exits ctx st (fn : Mir.fn) term =
     | Mir.Trap _ | Mir.Resume_panic -> true
     | _ -> false
   in
+  (* A conditional insertion definition hands its [value]
+     parameter back to the caller on a failure return, so that
+     slot owes no finish on that path. On a success return the
+     value must already be stored in the container. *)
+  let hand_back_slot =
+    match conditional_op_of_name fn.Mir.fname with
+    | None -> None
+    | Some _ ->
+        let defs =
+          List.concat_map
+            (fun (block : Mir.block) ->
+              List.filter_map
+                (fun instr ->
+                  match instr.Mir.iresult with
+                  | Some result -> Some (result.Mir.vid, instr.Mir.idesc)
+                  | None -> None)
+                block.Mir.binstrs)
+            fn.Mir.fblocks
+        in
+        let value_slot =
+          List.find_map
+            (fun slot ->
+              if slot.Mir.sname = "value" then Some slot.Mir.sid else None)
+            fn.Mir.fslots
+        in
+        let failure_return =
+          match term.Mir.tdesc with
+          | Mir.Return (Some v) -> (
+              match List.assoc_opt v.Mir.vid defs with
+              | Some (Mir.Make_error_union (_, true)) -> true
+              | Some (Mir.Convert (u, _)) -> (
+                  match u.Mir.vty with
+                  | Hir.Ty_error | Hir.Ty_named _ -> true
+                  | Hir.Ty_error_union _ ->
+                      (* Converting a propagated error union on the
+                         [is_error] true edge: branch refinement has
+                         discharged the tested value there. *)
+                      value_oblig st u = No_oblig || value_oblig st u = Consumed
+                  | _ -> false)
+              | Some (Mir.Call _) ->
+                  (* Forwarding a conditional call result forwards
+                     the hand-back to this caller. Returning a
+                     propagated failure call result with [value]
+                     still live is the same hand-back. *)
+                  (match (value_slot, v.Mir.vty) with
+                    | Some sid, Hir.Ty_error_union _ -> (
+                        match (slot_state st sid).oblig with
+                        | Live _ -> true
+                        | _ -> false)
+                    | _ -> false)
+                  || List.exists
+                       (fun c ->
+                         c.c_result = v.Mir.vid
+                         &&
+                         match
+                           List.find_opt
+                             (fun slot -> slot.Mir.sid = c.c_slot)
+                             fn.Mir.fslots
+                         with
+                         | Some slot -> slot.Mir.sname = "value"
+                         | None -> false)
+                       st.conditionals
+              | Some (Mir.Const (Hir.Lit_bool, "false")) -> true
+              | Some (Mir.Load _) -> (
+                  (* The result reached the return through cleanup:
+                     a still-live [value] on an error-union return
+                     is the failure hand-back. A success return
+                     built in place is [Make_error_union] above and
+                     still reports a live value. *)
+                  match (value_slot, v.Mir.vty) with
+                  | Some sid, Hir.Ty_error_union _ -> (
+                      match (slot_state st sid).oblig with
+                      | Live _ -> true
+                      | _ -> false)
+                  | _ -> false)
+              | _ -> false)
+          | _ -> false
+        in
+        (* Success and failure edges joined through cleanup leave
+           [value] maybe-live at a return of the result the caller
+           checks: consumed on success, handed back on failure.
+           A plain live value at such a return is still a leak on
+           the success path and is reported. *)
+        let joined_maybe =
+          match (value_slot, term.Mir.tdesc) with
+          | Some sid, Mir.Return (Some v) -> (
+              match (slot_state st sid).oblig with
+              | Maybe_live _ -> (
+                  match v.Mir.vty with
+                  | Hir.Ty_error_union _ | Hir.Ty_bool -> true
+                  | _ -> false)
+              | _ -> false)
+          | _ -> false
+        in
+        if failure_return || joined_maybe then value_slot else None
+  in
   let report_oblig o where =
     let is_join_handle =
       match o.oty with Hir.Ty_join_handle _ -> true | _ -> false
@@ -50,8 +146,26 @@ let check_exits ctx st (fn : Mir.fn) term =
       && not (fn.Mir.fscope && is_join_handle)
     then
       report ctx
-        (diag "E0501" span
-           (if Mir.contains_allocator_owner_ty_in ctx.decls o.oty then
+        (diag "E0501"
+           (match
+              List.find_opt
+                (fun c -> c.c_oblig.oid = o.oid && not c.c_resolved)
+                st.conditionals
+            with
+           | Some c -> c.c_span
+           | None -> span)
+           (if
+              List.exists
+                (fun c -> c.c_oblig.oid = o.oid && not c.c_resolved)
+                st.conditionals
+            then
+              Printf.sprintf
+                "`%s` may still be yours if insertion failed, and the result \
+                 was never checked on this path. Check the result: on failure \
+                 `%s` is still yours to finish exactly once, on success the \
+                 container owns it"
+                o.oname o.oname
+            else if Mir.contains_allocator_owner_ty_in ctx.decls o.oty then
               Printf.sprintf
                 "`%s` is never finished on the %s path. Finish this %s exactly \
                  once with `unsafe { %s.deinit() }`, or transfer it to the \
@@ -122,6 +236,7 @@ let check_exits ctx st (fn : Mir.fn) term =
         (* The errdefer snapshot is the cleanup copy; the origin
            binding carries the obligation on the success path. *)
         (not (String.ends_with ~suffix:".errdefer" slot.Mir.sname))
+        && Some slot.Mir.sid <> hand_back_slot
         && Some slot.Mir.sid <> returned_slot
         && not
              (match returned_vid with
@@ -494,10 +609,72 @@ let check_fn target module_name mc decls out_params (fn : Mir.fn) =
         diags = [];
         out_params;
         borrow_receiver;
-        channel_internal =
-          List.exists
-            (fun prefix -> String.starts_with ~prefix fn.Mir.fname)
-            [ "Sender$"; "Receiver$"; "channel_" ];
+        container_internal =
+          (* A container or sync payload body, identified by the
+             defining module digest in the instantiation name (or
+             the module path prefix on a concrete method), never by
+             the owner name alone: a user type named [List] in
+             another module carries a different digest. *)
+          (let last =
+             match List.rev (String.split_on_char '.' fn.Mir.fname) with
+             | segment :: _ -> segment
+             | [] -> fn.Mir.fname
+           in
+           let hashes =
+             List.map
+               (fun m -> String.sub (Digest.to_hex (Digest.string m)) 0 8)
+               [
+                 "collections/src/list.va";
+                 "collections/src/map.va";
+                 "collections/src/string.va";
+                 "sync/src/mutex.va";
+                 "sync/src/rwlock.va";
+                 "sync/src/channel.va";
+               ]
+           in
+           match String.split_on_char '$' last with
+           | owner :: _method :: hash :: _
+             when List.mem hash hashes
+                  && List.mem owner
+                       [
+                         "List";
+                         "Map";
+                         "String";
+                         "Mutex";
+                         "RwLock";
+                         "Sender";
+                         "Receiver";
+                         "Channel";
+                         "UnboundedChannel";
+                       ] ->
+               true
+           | helper :: hash :: _
+             when List.mem hash hashes
+                  && List.exists
+                       (fun prefix -> String.starts_with ~prefix helper)
+                       [
+                         "list_";
+                         "map_";
+                         "mutex_";
+                         "rwlock_";
+                         "channel_";
+                         "sender_";
+                         "receiver_";
+                         "empty_retired_";
+                         "send_error";
+                       ] ->
+               true
+           | _ ->
+               List.exists
+                 (fun prefix -> String.starts_with ~prefix fn.Mir.fname)
+                 [
+                   "collections/src/list.va.";
+                   "collections/src/map.va.";
+                   "collections/src/string.va.";
+                   "sync/src/mutex.va.";
+                   "sync/src/rwlock.va.";
+                   "sync/src/channel.va.";
+                 ]);
         param_values = snd (param_derived mc decls module_name fn);
         borrow_loads;
         borrow_extracts;
@@ -546,18 +723,63 @@ let check_fn target module_name mc decls out_params (fn : Mir.fn) =
       match block.Mir.bterm.Mir.tdesc with
       | Mir.Jump (bid, args) -> [ (bid, args, out_state) ]
       | Mir.Branch (cond, t, targs, e, eargs, _) -> (
+          (* Conditional insertion: the failure edge hands the
+             element back to its binding, the success edge consumes
+             it. [is_error] true is failure; a boolean result true
+             is success. *)
+          let bool_conditional =
+            let defs =
+              List.filter_map
+                (fun instr ->
+                  match instr.Mir.iresult with
+                  | Some result -> Some (result.Mir.vid, instr.Mir.idesc)
+                  | None -> None)
+                block.Mir.binstrs
+            in
+            let vid, negated =
+              match List.assoc_opt cond.Mir.vid defs with
+              | Some (Mir.Unary (Va_syntax.Ast.Not, v)) -> (v.Mir.vid, true)
+              | _ -> (cond.Mir.vid, false)
+            in
+            if
+              List.exists
+                (fun c -> c.c_result = vid && c.c_bool)
+                out_state.conditionals
+            then Some (vid, negated)
+            else None
+          in
           match discharge_on_true cond with
           | Some (vid, false) ->
               [
-                (t, targs, discharge_value_id out_state vid);
-                (e, eargs, out_state);
+                ( t,
+                  targs,
+                  resolve_conditional
+                    (discharge_value_id out_state vid)
+                    vid false );
+                (e, eargs, resolve_conditional out_state vid true);
               ]
           | Some (vid, true) ->
               [
-                (t, targs, out_state);
-                (e, eargs, discharge_value_id out_state vid);
+                (t, targs, resolve_conditional out_state vid true);
+                ( e,
+                  eargs,
+                  resolve_conditional
+                    (discharge_value_id out_state vid)
+                    vid false );
               ]
-          | None -> [ (t, targs, out_state); (e, eargs, out_state) ])
+          | None -> (
+              match bool_conditional with
+              | Some (vid, false) ->
+                  [
+                    (t, targs, resolve_conditional out_state vid true);
+                    (e, eargs, resolve_conditional out_state vid false);
+                  ]
+              | Some (vid, true) ->
+                  [
+                    (t, targs, resolve_conditional out_state vid false);
+                    (e, eargs, resolve_conditional out_state vid true);
+                  ]
+              | None -> [ (t, targs, out_state); (e, eargs, out_state) ]))
       | Mir.Switch (_, cases, default) ->
           List.map (fun (_, bid) -> (bid, [], out_state)) cases
           @ [ (default, [], out_state) ]

@@ -3,6 +3,7 @@ open Va_mir
 module T = Llvm_emit_type
 module S = Llvm_emit_state
 module V = Llvm_emit_value
+module Abi = Llvm_emit_abi
 module Ast = Va_syntax.Ast
 
 let assign_typed st (result : Mir.value option) expr =
@@ -316,11 +317,85 @@ let binary st result op a b checked unwind =
              ll (S.operand st a) (S.operand st b))
       else checked_arith st result op a b checked unwind
 
+let base_name_of_path path =
+  match List.rev path with
+  | last :: _ -> (
+      match String.index_opt last '$' with
+      | Some i -> String.sub last 0 i
+      | None -> last)
+  | [] -> ""
+
+let annotated_decl_of ctx ty =
+  match ty with
+  | Hir.Ty_named path ->
+      let base = base_name_of_path path in
+      let identity = match path with id :: _ -> id | [] -> "" in
+      (* A generic instantiation reached through another generic
+         body carries only its mangled name ([List$<digest>$i32]),
+         and a user type named in the main module may carry only its
+         plain name, with no module identity segment. The finisher names of
+         every declaration with that base name are then candidates;
+         the finisher function itself is still selected by exact
+         receiver type, so a same-named type from another module
+         cannot be finished by the wrong function. *)
+      let single_segment = match path with [ _ ] -> true | _ -> false in
+      if single_segment then
+        match
+          List.filter
+            (fun (d : Hir.must_consume_decl) ->
+              match d.mc_path with
+              | [ _; decl_name ] -> decl_name = base
+              | _ -> false)
+            ctx.T.mc
+        with
+        | [] -> None
+        | first :: rest ->
+            Some
+              {
+                first with
+                Hir.mc_finishers =
+                  List.sort_uniq compare
+                    (List.concat_map
+                       (fun (d : Hir.must_consume_decl) -> d.mc_finishers)
+                       (first :: rest));
+              }
+      else
+        List.find_opt
+          (fun (d : Hir.must_consume_decl) ->
+            match d.mc_path with
+            | [ decl_module; decl_name ] ->
+                decl_name = base
+                && (decl_module = identity
+                   || List.exists
+                        (fun pkg ->
+                          Mir.identity_in_package pkg decl_module
+                          && Mir.identity_in_package pkg identity)
+                        [
+                          "collections";
+                          "sync";
+                          "fs";
+                          "process";
+                          "backdrop";
+                          "mem";
+                          "testing";
+                          "thread";
+                        ])
+            | _ -> false)
+          ctx.T.mc
+  | _ -> None
+
 (* Drop a transferable value (decision 0088): sync handles decref and
    free at zero, JoinHandle detaches, CancelSource closes,
    OwnedBackdrop releases one ownership reference (only the final
-   release cancels), aggregates recurse. Other values need no
-   drop. *)
+   release cancels), aggregates recurse. An annotated must-consume
+   value finishes through its own receiver-only finisher, which is
+   how a container element that is itself a container, a string, a
+   sync payload holder, or a user handle is finished exactly once
+   by container teardown. A file closes its descriptor and a close
+   error is discarded because the handle is consumed either way; a
+   child is killed with SIGKILL and reaped, because waiting alone
+   could block teardown forever on a child that never exits. Other
+   values need no drop. *)
 let rec emit_drop st ty op =
   let ctx = st.S.env.ctx in
   let extract idx field_ty =
@@ -332,6 +407,107 @@ let rec emit_drop st ty op =
     v
   in
   let align_up n a = if a <= 1 then n else (n + a - 1) / a * a in
+
+  let annotated_decl ty = annotated_decl_of ctx ty in
+  let rec contains_drop seen ty =
+    Mir.is_must_consume_ty_in ctx.T.decls ty
+    || annotated_decl ty <> None
+    ||
+    match ty with
+    | Hir.Ty_named path -> (
+        (not (List.mem path seen))
+        &&
+        match Mir.decl_fields_reexport ctx.T.decls path with
+        | Some tys -> List.exists (contains_drop (path :: seen)) tys
+        | None -> false)
+    | Hir.Ty_optional inner
+    | Hir.Ty_array (_, inner)
+    | Hir.Ty_vec (inner, _)
+    | Hir.Ty_range inner
+    | Hir.Ty_error_union (inner, _) ->
+        contains_drop seen inner
+    | Hir.Ty_tuple members | Hir.Ty_union members ->
+        List.exists (contains_drop seen) members
+    | Hir.Ty_record fields ->
+        List.exists (fun (_, t, _) -> contains_drop seen t) fields
+    | _ -> false
+  in
+  (* The receiver-only finisher for an annotated type, as a function
+     in this program. Generic finishers reach the program because
+     checking a [@drop_value] of the element type instantiates the
+     finisher; concrete finishers are kept reachable by the
+     annotation that names them. [deinit] is preferred when several
+     finishers qualify, then declaration order. *)
+  let finisher_fn ty =
+    match annotated_decl ty with
+    | None -> None
+    | Some decl -> (
+        let base =
+          base_name_of_path (match ty with Hir.Ty_named p -> p | _ -> [])
+        in
+        let candidates =
+          List.filter_map
+            (fun (name, fn) ->
+              let last =
+                match List.rev (String.split_on_char '.' name) with
+                | segment :: _ -> segment
+                | [] -> name
+              in
+              match String.split_on_char '$' last with
+              | owner :: method_name :: _
+                when owner = base && List.mem method_name decl.mc_finishers -> (
+                  match fn.Mir.fparams with
+                  | [ param ] when param.Mir.vty = ty ->
+                      Some (method_name, name, fn, false)
+                  | [ param ] when param.Mir.vty = Hir.Ty_pointer ty ->
+                      Some (method_name, name, fn, true)
+                  | _ -> None)
+              | _ -> None)
+            st.S.env.S.local_fns
+        in
+        let rank (method_name, _, _, _) =
+          if method_name = "deinit" then 0
+          else
+            1
+            + Option.value ~default:99
+                (List.find_index (fun f -> f = method_name) decl.mc_finishers)
+        in
+        match List.sort (fun a b -> compare (rank a) (rank b)) candidates with
+        | best :: _ -> Some best
+        | [] -> None)
+  in
+  let emit_finisher ty op =
+    match finisher_fn ty with
+    | None -> false
+    | Some (_, name, fn, pointer_receiver) ->
+        let arg =
+          if pointer_receiver || Abi.is_large_internal ctx ty then (
+            let slot = S.fresh st in
+            S.line st
+              (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx ty));
+            S.line st
+              (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx ty) op slot);
+            "ptr " ^ slot)
+          else Printf.sprintf "%s %s" (T.llvm_ty ctx ty) op
+        in
+        let symbol = T.fn_symbol name in
+        (if Abi.is_large_internal ctx fn.Mir.fret then (
+           let slot = S.fresh st in
+           S.line st
+             (Printf.sprintf "  %s = alloca %s" slot
+                (T.llvm_ty ctx fn.Mir.fret));
+           S.line st
+             (Printf.sprintf "  call void @%s(ptr %s, %s)" symbol slot arg))
+         else if fn.Mir.fret = Hir.Ty_void then
+           S.line st (Printf.sprintf "  call void @%s(%s)" symbol arg)
+         else
+           let r = S.fresh st in
+           S.line st
+             (Printf.sprintf "  %s = call %s @%s(%s)" r
+                (T.llvm_ty ctx fn.Mir.fret)
+                symbol arg));
+        true
+  in
   (* Enum and union payloads live in a byte array after the tag:
      spill the value, then load and drop the active payload fields
      selected by tag. *)
@@ -347,7 +523,7 @@ let rec emit_drop st ty op =
     let tag = extract 0 ty in
     List.iter
       (fun (idx, field_tys) ->
-        if List.exists (Mir.is_must_consume_ty_in ctx.T.decls) field_tys then (
+        if List.exists (contains_drop []) field_tys then (
           let cond = S.fresh st in
           S.line st (Printf.sprintf "  %s = icmp eq i32 %s, %d" cond tag idx);
           let drop_label = S.fresh_label st "drop_case" in
@@ -379,6 +555,21 @@ let rec emit_drop st ty op =
       cases
   in
   match ty with
+  | Hir.Ty_named _
+    when Mir.is_package_ty "fs" "File" ty
+         || Mir.is_package_ty "fs" "FileReader" ty
+         || Mir.is_package_ty "fs" "FileWriter" ty ->
+      let fd = extract 0 ty in
+      let r = S.fresh st in
+      S.line st (Printf.sprintf "  %s = call i64 @__va_host_close(i64 %s)" r fd)
+  | Hir.Ty_named _ when Mir.is_package_ty "process" "Child" ty ->
+      let pid = extract 0 ty in
+      let r = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = call i64 @__va_host_kill(i64 %s, i64 9)" r pid);
+      let r = S.fresh st in
+      S.line st (Printf.sprintf "  %s = call i64 @__va_host_wait(i64 %s)" r pid)
+  | Hir.Ty_named _ when emit_finisher ty op -> ()
   | Hir.Ty_named path when Mir.is_sync_handle_ty ty ->
       let token = extract 0 ty in
       let state = S.fresh st in
@@ -567,6 +758,19 @@ let intrinsic st result name ty_arg field args unwind =
            desc (S.operand st a) (S.operand st dst))
   | "drop_value", [ a ], _ ->
       emit_drop st (Option.value ty_arg ~default:a.Mir.vty) (S.operand st a)
+  | "zero_if_must_consume", [ a ], _ -> (
+      (* Clear a vacated container slot, but only when the element
+         carries an obligation: plain elements keep the documented
+         stale-contents quarantine reading, while a stale handle
+         slot must not resurrect a finished handle. *)
+      match ty_arg with
+      | Some ty
+        when Mir.is_must_consume_ty_in ctx.T.decls ty
+             || annotated_decl_of ctx ty <> None ->
+          S.line st
+            (Printf.sprintf "  store %s zeroinitializer, ptr %s"
+               (T.llvm_ty ctx ty) (S.operand st a))
+      | _ -> ())
   | "variant_of", a :: names, Some _ when names <> [] ->
       (* Args after the enum value are the variant name strings in
          tag order, plus a fallback last. Select by tag. *)

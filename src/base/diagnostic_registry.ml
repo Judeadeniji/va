@@ -213,11 +213,17 @@ let registry =
        reference into internal state, and touch shared state only        \
        through synchronized operations." );
     ( "E0517",
-      "This container cannot preserve the obligation to finish each handle it \
-       holds exactly once, so a handle inside it could be forgotten or copied \
-       out and finished twice. Keep each handle in its own named binding, or \
-       in a struct or tuple with a named field for each handle, and finish \
-       each one explicitly." );
+      "This container form cannot preserve the obligation to finish each \
+       handle it holds exactly once. An owning container, mutex, rwlock, or \
+       channel admits a must-consume element with a receiver-only finisher and \
+       finishes every remaining element at teardown. A handle retained in an \
+       optional or error union, an unannotated aggregate containing a handle, \
+       a handle under a slice, a must-consume map key, a handle in fixed \
+       storage, and a handle payload that is copied out on read stay rejected, \
+       as do operations that copy an admitted element out while the container \
+       keeps it. Store the handle itself as the element, annotate the \
+       aggregate with a finisher, or keep each handle in its own named binding \
+       and finish it explicitly." );
     ( "E0518",
       "This handle cannot be stored or moved there yet, because the obligation \
        to finish it exactly once could be lost: it could be forgotten, left \

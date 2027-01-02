@@ -467,6 +467,101 @@ let type_shaped_operand st subst locals (e : Ast.expr) =
       | _ -> false)
   | _ -> false
 
+(* [@drop_value(T, value)] finishes an annotated must-consume value
+   through its receiver-only finisher. That finisher is a generic
+   instantiation when [T] is a container or another generic handle,
+   and no call site names it, so checking the drop instantiates it
+   here: container teardown of [List(List(i32))] instantiates
+   [List(i32).deinit], whose own drop instantiates the next level.
+   Concrete finishers need no instantiation; the annotation naming
+   them keeps them reachable. Aggregates recurse to the annotated
+   types inside them, matching the generated drop. *)
+let instantiate_drop_finishers ops st depth span (ty : Ast.ty) =
+  let last_name path =
+    match List.rev path with id :: _ -> id.Ast.name | [] -> ""
+  in
+  let base_name name =
+    match String.index_opt name '$' with
+    | Some i -> String.sub name 0 i
+    | None -> name
+  in
+  let receiver_only (t : template) =
+    let value_params =
+      List.filter
+        (fun (p : Ast.param) ->
+          match p.pty with Some ty -> not (is_type_ty ty) | None -> true)
+        t.tsig.params
+    in
+    List.length value_params = 1
+  in
+  let instantiate_for owner targs =
+    let decls =
+      List.filter
+        (fun (d : Hir.must_consume_decl) ->
+          match d.mc_path with
+          | [ _; decl_name ] -> decl_name = owner
+          | _ -> false)
+        st.must_consume_decls
+    in
+    let finishers =
+      List.concat_map (fun (d : Hir.must_consume_decl) -> d.mc_finishers) decls
+    in
+    let finishers =
+      if List.mem "deinit" finishers then
+        "deinit" :: List.filter (fun f -> f <> "deinit") finishers
+      else finishers
+    in
+    List.iter
+      (fun finisher ->
+        List.iter
+          (fun (t : template) ->
+            if
+              t.tname = owner ^ "$" ^ finisher
+              && receiver_only t
+              && List.length t.ttype_params = List.length targs
+            then ignore (ops.instantiate_fn st depth t targs span))
+          st.templates)
+      finishers
+  in
+  let rec walk seen (ty : Ast.ty) =
+    match ty.tdesc with
+    | Ast.Ty_applied (path, args) ->
+        instantiate_for (base_name (last_name path)) args;
+        List.iter (walk seen) args
+    | Ast.Ty_name path -> (
+        let last = last_name path in
+        match List.assoc_opt last st.struct_insts with
+        | Some (key, args) ->
+            let owner =
+              match template_of_key st key with
+              | Some t -> base_name t.tname
+              | None -> base_name last
+            in
+            instantiate_for owner args;
+            List.iter (walk seen) args
+        | None -> (
+            instantiate_for (base_name last) [];
+            if not (List.mem last seen) then
+              let seen = last :: seen in
+              match List.assoc_opt last st.aliases with
+              | Some target -> walk seen target
+              | None -> (
+                  match List.assoc_opt last st.structs with
+                  | Some fields ->
+                      List.iter (fun (f : Ast.field) -> walk seen f.fty) fields
+                  | None -> ())))
+    | Ast.Ty_optional inner | Ast.Ty_array (_, inner) -> walk seen inner
+    | Ast.Ty_tuple members | Ast.Ty_union members ->
+        List.iter (walk seen) members
+    | Ast.Ty_record fields ->
+        List.iter (fun (f : Ast.field) -> walk seen f.fty) fields
+    | Ast.Ty_slice _ | Ast.Ty_pointer _ | Ast.Ty_many_pointer _
+    | Ast.Ty_sentinel_pointer _ | Ast.Ty_fn _ | Ast.Ty_error | Ast.Ty_literal _
+    | Ast.Ty_null | Ast.Ty_invalid ->
+        ()
+  in
+  walk [] ty
+
 let rec transform_expr_expected ops st depth subst (locals : locals)
     (expected : Ast.ty option) (e : Ast.expr) : Ast.expr =
   let mk desc = { Ast.edesc = desc; espan = e.espan } in
@@ -698,28 +793,33 @@ let rec transform_expr_expected ops st depth subst (locals : locals)
             (Ast.Expr_intrinsic (id, List.map (fun (a : Ast.expr) -> go a) args))
       )
   | Ast.Expr_intrinsic (id, args) ->
-      mk
-        (Ast.Expr_intrinsic
-           ( id,
-             List.map
-               (fun (a : Ast.expr) ->
-                 match a.edesc with
-                 | Ast.Expr_type ty ->
-                     {
-                       Ast.edesc = Ast.Expr_type (ops.ty st depth subst ty);
-                       espan = a.espan;
-                     }
-                 | Ast.Expr_name [ tid ] when List.mem_assoc tid.name subst ->
-                     {
-                       Ast.edesc = Ast.Expr_type (List.assoc tid.name subst);
-                       espan = a.espan;
-                     }
-                 | _ when id.name = "type_eq" -> (
-                     match type_operand ops st depth subst locals a with
-                     | Some ty_expr -> ty_expr
-                     | None -> go a)
-                 | _ -> go a)
-               args ))
+      let transformed =
+        List.map
+          (fun (a : Ast.expr) ->
+            match a.edesc with
+            | Ast.Expr_type ty ->
+                {
+                  Ast.edesc = Ast.Expr_type (ops.ty st depth subst ty);
+                  espan = a.espan;
+                }
+            | Ast.Expr_name [ tid ] when List.mem_assoc tid.name subst ->
+                {
+                  Ast.edesc = Ast.Expr_type (List.assoc tid.name subst);
+                  espan = a.espan;
+                }
+            | _ when id.name = "type_eq" -> (
+                match type_operand ops st depth subst locals a with
+                | Some ty_expr -> ty_expr
+                | None -> go a)
+            | _ -> go a)
+          args
+      in
+      (if id.name = "drop_value" then
+         match transformed with
+         | { Ast.edesc = Ast.Expr_type ty; _ } :: _ ->
+             instantiate_drop_finishers ops st depth e.espan ty
+         | _ -> ());
+      mk (Ast.Expr_intrinsic (id, transformed))
   | Ast.Expr_type ty -> mk (Ast.Expr_type (ops.ty st depth subst ty))
   | Ast.Expr_unsafe b ->
       mk (Ast.Expr_unsafe (ops.block_expected st depth subst locals expected b))
@@ -1737,18 +1837,15 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
                   match assoc_ret path type_args with
                   | Some _ as ty -> ty
                   | None ->
+                      (* Every written type argument counts, including
+                         qualified and applied ones ([collections.String],
+                         [collections.List(i32)]): dropping one truncates
+                         the receiver type and every generic method on
+                         the binding then fails to resolve. *)
                       let targs =
                         List.filter_map
                           (fun (a : Ast.arg) ->
-                            match a.arg_expr.edesc with
-                            | Ast.Expr_type ty -> Some ty
-                            | Ast.Expr_name p ->
-                                Some
-                                  {
-                                    Ast.tdesc = Ast.Ty_name p;
-                                    tspan = a.arg_expr.espan;
-                                  }
-                            | _ -> None)
+                            ops.type_arg st 0 subst a.arg_expr)
                           type_args
                       in
                       if targs = [] then None
@@ -1763,13 +1860,65 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
                           })
               | None -> None)
           | Ast.Expr_name _ | Ast.Expr_field _ -> (
-              (* Imported plain function ([fs.read_file(...)]): its
-                 declared return type is the receiver type. *)
-              match path_of_expr base with
-              | Some path ->
-                  Typeck_generic_imported.lookup_fn_ret st
-                    (path @ [ method_id.name ])
-              | None -> None)
+              (* A method call on a binding ([m.share()],
+                 [m.replace(...)]) returns the method template's
+                 declared return type at the receiver's type
+                 arguments, so methods on the result resolve. An
+                 imported plain function ([fs.read_file(...)])
+                 likewise returns its declared return type. *)
+              let from_method =
+                match receiver_ty ops st subst locals base with
+                | Some base_ty -> (
+                    let owner_args =
+                      match base_ty.Ast.tdesc with
+                      | Ast.Ty_applied (path, args) ->
+                          Some
+                            ( (match List.rev path with
+                              | id :: _ -> id.Ast.name
+                              | [] -> ""),
+                              args )
+                      | Ast.Ty_name path -> (
+                          match List.rev path with
+                          | id :: _ -> (
+                              match String.split_on_char '$' id.Ast.name with
+                              | owner :: _ :: _ -> (
+                                  match
+                                    List.assoc_opt id.Ast.name st.struct_insts
+                                  with
+                                  | Some (_, args) -> Some (owner, args)
+                                  | None -> Some (owner, []))
+                              | _ -> Some (id.Ast.name, []))
+                          | [] -> Some ("", []))
+                      | _ -> None
+                    in
+                    match owner_args with
+                    | Some (owner, args) -> (
+                        match
+                          List.find_opt
+                            (fun t ->
+                              t.tname = owner ^ "$" ^ method_id.name
+                              && List.length t.ttype_params = List.length args)
+                            st.templates
+                        with
+                        | Some t ->
+                            let subst =
+                              List.map2
+                                (fun (pname, _) arg -> (pname, arg))
+                                t.ttype_params args
+                            in
+                            Option.map (subst_written_ty subst) t.tsig.ret
+                        | None -> None)
+                    | None -> None)
+                | None -> None
+              in
+              match from_method with
+              | Some _ as ty -> ty
+              | None -> (
+                  match path_of_expr base with
+                  | Some path ->
+                      Typeck_generic_imported.lookup_fn_ret st
+                        (path @ [ method_id.name ])
+                  | None -> None))
           | _ -> None)
       | _ -> (
           match path_of_expr callee with

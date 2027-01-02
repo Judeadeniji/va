@@ -1,15 +1,14 @@
-(** Rejection of must-consume element types in containers that cannot preserve
-    the obligation to finish each handle exactly once.
+(** Container formation and operation gate for must-consume elements.
 
-    The check runs at generic instantiation: forming [collections.List(T)],
-    [collections.Map(K, V)], [collections.Entry(K, V)], or a sync payload type
-    ([Mutex]/[RwLock]/[OnceValue]/[Frozen]/[View]) with a type argument that
-    contains a must-consume handle at any depth is error E0517. Channel
-    formations ([Channel], [UnboundedChannel], [Sender], [Receiver],
-    [SendError]) are rejected only when the element contains [fs.File] or
-    [process.Child], because a queued file or child would be discarded without
-    being finished, while the other handles are finished when a queued value is
-    dropped.
+    Owning containers ([List], [Map] values, [String], [Bytes]),
+    [Mutex]/[RwLock] payloads, and channels admit a must-consume element with a
+    receiver-only finisher, including a nested owning container, and teardown
+    finishes every remaining element exactly once. Error E0517 rejects the forms
+    teardown cannot finish: a handle retained in an optional or error union, an
+    unannotated aggregate containing a handle, a handle under a slice, an
+    allocator owner, a must-consume map key, any handle in fixed storage, any
+    handle payload in [OnceValue]/[Frozen]/[View] (copied out on read), and
+    copy-out or payload-place operations on an admitted handle element.
 
     A type argument that still contains an unresolved type parameter does not
     fire: generic definitions are accepted and the check fires at the concrete
@@ -44,3 +43,11 @@ val ast_of_hir_ty : Hir.ty -> Va_syntax.Ast.ty
 (** Convert a declaration-registry type to the AST shape the containment
     predicate walks. Only containment structure is preserved; this is not a
     general type conversion. *)
+
+val container_kind :
+  Typeck_generic_state.state -> string list -> [ `Owning | `Fixed ] option
+(** Owning or fixed collections container named by a written path, resolved
+    through aliases and instantiation mangling. *)
+
+val is_annotated_path : Typeck_generic_state.state -> string list -> bool
+(** Annotated must-consume type named by a written path. *)

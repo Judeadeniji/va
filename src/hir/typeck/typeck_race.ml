@@ -650,24 +650,34 @@ let rec payload_classify ctx kind ~seen ty : string option =
   | Hir.Ty_named path -> (
       let path = canonical ctx path in
       let base = named_base path in
+      let collections_container =
+        List.mem "collections" path
+        || List.exists
+             (fun seg ->
+               match String.split_on_char '$' seg with
+               | _ :: hash :: _ -> T.package_hash_matches ctx "collections" hash
+               | _ -> false)
+             path
+      in
       if
-        List.mem base
-          [
-            "List";
-            "FixedList";
-            "Map";
-            "FixedMap";
-            "String";
-            "FixedString";
-            "Bytes";
-            "FixedBytes";
-          ]
+        collections_container
+        && List.mem base
+             [ "FixedList"; "FixedMap"; "FixedString"; "FixedBytes" ]
       then
         bad
-          "it contains a container, which is rejected here until allocation \
-           handles make containers transferable; send elements, use \
-           BytesChannel, share a Frozen snapshot, or keep the container in one \
-           thread and send it commands"
+          "it contains a fixed-storage container, which aliases a caller \
+           buffer; use the owning container, whose teardown finishes its \
+           elements exactly once"
+      else if
+        collections_container
+        && List.mem base [ "List"; "Map"; "String"; "Bytes" ]
+      then
+        match kind with
+        | Deep_copyable ->
+            bad
+              "it contains an owning container, which cannot be copied out of \
+               this primitive without aliasing its storage"
+        | Crossable | Transferable -> None
       else if is_sync_handle_path path then
         match kind with
         | Transferable -> None
@@ -681,7 +691,10 @@ let rec payload_classify ctx kind ~seen ty : string option =
              ^ "`), which moves once and cannot be copied into a payload")
       else if is_named ctx path single_thread_owner_names then
         bad (owner_reason path)
-      else if is_named ctx path handle_names then bad payload_reason
+      else if is_named ctx path handle_names then
+        match kind with
+        | Deep_copyable -> bad payload_reason
+        | Crossable | Transferable -> None
       else if is_named ctx path [ [ "backdrop"; "Backdrop" ] ] then
         bad
           "it contains a Backdrop view, which is frame-bound and cannot be \
@@ -697,6 +710,21 @@ let rec payload_classify ctx kind ~seen ty : string option =
       then
         match kind with
         | Deep_copyable -> bad "it contains an allocator or atomic"
+        | Crossable | Transferable -> None
+      else if
+        Typeck_must_consume.is_annotated_named ctx path
+        && not (is_named ctx path owner_names)
+      then
+        (* An annotated handle owns its fields through its finisher.
+           It moves into the payload once and payload teardown, a
+           queued discard, or a send-error return finishes or
+           returns it exactly once. Copy-out payloads are rejected
+           by the container gate before this classification. *)
+        match kind with
+        | Deep_copyable ->
+            bad
+              "it contains a must-consume handle, which cannot be copied out \
+               of this primitive"
         | Crossable | Transferable -> None
       else if List.mem path seen then None
       else
@@ -735,7 +763,8 @@ let sync_error ctx span msg = error ctx "E0515" span msg
 let check_payload ctx span what kind ty =
   if must_consume_in_unsupported ctx ~seen:[] ty then
     report_handle ctx span what unsupported_reason
-  else if contains_handle ctx ty then report_handle ctx span what payload_reason
+  else if kind = Deep_copyable && contains_handle ctx ty then
+    report_handle ctx span what payload_reason
   else if Typeck_backdrop.contains ctx ty then
     Typeck_backdrop.report ctx span
       "stored in a channel or synchronization payload"

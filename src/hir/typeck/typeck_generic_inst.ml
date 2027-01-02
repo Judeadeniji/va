@@ -262,21 +262,23 @@ and check_sync_type_arg st (t : template) targs span =
               else if last = "str" && kind <> `Deep then
                 Some "a `str` view may point into mutable storage"
               else if
-                List.mem last
-                  [
-                    "List";
-                    "FixedList";
-                    "Map";
-                    "FixedMap";
-                    "String";
-                    "FixedString";
-                    "Bytes";
-                    "FixedBytes";
-                  ]
+                Typeck_container_gate.container_kind st names = Some `Fixed
               then
                 Some
-                  "a container is rejected here until allocation \
-                   handles                    make containers transferable"
+                  "a fixed-storage container aliases a caller buffer, so it \
+                   cannot be stored here; use the owning container, whose \
+                   teardown finishes its elements exactly once"
+              else if
+                Typeck_container_gate.container_kind st names = Some `Owning
+                && (kind = `Deep || t.tname = "OnceValue")
+              then
+                Some
+                  "an owning container cannot be copied out of this primitive, \
+                   because the copy would alias the same storage and duplicate \
+                   the obligation to finish it"
+              else if
+                Typeck_container_gate.container_kind st names = Some `Owning
+              then None
               else if
                 List.mem last
                   [
@@ -297,6 +299,13 @@ and check_sync_type_arg st (t : template) targs span =
                 && kind <> `Transferable
               then
                 Some ("a `" ^ last ^ "` cannot be stored inside this primitive")
+              else if Typeck_container_gate.is_annotated_path st names then
+                (* An annotated handle owns its fields through its
+                   finisher: the payload moves once and teardown
+                   finishes it exactly once, so its internal storage
+                   is not walked here. The container gate has already
+                   rejected retained and unannotated aggregate forms. *)
+                None
               else
                 match List.assoc_opt last st.structs with
                 | Some fields ->
@@ -313,10 +322,28 @@ and check_sync_type_arg st (t : template) targs span =
           | Ast.Ty_applied (path, args) ->
               let names = List.map (fun i -> i.Ast.name) path in
               let last = match List.rev names with x :: _ -> x | [] -> "" in
-              if List.mem last [ "List"; "FixedList"; "Map"; "FixedMap" ] then
+              if Typeck_container_gate.container_kind st names = Some `Fixed
+              then
                 Some
-                  "a container is rejected here until allocation \
-                   handles                    make containers transferable"
+                  "a fixed-storage container aliases a caller buffer, so it \
+                   cannot be stored here; use the owning container, whose \
+                   teardown finishes its elements exactly once"
+              else if
+                Typeck_container_gate.container_kind st names = Some `Owning
+                && (kind = `Deep || t.tname = "OnceValue")
+              then
+                Some
+                  "an owning container cannot be copied out of this primitive, \
+                   because the copy would alias the same storage and duplicate \
+                   the obligation to finish it"
+              else if
+                Typeck_container_gate.container_kind st names = Some `Owning
+              then
+                (* The container itself transfers once; its element
+                   types still classify, so a slice or pointer element
+                   that aliases outside storage stays rejected. A
+                   must-consume key is rejected by the container gate. *)
+                List.find_map bad args
               else if
                 List.mem last
                   [

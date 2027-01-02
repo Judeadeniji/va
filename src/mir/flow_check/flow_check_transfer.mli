@@ -45,6 +45,22 @@ type state = {
   covered : string list;
   zero_values : int list;
   defer_links : (int * int) list;
+  (* Conditional transfers: an insertion that can fail hands the
+     element back to the caller's binding on the failure edge and
+     consumes it on the success edge. Keyed by the result value id;
+     [c_result_slot] records where the result was stored so a load
+     of that slot resolves the same transfer. *)
+  conditionals : conditional list;
+}
+
+and conditional = {
+  c_result : int;
+  c_result_slot : int option;
+  c_slot : int;
+  c_oblig : obligation;
+  c_bool : bool;
+  c_span : Span.t;
+  c_resolved : bool;
 }
 
 type ctx = {
@@ -56,7 +72,7 @@ type ctx = {
   mutable diags : Diagnostic.t list;
   out_params : (string * int list) list;
   borrow_receiver : bool;
-  channel_internal : bool;
+  container_internal : bool;
   param_values : int list;
   borrow_loads : int list;
   borrow_extracts : int list;
@@ -77,3 +93,6 @@ val report : ctx -> Diagnostic.t -> unit
 val transfer_instr : ctx -> state -> Mir.instr -> state
 val discharge_value_id : state -> int -> state
 val return_covers_slot : ctx -> state -> int -> int -> bool
+
+val conditional_op_of_name : string -> (int * bool) option
+val resolve_conditional : state -> int -> bool -> state

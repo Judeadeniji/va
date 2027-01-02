@@ -3,7 +3,11 @@ open Va_mir
 
 (** MIR/HIR type -> LLVM type layout (Phase 4, D-CMP-3). Pure. *)
 
-type ctx = { target : Va_base.Target.t; decls : Mir.type_decl list }
+type ctx = {
+  target : Va_base.Target.t;
+  decls : Mir.type_decl list;
+  mc : Hir.must_consume_decl list;
+}
 
 val make : target:Va_base.Target.t -> Mir.module_ -> ctx
 val ptr_bits : ctx -> int

@@ -72,6 +72,37 @@ let prune_mir (m : Mir.module_) : Mir.module_ =
                 | Mir.Closure (name, _) -> mark_reference [ name ]
                 | Mir.Global_ref path ->
                     Hashtbl.replace globals_used (String.concat "." path) ()
+                | Mir.Intrinsic ("drop_value", _, _, _) ->
+                    (* Generated drop finishes an annotated element
+                       through its receiver-only finisher, which no
+                       call site names: keep every finisher function
+                       in the program reachable from a drop. Keeping
+                       an extra finisher is safe; dropping a called
+                       one would leak the element. *)
+                    List.iter
+                      (fun (candidate : Mir.fn) ->
+                        let last =
+                          match
+                            List.rev
+                              (String.split_on_char '.' candidate.Mir.fname)
+                          with
+                          | segment :: _ -> segment
+                          | [] -> candidate.Mir.fname
+                        in
+                        match String.split_on_char '$' last with
+                        | owner :: method_name :: _
+                          when List.length candidate.Mir.fparams = 1
+                               && List.exists
+                                    (fun (d : Va_hir.Hir.must_consume_decl) ->
+                                      match d.mc_path with
+                                      | [ _; decl_name ] ->
+                                          decl_name = owner
+                                          && List.mem method_name d.mc_finishers
+                                      | _ -> false)
+                                    m.Mir.mmust_consume ->
+                            mark candidate.Mir.fname
+                        | _ -> ())
+                      m.Mir.mfns
                 | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _
                 | Mir.Load _ | Mir.Store _ | Mir.Load_ptr _ | Mir.Store_ptr _
                 | Mir.Addr_of _ | Mir.Field_addr _ | Mir.Index_addr _
