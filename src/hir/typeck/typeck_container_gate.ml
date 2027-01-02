@@ -177,6 +177,36 @@ let is_user_annotated st names =
   is_annotated st names
   && match path_pkg st names with Some _ -> false | None -> true
 
+(* A generic instantiation reaches the gate under its mangled name
+   ([List$<hash>]), which carries no module path: resolve it through
+   the instantiation registry to its template and check the
+   template against the annotated declarations. This is what makes
+   [List(List(i32))] and [Map(i64, List(i32))] must-consume
+   elements now that the owning containers are annotated. *)
+let annotated_instantiation st last =
+  match List.assoc_opt last st.struct_insts with
+  | Some (key, args) -> (
+      match template_of_key st key with
+      | Some template
+        when List.exists
+               (fun (d : Hir.must_consume_decl) ->
+                 match d.mc_path with
+                 | [ decl_module; decl_name ] ->
+                     decl_name = base_name template.tname
+                     && (Some decl_module = template.tmodule
+                        ||
+                        match
+                          ( pkg_of_identity decl_module,
+                            Option.bind template.tmodule pkg_of_identity )
+                        with
+                        | Some a, Some b -> a = b
+                        | _ -> false)
+                 | _ -> false)
+               st.must_consume_decls ->
+          Some (template, args)
+      | Some _ | None -> None)
+  | None -> None
+
 type handle = { display : string; file_child : bool; noun : string }
 
 let sync_handle_bases =
@@ -348,6 +378,35 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
             {
               display = pretty_ty st ty;
               file_child = is_user_annotated st names;
+              noun = "handle";
+            }
+      else if annotated_instantiation st last <> None then
+        let template, args = Option.get (annotated_instantiation st last) in
+        let user = template_pkg template = None in
+        if file_child_only && not user then find_all args
+        else
+          Some
+            {
+              display =
+                (match
+                   List.find_opt
+                     (fun (name, _, _) -> name = last)
+                     st.instantiations
+                 with
+                | Some (_, display, _) -> display
+                | None -> pretty_ty st ty);
+              file_child = user;
+              noun = "handle";
+            }
+      else if pkg = Some "collections" && last = "Bytes" then
+        (* [Bytes] is an alias for the annotated [List(u8)], so it
+           inherits the obligation; [FixedBytes] does not. *)
+        if file_child_only then None
+        else
+          Some
+            {
+              display = handle_display st "collections" "Bytes" ty;
+              file_child = false;
               noun = "handle";
             }
       else if pkg = Some "fs" && last = "File" then

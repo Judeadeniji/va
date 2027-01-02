@@ -140,7 +140,10 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
           | Some name -> List.mem name ctx.callback_params
           | None -> false
         in
-        if ctx.unsafe_depth = 0 && not callback_place then
+        if
+          ctx.unsafe_depth = 0 && (not callback_place)
+          && ctx.receiver_deref_span <> Some span
+        then
           error ctx "E0400" span
             (match hx.ety with
             | Hir.Ty_pointer (Hir.Ty_vec _ as vty)
@@ -420,9 +423,7 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
              (List.for_all
                 (function Hir.Ty_literal _ -> true | _ -> false)
                 members))
-          && List.exists
-               (fun m -> T.ty_equal member m || is_member m)
-               members
+          && List.exists (fun m -> T.ty_equal member m || is_member m) members
       | Hir.Ty_error_union (success, set) ->
           T.ty_equal member success || member = Hir.Ty_error
           || List.exists (fun path -> T.ty_equal member (Hir.Ty_named path)) set

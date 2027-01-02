@@ -63,6 +63,7 @@ type ctx = {
   allowed_warnings : string list;
   direct_builtin_call : bool;
   receiver_addr_span : Va_base.Span.t option;
+  receiver_deref_span : Va_base.Span.t option;
   local_methods : (string * bool * Va_syntax.Ast.visibility) list;
   local_comptime : string list;
   struct_layouts : (string * Hir.layout) list;
@@ -147,6 +148,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     allowed_warnings = [];
     direct_builtin_call = false;
     receiver_addr_span = None;
+    receiver_deref_span = None;
     local_methods = [];
     local_comptime = [];
     struct_layouts = [];

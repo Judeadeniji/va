@@ -950,6 +950,27 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                         ctx with
                         receiver_addr_span = Some first_arg.arg_expr.espan;
                       }
+                  | ( Ast.Expr_name callee_path,
+                      (Some "self", self_ty, _) :: _,
+                      first_arg :: _ )
+                    when (match self_ty with
+                           | Hir.Ty_pointer _ -> false
+                           | _ -> true)
+                         && (match List.rev callee_path with
+                           | last :: _ -> String.contains last.Ast.name '$'
+                           | [] -> false)
+                         &&
+                         match first_arg.arg_expr.Ast.edesc with
+                         | Ast.Expr_unary (Ast.Deref, _) -> true
+                         | _ -> false ->
+                      (* The generic method rewrite inserted this
+                         dereference as the receiver adjustment for a
+                         value self on a [*T] receiver; it is a
+                         borrow, not a user raw dereference. *)
+                      {
+                        ctx with
+                        receiver_deref_span = Some first_arg.arg_expr.espan;
+                      }
                   | _ -> ctx
                 in
                 let hargs =

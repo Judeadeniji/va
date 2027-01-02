@@ -1403,6 +1403,17 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                                   Ast.edesc = Ast.Expr_unary (Ast.Addr, base);
                                   espan = recv.espan;
                                 }
+                              else if
+                                (not self_is_pointer)
+                                &&
+                                match recv_ty.Ast.tdesc with
+                                | Ast.Ty_pointer _ -> true
+                                | _ -> false
+                              then
+                                {
+                                  Ast.edesc = Ast.Expr_unary (Ast.Deref, base);
+                                  espan = recv.espan;
+                                }
                               else base
                             in
                             let recv_arg : Ast.arg =
@@ -1474,18 +1485,28 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                                 | _ -> false)
                               t.tsig.params
                           in
+                          let recv_is_pointer =
+                            match receiver_ty ops st subst locals recv with
+                            | Some { Ast.tdesc = Ast.Ty_pointer _; _ } -> true
+                            | _ -> false
+                          in
                           let recv_expr =
                             let base = go recv in
-                            if
-                              self_is_pointer
-                              &&
-                              match receiver_ty ops st subst locals recv with
-                              | Some { Ast.tdesc = Ast.Ty_pointer _; _ } ->
-                                  false
-                              | _ -> true
-                            then
+                            if self_is_pointer && not recv_is_pointer then
                               {
                                 Ast.edesc = Ast.Expr_unary (Ast.Addr, base);
+                                espan = recv.espan;
+                              }
+                            else if (not self_is_pointer) && recv_is_pointer
+                            then
+                              (* Value self on a [*T] receiver: borrow
+                                 through the pointer. The dereference
+                                 is the compiler's receiver adjustment,
+                                 not a user raw dereference, so the
+                                 call checker exempts this span from
+                                 the unsafe requirement. *)
+                              {
+                                Ast.edesc = Ast.Expr_unary (Ast.Deref, base);
                                 espan = recv.espan;
                               }
                             else base
@@ -1904,6 +1925,40 @@ and infer_method ops st depth subst locals expected (t : template) recv args
                 match List.assoc_opt id.name st.aliases with
                 | Some aliased -> aliased
                 | None -> actual)
+            | Ast.Ty_name path -> (
+                (* A field declared with the [collections.Bytes]
+                   alias reaches method inference under the alias
+                   name, while the methods are declared on
+                   [List(u8)]; expand the alias so the self type
+                   matches. [FixedBytes] is the fixed-storage
+                   counterpart. *)
+                match
+                  List.map
+                    (fun i ->
+                      let name = i.Ast.name in
+                      if String.length name > 0 && name.[0] = '\x00' then
+                        String.sub name 1 (String.length name - 1)
+                      else name)
+                    path
+                with
+                | [ "collections"; (("Bytes" | "FixedBytes") as alias) ] ->
+                    let owner =
+                      if alias = "Bytes" then "List" else "FixedList"
+                    in
+                    {
+                      Ast.tdesc =
+                        Ast.Ty_applied
+                          ( [ ident owner actual.Ast.tspan ],
+                            [
+                              {
+                                Ast.tdesc =
+                                  Ast.Ty_name [ ident "u8" actual.Ast.tspan ];
+                                tspan = actual.Ast.tspan;
+                              };
+                            ] );
+                      tspan = actual.Ast.tspan;
+                    }
+                | _ -> actual)
             | _ -> actual
         in
         match pat.tdesc with
@@ -1983,7 +2038,23 @@ and infer_method ops st depth subst locals expected (t : template) recv args
       in
       let matched =
         match self_param with
-        | Some { Ast.pty = Some pat; _ } -> match_ty pat recv_ty
+        | Some { Ast.pty = Some pat; _ } ->
+            (* A value-self method called on a [*T] receiver borrows
+               through the pointer, the mirror of auto-ref for a [*T]
+               self on a value receiver. The call rewrite below
+               inserts the dereference; a type-parameter self keeps
+               the pointer as its binding. *)
+            let recv_ty =
+              match (pat.Ast.tdesc, recv_ty.Ast.tdesc) with
+              | Ast.Ty_pointer _, _ -> recv_ty
+              | Ast.Ty_name [ id ], _ when List.mem_assoc id.name t.ttype_params
+                ->
+                  recv_ty
+              | _, Ast.Ty_pointer inner ->
+                  { inner with Ast.tspan = recv_ty.Ast.tspan }
+              | _ -> recv_ty
+            in
+            match_ty pat recv_ty
         | _ -> false
       in
       if not matched then `No_match

@@ -283,6 +283,99 @@ let check_fn target module_name mc decls out_params (fn : Mir.fn) =
           block.Mir.binstrs)
       fn.Mir.fblocks
   in
+  let borrow_loads, borrow_extracts =
+    let instrs =
+      List.concat_map (fun block -> block.Mir.binstrs) fn.Mir.fblocks
+    in
+    let candidates =
+      List.filter_map
+        (fun instr ->
+          match (instr.Mir.idesc, instr.Mir.iresult) with
+          | (Mir.Load_ptr _ | Mir.Extract _), Some result
+            when Flow_check_mc.must_consume_in mc decls module_name
+                   result.Mir.vty ->
+              Some result.Mir.vid
+          | _ -> None)
+        instrs
+    in
+    if candidates = [] then ([], [])
+    else
+      let terminator_values (term : Mir.terminator) =
+        match term.Mir.tdesc with
+        | Mir.Jump (_, values) -> values
+        | Mir.Branch (cond, _, then_values, _, else_values, _) ->
+            cond :: (then_values @ else_values)
+        | Mir.Switch (value, _, _) -> [ value ]
+        | Mir.Return (Some value) -> [ value ]
+        | Mir.Return None | Mir.Trap _ | Mir.Resume_panic -> []
+      in
+      let counts =
+        let bump acc vid =
+          if List.mem vid candidates then
+            (vid, Option.value (List.assoc_opt vid acc) ~default:0 + 1)
+            :: List.remove_assoc vid acc
+          else acc
+        in
+        let acc =
+          List.fold_left
+            (fun acc instr ->
+              List.fold_left
+                (fun acc v -> bump acc v.Mir.vid)
+                acc
+                (Flow_check_operands.operands_of instr.Mir.idesc))
+            [] instrs
+        in
+        List.fold_left
+          (fun acc block ->
+            List.fold_left
+              (fun acc v -> bump acc v.Mir.vid)
+              acc
+              (terminator_values block.Mir.bterm))
+          acc fn.Mir.fblocks
+      in
+      let borrowed =
+        List.concat_map
+          (fun instr ->
+            match instr.Mir.idesc with
+            | Mir.Call (callee, args, _) ->
+                let path =
+                  Mir.normalize_stdlib_path
+                    (Option.value
+                       (List.assoc_opt callee.Mir.vid fn_refs)
+                       ~default:[ callee.Mir.vname ])
+                in
+                let last = match List.rev path with x :: _ -> x | [] -> "" in
+                List.filter_map
+                  (fun (arg_index, arg) ->
+                    if
+                      List.mem arg.Mir.vid candidates
+                      && (Flow_check_mc.classify_call mc decls module_name path
+                            args arg_index arg.Mir.vty
+                          = Flow_check_mc.Borrow
+                         || borrows_handle path last arg_index arg.Mir.vty)
+                    then Some arg.Mir.vid
+                    else None)
+                  (List.mapi (fun i arg -> (i, arg)) args)
+            | _ -> [])
+          instrs
+      in
+      let borrowed_once =
+        List.filter
+          (fun vid ->
+            List.assoc_opt vid counts = Some 1 && List.mem vid borrowed)
+          candidates
+      in
+      let is_extract vid =
+        List.exists
+          (fun instr ->
+            match (instr.Mir.idesc, instr.Mir.iresult) with
+            | Mir.Extract _, Some result -> result.Mir.vid = vid
+            | _ -> false)
+          instrs
+      in
+      ( List.filter (fun vid -> not (is_extract vid)) borrowed_once,
+        List.filter is_extract borrowed_once )
+  in
   let blocks_by_id = List.map (fun b -> (b.Mir.bid, b)) fn.Mir.fblocks in
   let entry_state =
     (* Sync method receivers borrow: the caller keeps the obligation.
@@ -406,6 +499,8 @@ let check_fn target module_name mc decls out_params (fn : Mir.fn) =
             (fun prefix -> String.starts_with ~prefix fn.Mir.fname)
             [ "Sender$"; "Receiver$"; "channel_" ];
         param_values = snd (param_derived mc decls module_name fn);
+        borrow_loads;
+        borrow_extracts;
       }
     in
     let st = Option.value (get_in block.Mir.bid) ~default:empty_state in

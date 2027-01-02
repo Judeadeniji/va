@@ -58,8 +58,11 @@ type ctx = {
   borrow_receiver : bool;
   channel_internal : bool;
   param_values : int list;
+  borrow_loads : int list;
+  borrow_extracts : int list;
 }
 
+val borrows_handle : string list -> string -> int -> Hir.ty -> bool
 val empty_state : state
 val slot_state : state -> int -> slot_state
 val set_value : state -> Mir.value -> oblig_state -> state

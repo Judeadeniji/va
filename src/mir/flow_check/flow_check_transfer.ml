@@ -379,6 +379,17 @@ type ctx = {
      through an out-parameter address is a tracked transfer to the
      caller's slot rather than untracked pointer storage. *)
   param_values : int list;
+  (* Value ids loaded through a pointer only to be borrowed by the
+     one call that uses them: a value-self method called on a [*T]
+     receiver. The load copies the handle header for the borrow and
+     creates no obligation; the pointee binding keeps its own. *)
+  borrow_loads : int list;
+  (* Value ids extracted from a field place only to be borrowed by
+     the one call that uses them: a value-self method on a field
+     container. The extract copies the header for the borrow and
+     takes nothing out of the place, so a deferred finisher of the
+     whole binding still finishes it exactly once. *)
+  borrow_extracts : int list;
 }
 
 let must_consume ctx ty =
@@ -1631,8 +1642,13 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
            exists for: cleanup runs only on the error exit, so
            the caller becomes the owner on this path. *)
         consume_value ~allow_errdeferred:true ctx st v span
-    | Mir.Make_error_union (v, true) | Mir.Make_optional (Some v) ->
-        consume_value ctx st v span
+    | Mir.Make_optional (Some v) ->
+        (* Wrapping in an optional is the same transfer shape as
+           wrapping in an error union when the optional is then
+           returned: errdefer cleanup runs only on the error exit,
+           so the wrapped value becomes the caller's on success. *)
+        consume_value ~allow_errdeferred:true ctx st v span
+    | Mir.Make_error_union (v, true) -> consume_value ctx st v span
     | Mir.Extract (v, field) -> (
         (* Extracting a variant payload discharges the enum or
            union obligation itself: the matched variant is the one
@@ -1681,6 +1697,34 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               | _ -> discharge_value st v)
         else
           match instr.Mir.iresult with
+          | Some result
+            when must_consume ctx result.Mir.vty
+                 && List.mem result.Mir.vid ctx.borrow_extracts -> (
+              check_extract_use ctx st v span;
+              let st = set_value st v No_oblig in
+              (* A traversal extract on the way to this field
+                 ([o.p] before [o.p.a]) marked the prefix taken;
+                 the borrow takes nothing, so put the prefix back
+                 unless a sibling under it was really taken. *)
+              match place_of st v with
+              | Some (sid, prefix, _, _) when prefix <> "" ->
+                  if
+                    List.exists
+                      (fun (s, taken_path, _) ->
+                        s = sid && taken_path <> prefix
+                        && path_ancestor prefix taken_path)
+                      st.taken
+                  then st
+                  else
+                    {
+                      st with
+                      taken =
+                        List.filter
+                          (fun (s, taken_path, _) ->
+                            not (s = sid && taken_path = prefix))
+                          st.taken;
+                    }
+              | _ -> st)
           | Some result when must_consume ctx result.Mir.vty ->
               check_extract_use ctx st v span;
               (match place_of st v with
@@ -1833,8 +1877,14 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
     | Mir.Load_ptr v -> (
         (* Copying a handle out of slice, array, or pointer storage
            duplicates the obligation: the element stays in place and
-           can be copied out and finished again. *)
+           can be copied out and finished again. The one exception is
+           the receiver adjustment for a value-self method on a [*T]
+           receiver, whose load is used once, by a borrowing call,
+           and never retained. *)
         match instr.Mir.iresult with
+        | Some result when List.mem result.Mir.vid ctx.borrow_loads ->
+            check_value_use ctx st v span;
+            st
         | Some result
           when must_consume ctx result.Mir.vty && not ctx.channel_internal ->
             report ctx
@@ -1907,6 +1957,10 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         | Mir.Make_optional (Some v)
         | Mir.Make_error_union (v, false)
           when List.mem v.Mir.vid st0.zero_values ->
+            No_oblig
+        | Mir.Load_ptr _ when List.mem result.Mir.vid ctx.borrow_loads ->
+            No_oblig
+        | Mir.Extract _ when List.mem result.Mir.vid ctx.borrow_extracts ->
             No_oblig
         | _ ->
             Live
